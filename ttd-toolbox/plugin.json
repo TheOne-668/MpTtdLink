@@ -1,0 +1,218 @@
+{
+  "schema_version": 1,
+  "id": "mp-ttd-link-toolbox",
+  "name": "MP-TTD 联动工具箱",
+  "version": "2.3.5",
+  "description": "每天自动对账 MoviePilot 与 TgtoDrive 的追剧缺集：汇报缺哪些集、今日积分与洗版；对账/补搜不自动转存；Re0 解锁 gate 仅对确实缺集的包自动解锁转存并补发汇总通知。",
+  "author": "TheOne-668",
+  "timeout": 900,
+  "ui": {
+    "layout": "stack",
+    "width": "wide",
+    "components": [
+      {
+        "type": "alert",
+        "text": "定时计划各自使用独立参数，修改表单不影响定时任务。Re0 解锁阈值自动跟随 TTD 侧「REO 频道积分阈值」，此处无需设置。",
+        "style": {
+          "tone": "warning"
+        }
+      },
+      {
+        "type": "tabs",
+        "children": [
+          {
+            "type": "group",
+            "label": "常用",
+            "children": [
+              {
+                "type": "grid",
+                "columns": 2,
+                "children": [
+                  {
+                    "type": "field",
+                    "name": "action"
+                  },
+                  {
+                    "type": "field",
+                    "name": "max_items"
+                  },
+                  {
+                    "type": "field",
+                    "name": "tmdb_ids"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "group",
+            "label": "令牌与地址",
+            "children": [
+              {
+                "type": "grid",
+                "columns": 2,
+                "children": [
+                  {
+                    "type": "field",
+                    "name": "ttd_token"
+                  },
+                  {
+                    "type": "field",
+                    "name": "mp_token"
+                  },
+                  {
+                    "type": "field",
+                    "name": "ttd_base_url"
+                  },
+                  {
+                    "type": "field",
+                    "name": "mp_base_url"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "group",
+            "label": "高级",
+            "children": [
+              {
+                "type": "grid",
+                "columns": 2,
+                "children": [
+                  {
+                    "type": "field",
+                    "name": "target_provider"
+                  },
+                  {
+                    "type": "field",
+                    "name": "max_points"
+                  },
+                  {
+                    "type": "field",
+                    "name": "sources_override"
+                  },
+                  {
+                    "type": "field",
+                    "name": "re0_gate_enabled"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "inputs": [
+    {
+      "name": "action",
+      "label": "执行动作",
+      "type": "select",
+      "default": "reconcile",
+      "options": [
+        {
+          "label": "只对账：看看缺哪些集（什么都不改）",
+          "value": "reconcile"
+        },
+        {
+          "label": "补搜缺集：建缺失订阅再逐集搜索",
+          "value": "backfill"
+        },
+        {
+          "label": "检查到期的订阅：只查轮到检查的",
+          "value": "run_due"
+        },
+        {
+          "label": "Re0 解锁：按缺集转存 Re0 新帖",
+          "value": "re0_gate"
+        },
+        {
+          "label": "自检：检查并修复 TTD 详情深链补丁",
+          "value": "deeplink_guard"
+        },
+        {
+          "label": "自检：检查插件四处副本是否一致",
+          "value": "sync_guard"
+        }
+      ],
+      "help": "对账不改任何数据；补搜仅建订阅和搜候选，不自动扣分转存。"
+    },
+    {
+      "name": "max_items",
+      "label": "一次最多搜几集",
+      "type": "number",
+      "default": 20,
+      "min": 1,
+      "max": 500,
+      "help": "按集计算单轮上限（1–500），超出部分留待下次继续。真实约束是整轮 900 秒超时。"
+    },
+    {
+      "name": "tmdb_ids",
+      "label": "只查这几部剧（可选）",
+      "type": "text",
+      "default": "",
+      "placeholder": "例如：281233（多个用逗号分隔，留空查全部）",
+      "help": "填入 TMDB 编号（支持英文/中文逗号分隔），留空即查全部缺集剧目。"
+    },
+    {
+      "name": "ttd_base_url",
+      "label": "TgtoDrive 地址",
+      "type": "text",
+      "default": "http://127.0.0.1:12366",
+      "help": "同机部署默认本机地址，勿改成局域网 IP。"
+    },
+    {
+      "name": "ttd_token",
+      "label": "TgtoDrive 令牌",
+      "type": "password",
+      "default": "",
+      "help": "在「实用工具 → OpenAPI」创建并填入，留空则读取私有凭据文件。"
+    },
+    {
+      "name": "mp_base_url",
+      "label": "MoviePilot 地址",
+      "type": "text",
+      "default": "http://127.0.0.1:3001",
+      "help": "同机部署默认本机地址，勿改成局域网 IP。"
+    },
+    {
+      "name": "mp_token",
+      "label": "MoviePilot 令牌",
+      "type": "password",
+      "default": "",
+      "help": "填入 MoviePilot API Token，留空则读取私有凭据文件（「到期检查」无需）。"
+    },
+    {
+      "name": "target_provider",
+      "label": "新订阅目标网盘",
+      "type": "text",
+      "default": "115",
+      "help": "新建订阅默认转存到的网盘代号。"
+    },
+    {
+      "name": "max_points",
+      "label": "单条最高积分",
+      "type": "number",
+      "default": 10,
+      "min": 0,
+      "max": 10,
+      "help": "单条解锁上限（0–10 分），每日总上限 100 分。"
+    },
+    {
+      "name": "sources_override",
+      "label": "限定资源源（可选）",
+      "type": "text",
+      "default": "",
+      "placeholder": "留空按系统设置；如：115,123,guangya",
+      "help": "留空使用影视发现默认源，限定时用英文逗号分隔。"
+    },
+    {
+      "name": "re0_gate_enabled",
+      "label": "启用 Re0 解锁 gate",
+      "type": "boolean",
+      "default": true,
+      "help": "关闭后定时监控空跑，不拉取频道新帖。"
+    }
+  ]
+}

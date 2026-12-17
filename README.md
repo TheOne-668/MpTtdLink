@@ -17,6 +17,8 @@
 
 MoviePilot 插件市场添加本仓库后安装「TTD 联动」，或手动将 `plugins.v3/mpttdlink/` 放入 MP 插件目录。
 
+> ⚠️ 本项目是**一对**：MP 侧插件（本目录）+ TTD 侧工具箱插件（[`ttd-toolbox/`](ttd-toolbox/)）。只装 MP 侧会缺 TTD 媒体订阅定时到期检查、缺集对账与 Re0 按缺集解锁，请按 [`ttd-toolbox/README.md`](ttd-toolbox/README.md) 一并导入 TgtoDrive 工具箱并建定时计划。
+
 ## ⚙️ 配置
 
 | 配置项 | 说明 |
