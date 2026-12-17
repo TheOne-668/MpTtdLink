@@ -741,7 +741,7 @@ class MpTtdLink(_PluginBase):
     # 插件图标
     plugin_icon = "mpttdlink.png"
     # 插件版本
-    plugin_version = "2.5.13"
+    plugin_version = "2.5.14"
     # 插件作者
     plugin_author = "Hana-local"
     # 作者主页
@@ -872,6 +872,12 @@ class MpTtdLink(_PluginBase):
     # 只在这批种子上核 qB：下完或消失（被删）即触发快照重建，补 MP 无下载
     # 完成事件、qB 里直接删任务无 MP 事件的及时性缺口；无下载中时零查询。
     _mp_downloading_hashes: set = set()
+    # 2.5.14 分类优化：分类结果按 (kind, lang, genres) 缓存，不逐候选重算；
+    # 「分类推不出」WARNING 按作品/组合去重，每进程只报一次、其余降 debug。
+    # 两者共用一把锁做检查-写入，保证并发候选下不重复报、不串结果。
+    _category_lock = threading.Lock()
+    _category_cache: Dict[Tuple[str, str, Tuple[int, ...]], Optional[str]] = {}
+    _category_warned: set = set()
 
     def init_plugin(self, config: dict = None):
         self._tmdb_ep_cache = {}
@@ -14757,8 +14763,8 @@ class MpTtdLink(_PluginBase):
     # 或订阅显式 filter_groups），取首个命中层级的 pri_order，与 MP 给 PT 种子算的同标尺。
     # 算不到（无规则组 / 无 TMDB / 分类定不了 / 过滤器无命中）返回 None，调用方回退到旧映射。
 
-    @staticmethod
-    def _mp_category_name(tmdb: Any, kind: str = "tv") -> Optional[str]:
+    @classmethod
+    def _mp_category_name(cls, tmdb: Any, kind: str = "tv") -> Optional[str]:
         """按 TMDB 体裁+语言+媒体类型定分类名（与 MP 分类策略的显示名一致）。
         接受 TmdbChain().tmdb_info() 的字典（genres 为 [{id, name}]）或 MediaInfo
         （genre_ids / original_language 属性）。TMDB 体裁：16 动画，99 纪录，
@@ -14770,13 +14776,24 @@ class MpTtdLink(_PluginBase):
         因 media_type 不匹配被全部跳过，落到「前置过滤」（单层）→ mp_pri 恒 100。
         已离线验证：9/9 电影订阅全部不能选中正确的电影规则组。
 
-        电影分支只映射能够确定正确的分类：
+        电影分支映射（2.5.14 更新）：
           16 动画            -> 06-动画电影
+          10767/10764 综艺   -> None（脱口秀/真人秀电影无对应电影组，维持回退）
+          99 纪录（含 99+36 历史等组合）按语言 -> 04-华语电影 / 05-外语电影
           lang zh/cn          -> 04-华语电影
           其余语言           -> 05-外语电影
-        电影 + 99（纪录）/ 10767 / 10764（综艺）：用户规则组里没有对应的电影组
-        （10-纪录片 是电视剧、11-演唱会 语义不符），故返回 None 走自编标尺回退，
-        而不强行映射到语义不符的组（那会被 media_type 过滤掉反而落到前置过滤，更糟）。"""
+        2.5.14 前电影 + 99 也返回 None 走自编标尺回退，英语纪录电影因此每候选
+        一条「分类推不出」WARNING（7 天 536 条）；现按语言落到华语/外语电影组，
+        与普通电影同组选规则。10-纪录片 是电视剧组，电影不能映射过去
+        （会被 media_type 过滤掉反而落到前置过滤，更糟）。
+
+        剧集语言（2.5.14 扩充）：zh/cn->01-国产剧，ko/ja->02-日韩剧，
+        en/es/fr/de/it/pt/ru/nl->03-欧美剧（此前只有 en，西语剧如《毒枭》
+        推不出分类、7 天刷 974 条 WARNING）；纪录 99->10-纪录片、
+        动画/综艺分支不变。
+
+        结果按 (kind, lang, genres) 缓存（2.5.14）：同一作品逐候选调用
+        不再重算；tmdb 为 None/解析失败不缓存（数据未知，不钉死）。"""
         if tmdb is None:
             return None
         try:
@@ -14802,34 +14819,75 @@ class MpTtdLink(_PluginBase):
             return None
 
         is_movie = (str(kind or "") == "movie")
+        cache_key = ("movie" if is_movie else "tv", lang, tuple(sorted(genres)))
+        with cls._category_lock:
+            if cache_key in cls._category_cache:
+                return cls._category_cache[cache_key]
 
         if is_movie:
-            # 电影：只映射确定正确的分类，其余走 None 回退。
+            # 电影：动画优先（原口径）；脱口秀/真人秀维持 None 回退；
+            # 纪录 99（含 99+36）与普通电影一样按语言分华语/外语（2.5.14）。
             if 16 in genres:
-                return "06-动画电影"
-            if 99 in genres or 10767 in genres or 10764 in genres:
+                cat: Optional[str] = "06-动画电影"
+            elif 10767 in genres or 10764 in genres:
                 # 无对应电影规则组，不强行映射。
-                return None
-            if lang in ("zh", "cn"):
-                return "04-华语电影"
-            return "05-外语电影"
+                cat = None
+            elif lang in ("zh", "cn"):
+                cat = "04-华语电影"
+            else:
+                cat = "05-外语电影"
+        elif 99 in genres:
+            cat = "10-纪录片"
+        elif 16 in genres:
+            cat = "08-日漫" if lang in ("ja", "jp") else "07-国漫"
+        elif 10767 in genres or 10764 in genres:
+            cat = "09-综艺"
+        elif lang in ("zh", "cn"):
+            cat = "01-国产剧"
+        elif lang in ("ko", "ja"):
+            cat = "02-日韩剧"
+        elif lang in ("en", "es", "fr", "de", "it", "pt", "ru", "nl"):
+            # 2.5.14：欧美剧语言扩充（西/法/德/意/葡/俄/荷），其余语言仍 None。
+            cat = "03-欧美剧"
+        else:
+            cat = None
 
-        # 剧集：行为与修复前完全一致（回归基线）。
-        if 99 in genres:
-            return "10-纪录片"
-        if 16 in genres:
-            if lang in ("ja", "jp"):
-                return "08-日漫"
-            return "07-国漫"
-        if 10767 in genres or 10764 in genres:
-            return "09-综艺"
-        if lang in ("zh", "cn"):
-            return "01-国产剧"
-        if lang in ("ko", "ja"):
-            return "02-日韩剧"
-        if lang == "en":
-            return "03-欧美剧"
-        return None
+        with cls._category_lock:
+            cls._category_cache[cache_key] = cat
+        return cat
+
+    @classmethod
+    def _warn_category_unknown(cls, kind: str, lang: Any, genre_ids: Any,
+                               title: str = "", tmdb_id: Any = None,
+                               subscribe_id: Any = None) -> bool:
+        """「分类推不出」日志去重聚合（2.5.14）：同一作品（有 TMDB ID 按
+        kind+TMDB ID，否则按订阅 ID、再否则按 kind/lang/genres 组合）
+        每进程只报一次 WARNING 并带片名+TMDB ID，其余降 debug。
+        此前每候选一条 WARNING，7 天刷 1510 条淹没真正异常。
+        返回 True 表示本次报了 WARNING（供单测断言）。"""
+        try:
+            gkey = tuple(sorted({int(g) for g in (genre_ids or [])}))
+        except (TypeError, ValueError):
+            gkey = ()
+        if tmdb_id:
+            warn_key = ("tmdb", str(kind or ""), str(tmdb_id))
+        elif subscribe_id:
+            warn_key = ("subscribe", str(kind or ""), str(subscribe_id))
+        else:
+            warn_key = ("combo", str(kind or ""), str(lang or ""), gkey)
+        with cls._category_lock:
+            first = warn_key not in cls._category_warned
+            if first:
+                cls._category_warned.add(warn_key)
+        msg = ("MpTtdLink 分类推不出（kind=%s lang=%s genres=%s 订阅=%s "
+               "片名=%s TMDB=%s），mp_pri 回退自编标尺"
+               % (kind, lang, list(gkey) or genre_ids, subscribe_id,
+                  title or "?", tmdb_id or "?"))
+        if first:
+            logger.warning(msg + "（同作品本进程只报一次，其余降 debug）")
+        else:
+            logger.debug(msg + "（重复，已去重）")
+        return first
 
     def _tmdb_raw_info(self, tmdb_id: int, kind: str = "tv") -> Optional[Dict[str, Any]]:
         """取 TMDB 原始字典（带 genres / vote_average / original_language）；失败返回 None。
@@ -15142,11 +15200,15 @@ class MpTtdLink(_PluginBase):
         if cat is None:
             # v2.2.90：从 debug 提到 warning——分类推不出意味着 mp_pri 回退自编标尺，
             # 与 MP 给 PT 种子算的 pri_order 不同尺，应当可观测。
+            # 2.5.14：去重聚合——同作品每进程只报一次 WARNING（带片名+TMDB ID），
+            # 其余候选降 debug，不再逐候选刷屏。
             _lang = getattr(mediainfo, "original_language", None) or (mediainfo.get("original_language") if isinstance(mediainfo, dict) else None)
             _gids = getattr(mediainfo, "genre_ids", None) or (mediainfo.get("genre_ids") if isinstance(mediainfo, dict) else None)
-            logger.warning(
-                "MpTtdLink 分类推不出（kind=%s lang=%s genres=%s 订阅=%s），mp_pri 回退自编标尺"
-                % (_kind, _lang, _gids, getattr(subscribe, "id", "?")))
+            self._warn_category_unknown(
+                _kind, _lang, _gids,
+                title=str(getattr(subscribe, "name", "") or getattr(mediainfo, "title", "") or ""),
+                tmdb_id=getattr(mediainfo, "tmdb_id", None) or self._tmdb_id_of(subscribe),
+                subscribe_id=getattr(subscribe, "id", None))
             return None
         # 选适用组：media_type 匹配且 category 匹配者优先；无 category 匹配时取同 media_type 无 category 组。
         kind = _media_kind(subscribe)
