@@ -743,9 +743,9 @@ class MpTtdLink(_PluginBase):
     # 插件版本
     plugin_version = "2.5.15"
     # 插件作者
-    plugin_author = "Hana-local"
+    plugin_author = "TheOne-668"
     # 作者主页
-    author_url = "https://github.com/Hana"
+    author_url = "https://github.com/TheOne-668"
     # 插件配置项 ID 前缀
     plugin_config_prefix = "mpttdlink_"
     # 加载顺序
