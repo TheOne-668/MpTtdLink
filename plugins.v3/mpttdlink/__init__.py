@@ -6787,7 +6787,15 @@ class MpTtdLink(_PluginBase):
                 (link or {}).get("ttd_id"), (link or {}).get("title"), today))
             _basic_cache = self._snap_incr_cache.setdefault("basics", {})
             _hit = _basic_cache.get(sid)
+            # 2.5.15：未入库电影不复用 basics 缓存——Emby 新入库后下一次
+            # 快照即翻转已入库，不等 900 秒 TTL（电影约十余部，成本可忽略）。
+            _hit_basic = _hit.get("basic") if isinstance(_hit, dict) else None
+            _hit_unobtained_movie = bool(
+                isinstance(_hit_basic, dict)
+                and _hit_basic.get("kind") == "movie"
+                and not _hit_basic.get("movie_obtained"))
             if (not full and isinstance(_hit, dict) and _hit.get("fp") == _basic_fp
+                    and not _hit_unobtained_movie
                     and time.time() - float(_hit.get("ts") or 0)
                     < SNAPSHOT_SHOW_CACHE_TTL_SECONDS):
                 self._snap_cache_stats.setdefault("basics_reused", []).append(sid)
@@ -6797,7 +6805,23 @@ class MpTtdLink(_PluginBase):
             # 23:27 定电影 0/0 不对）：kind 供角标显示“剧集/电影”；电影用 MP note 判是否已入库
             #（note=[1] 为已入库，空为未入库；电影不进账本，have_eps/range_eps 恒为 0）。
             _kind = _media_kind(sub)
+            # 2.5.15（哥哥批准）：电影已入库 = MP note 有值 OR Emby 按 TMDB ID
+            # 查到条目，任一成立。只看 note 会漏 TTD 转存入库的电影（如湿骑
+            # note 空但 Emby 已有条目）；只影响显示，不碰选片/洗版/完成逻辑。
             _movie_obtained = bool(_kind == "movie" and (getattr(sub, "note", None) or []))
+            if _kind == "movie" and not _movie_obtained and _emby_svc is not None:
+                _movie_tmdb = self._tmdb_id_of(sub)
+                if _movie_tmdb:
+                    _in_emby = self._movie_in_emby(
+                        _emby_svc, int(_movie_tmdb),
+                        getattr(sub, "name", "") or "")
+                    if _in_emby is True:
+                        _movie_obtained = True
+                        _ok_inc += 1
+                    elif _in_emby is False:
+                        _ok_inc += 1
+                    else:
+                        _fail_inc += 1
             # 2.4.14：海报墙副标题多季要带 S 前缀（S01E67·2026-12-25；多季剧在 S01 时也要显示 S01）。
             # 总季数取 TMDB 季列表（season_number >= 1 去重计数，与 api_show_seasons 同口径；
             # number_of_seasons 含特别篇季 0，不直接用）；TMDB 拿不到时回退 1（当单季处理，不带前缀）。
@@ -14776,16 +14800,15 @@ class MpTtdLink(_PluginBase):
         因 media_type 不匹配被全部跳过，落到「前置过滤」（单层）→ mp_pri 恒 100。
         已离线验证：9/9 电影订阅全部不能选中正确的电影规则组。
 
-        电影分支映射（2.5.14 更新）：
+        电影分支映射（2.5.15 更新，纪录片统一）：
+          99 纪录（含 99+36 历史等组合、动画纪录片）-> 10-纪录片（排最前）
           16 动画            -> 06-动画电影
           10767/10764 综艺   -> None（脱口秀/真人秀电影无对应电影组，维持回退）
-          99 纪录（含 99+36 历史等组合）按语言 -> 04-华语电影 / 05-外语电影
           lang zh/cn          -> 04-华语电影
           其余语言           -> 05-外语电影
-        2.5.14 前电影 + 99 也返回 None 走自编标尺回退，英语纪录电影因此每候选
-        一条「分类推不出」WARNING（7 天 536 条）；现按语言落到华语/外语电影组，
-        与普通电影同组选规则。10-纪录片 是电视剧组，电影不能映射过去
-        （会被 media_type 过滤掉反而落到前置过滤，更糟）。
+        哥哥 2026-12-17 定：纪录片不管电影还是剧集统一归纪录片。MP 侧已新增
+        电影版 10-纪录片 分类与「纪录电影」规则组（media_type=电影），
+        电影 99 映射 10-纪录片 后按纪录电影组算 pri，不再落华语/外语组。
 
         剧集语言（2.5.14 扩充）：zh/cn->01-国产剧，ko/ja->02-日韩剧，
         en/es/fr/de/it/pt/ru/nl->03-欧美剧（此前只有 en，西语剧如《毒枭》
@@ -14825,9 +14848,11 @@ class MpTtdLink(_PluginBase):
                 return cls._category_cache[cache_key]
 
         if is_movie:
-            # 电影：动画优先（原口径）；脱口秀/真人秀维持 None 回退；
-            # 纪录 99（含 99+36）与普通电影一样按语言分华语/外语（2.5.14）。
-            if 16 in genres:
+            # 电影：纪录 99 排最前统一归 10-纪录片（2.5.15，含动画纪录片）；
+            # 其次动画；脱口秀/真人秀维持 None 回退。
+            if 99 in genres:
+                cat: Optional[str] = "10-纪录片"
+            elif 16 in genres:
                 cat: Optional[str] = "06-动画电影"
             elif 10767 in genres or 10764 in genres:
                 # 无对应电影规则组，不强行映射。
@@ -21431,6 +21456,35 @@ class MpTtdLink(_PluginBase):
             return None
         self._last_emby_service_error = ""
         return service.instance
+
+    def _movie_in_emby(self, emby, tmdb_id: int, title: str) -> Optional[bool]:
+        """2.5.15：电影是否已在 Emby——按 TMDB ID 精确查 Movie 条目。
+        返回 True=查到 / False=确认没有 / None=查询失败（调用方不得判未入库
+        以外的新结论，只保持 note 口径）。AnyProviderIdEquals 服务端过滤后
+        再逐条核 ProviderIds.Tmdb，防串片。"""
+        host = getattr(emby, "_host", None)
+        apikey = getattr(emby, "_apikey", None)
+        if not host or not apikey or not tmdb_id:
+            return None
+        try:
+            from app.utils.http import RequestUtils
+            res = RequestUtils().get_res(
+                f"{host}emby/Items",
+                {"api_key": apikey, "IncludeItemTypes": "Movie",
+                 "Recursive": "true",
+                 "AnyProviderIdEquals": f"tmdb.{int(tmdb_id)}",
+                 "Fields": "ProviderIds", "Limit": 10})
+            if res is None:
+                return None
+            items = res.json().get("Items") or []
+        except Exception as err:
+            logger.warning(f"MpTtdLink 电影 Emby 查询失败《{title}》tmdb={tmdb_id}: {err}")
+            return None
+        for item in items:
+            prov = item.get("ProviderIds") or {}
+            if str(prov.get("Tmdb") or "") == str(int(tmdb_id)):
+                return True
+        return False
 
     def _ledger_query_emby(self, emby, tmdb_id: int, season: int, title: str, year: Any,
                            light: bool = False) -> Dict[str, Any]:

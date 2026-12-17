@@ -3,8 +3,8 @@
 
 1. 剧集欧美剧语言扩充：es/fr/de/it/pt/ru/nl 与 en 同归 03-欧美剧，
    国产/日韩/纪录/动画/综艺分支回归不变，未映射语言仍 None。
-2. 纪录电影按语言归类：genres 含 99（含 99+36）zh->04-华语电影、
-   其余->05-外语电影；脱口秀/真人秀电影维持 None 回退；
+2. 纪录电影归类（2.5.15 纪录片统一后更新）：genres 含 99（含 99+36）
+   一律 10-纪录片；脱口秀/真人秀电影维持 None 回退；
    剧集纪录仍 10-纪录片。
 3. 「分类推不出」日志去重聚合：同作品每进程只报一次 WARNING
    （带片名+TMDB ID），其余降 debug；分类结果按 (kind,lang,genres) 缓存。
@@ -37,13 +37,16 @@ class Category2514Test(unittest.TestCase):
             M._category_warned.clear()
 
     def test_version_consistent(self):
-        self.assertEqual("2.5.14", M.plugin_version)
+        self.assertEqual("2.5.15", M.plugin_version)
         pkg_path = os.path.join(os.path.dirname(__file__),
                                 "..", "..", "..", "package.v3.json")
+        if not os.path.exists(pkg_path):
+            pkg_path = os.path.join(os.path.dirname(__file__),
+                                    "..", "package.v3.json")
         with open(pkg_path, encoding="utf-8") as f:
             pkg = json.load(f)["MpTtdLink"]
-        self.assertEqual("2.5.14", pkg["version"])
-        self.assertIn("v2.5.14", pkg["history"])
+        self.assertEqual("2.5.15", pkg["version"])
+        self.assertIn("v2.5.15", pkg["history"])
 
     # ---- 方案一：剧集欧美剧语言扩充 ----
     def test_tv_western_languages(self):
@@ -71,18 +74,18 @@ class Category2514Test(unittest.TestCase):
         self.assertIsNone(M._mp_category_name(tv("th"), "tv"))
         self.assertIsNone(M._mp_category_name(None, "tv"))
 
-    # ---- 方案三：纪录电影按语言归类 ----
+    # ---- 方案三：纪录电影归类（2.5.15 统一归纪录片） ----
     def test_documentary_movie_by_language(self):
-        self.assertEqual("04-华语电影",
+        self.assertEqual("10-纪录片",
                          M._mp_category_name(movie("zh", (99,)), "movie"))
-        self.assertEqual("05-外语电影",
+        self.assertEqual("10-纪录片",
                          M._mp_category_name(movie("en", (99,)), "movie"))
         # 99+36（纪录+历史）组合同样映射
-        self.assertEqual("05-外语电影",
+        self.assertEqual("10-纪录片",
                          M._mp_category_name(movie("en", (99, 36)), "movie"))
-        self.assertEqual("04-华语电影",
+        self.assertEqual("10-纪录片",
                          M._mp_category_name(movie("zh", (99, 36)), "movie"))
-        self.assertEqual("05-外语电影",
+        self.assertEqual("10-纪录片",
                          M._mp_category_name(movie("es", (99,)), "movie"))
 
     def test_talk_reality_movie_still_fallback(self):
@@ -102,7 +105,7 @@ class Category2514Test(unittest.TestCase):
         self.assertEqual("03-欧美剧", M._mp_category_name(tv("es"), "tv"))
         self.assertIn(("tv", "es", (18,)), M._category_cache)
         # genres 顺序不同命中同一缓存键
-        self.assertEqual("05-外语电影",
+        self.assertEqual("10-纪录片",
                          M._mp_category_name(movie("en", (36, 99)), "movie"))
         self.assertIn(("movie", "en", (36, 99)), M._category_cache)
         # 推不出（None）也缓存，不逐候选重算
