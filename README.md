@@ -1,17 +1,48 @@
 # 🖤 MpTtdLink · TTD 联动
 
-![Version](https://img.shields.io/badge/version-2.5.13-d4af37) ![MoviePilot](https://img.shields.io/badge/MoviePilot-%3E%3D3.1.8-1c1c1e) ![Platform](https://img.shields.io/badge/platform-Docker-1c1c1e)
+![Version](https://img.shields.io/badge/version-2.5.13-d4af37) ![MoviePilot](https://img.shields.io/badge/MoviePilot-%3E%3D3.1.8-1c1c1e) ![Platform](https://img.shields.io/badge/platform-Docker-1c1c1e) ![License](https://img.shields.io/badge/license-GPL--3.0-1c1c1e)
 
 > 联动 MoviePilot 与 TgtoDrive（TTD）订阅：自动建订阅、补搜缺集、回写已入库。
 
+MoviePilot 擅长 PT 下载订阅，TgtoDrive 擅长网盘（115 等）频道监控与转存。两边各管一摊时，同一部剧容易重复下载、缺集没人补、入库状态对不上。MpTtdLink 把两边接成一条链路：**MP 是唯一事实来源**，订阅单向同步给 TTD 白名单；MP-PT 与 TTD 网盘双渠道并行找资源，同一把选片标尺打分；谁先拿到、整理进 Emby 媒体库，就回写另一边，避免重复下载与重复扣积分。
+
 ## ✨ 功能
 
-- 🔗 **订阅联动**：MP 新增订阅自动同步到 TTD，删除/完成自动清理联动
-- 🖼️ **海报墙**：联动作品海报墙一览，缺集角标、入库状态一目了然
-- 🧩 **缺集补全**：按季/集核对缺口，自动补搜，积分只花在真缺集上
-- 🧼 **智能洗版**：片源 → 动态范围 → 分辨率 → 高码 → 单集大小，同档积分最少、免费优先
-- ✅ **入库回写**：文件整理进 Emby 媒体库后回写状态，已完结电影洗版到期自动取消订阅
-- 📲 **Telegram 通知**：入库/联动通知带海报
+- 🔗 **订阅联动**：MP 新增订阅自动同步到 TTD 白名单，删除/完成自动清理联动；改状态（R 进行中 / S 已暂停 / P 待定）自动同步，不用两边各改一次；电影与剧集按类型 + TMDB 分键隔离，同剧多季删单季保留共享订阅
+- 🖼️ **海报墙**：联动作品海报墙一览，今日更新 / 播出日历 / 暂停·完结分组，缺集角标、入库状态一目了然
+- 🧩 **缺集补全**：按季/集核对缺口（以 Emby 在库为准），一键补全双渠道搜、各出一个集合覆盖最优方案，逐剧确认执行；首次订阅自动补全本季已播缺集，匹配从严，补不上自动进候选表
+- 🧼 **智能洗版**：片源 → 动态范围 → 分辨率 → 高码 → 单集大小，同档积分最少、免费优先；手动一键洗版扫全库，自动扫库每月一轮静默推进，只产候选不自动执行
+- 💰 **积分红线**：Re0 只在确实缺集时解锁、绝不为洗版花积分；单集上限、每日上限可配，超限当天停用并通知，次日自动恢复
+- ✅ **入库回写**：文件整理进 Emby 媒体库才算入库；立即回写 + 1 小时轮询 + 24 小时对账三层兜底，双向回写防重复下载
+- 📲 **Telegram 通知**：入库/联动通知带海报，8 类通知可分别开关
+
+## 🔀 联动流程图
+
+插件页面「联动规则」里的 6 张流程图，按顺序完整呈现：
+
+### 1. 电影添加流程
+
+![电影添加流程](docs/images/flow-movie.png)
+
+### 2. 电视剧添加流程
+
+![电视剧添加流程](docs/images/flow-tv.png)
+
+### 3. 首次订阅自动补全
+
+![首次订阅自动补全](docs/images/flow-first-subscribe.png)
+
+### 4. 一键洗版流程
+
+![一键洗版流程](docs/images/flow-wash.png)
+
+### 5. 日常追更与回写
+
+![日常追更与回写](docs/images/flow-daily.png)
+
+### 6. 一键补全流程
+
+![一键补全流程](docs/images/flow-gapfill.png)
 
 ## 📦 安装
 
@@ -34,4 +65,4 @@ MoviePilot 插件市场添加本仓库后安装「TTD 联动」，或手动将 `
 
 ## 📄 说明
 
-个人自用插件开源分享，问题欢迎提 Issue。搭配 [Virtual Library](https://github.com/TheOne-668/virtual-library) 食用更佳。
+个人自用插件开源分享（GPL-3.0），问题欢迎提 Issue。搭配 [Virtual Library](https://github.com/TheOne-668/virtual-library) 食用更佳。
