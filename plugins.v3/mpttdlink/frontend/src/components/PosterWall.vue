@@ -452,8 +452,11 @@ const PosterItem = defineComponent({
       else if (isPaused) nextText = '已暂停'
       else if (st === 'P') nextText = '待定'
       else if (st === 'N') nextText = '未开始'
-      else if (isNextToday) nextText = '下集 今天'
-      else if (nextEp > 0) nextText = `下集 ${whenText(nextAirD)}`
+      // 2.5.15（用户 2026-12-17 15:32 截图）：下集行带集号——有季数（多季，
+      // 同库角标 seasonPrefix 口径）「下集·S01E01 下周一」，无季数
+      // 「下集·E01 下周一」；集号补零到两位（E108 不截断）。集数未知仍
+      // 「下集 待定」，电影/已完结/暂停等不受影响。
+      else if (nextEp > 0) nextText = `下集·${seasonPrefix}E${String(nextEp).padStart(2, '0')} ${whenText(nextAirD)}`
       else if (unairedN > 0) nextText = '下集 待定'
       else nextText = '已完结'
       const metaParts = []

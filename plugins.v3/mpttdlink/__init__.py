@@ -741,7 +741,7 @@ class MpTtdLink(_PluginBase):
     # 插件图标
     plugin_icon = "mpttdlink.png"
     # 插件版本
-    plugin_version = "2.5.14"
+    plugin_version = "2.5.15"
     # 插件作者
     plugin_author = "Hana-local"
     # 作者主页
