@@ -1,0 +1,826 @@
+<!-- RecordsCard —— 反推自备份 v252（AppPage.vue_vue_type_style_index_0_lang-v252.js:1075-2029）。
+     无 scopeId（.rec-* 样式为全局，见下方非 scoped <style>）。还原完整度：完整。
+     注意：
+     - 内嵌 RecItemCard 在备份里就是 setup 内用 defineComponent + h() 写的渲染函数组件，
+       此处照原样保留（未改写成 <template>）。
+     - props 只声明 snapshot/onShow（AppPage 不传 api）；2.4.26（F-M4）删掉了 onMounted 里
+       props.api.post('/site_order') 的拉取（永远走不到），来源排序只用快照 site_order。
+     - filterPoints 只有筛选逻辑、没有对应的筛选 UI（备份如此），照原样保留。
+     - _hoisted_5$3 在备份里定义了但 render 未使用，属编译产物死节点，还原时不引入。 -->
+<template>
+  <v-card class="mb-4 plugin-card">
+    <v-card-title class="d-flex align-center flex-wrap ga-2">
+      <v-icon size="18" class="mr-2 card-title-icon">mdi-swap-horizontal-bold</v-icon>
+      <span class="card-title-text">转存与下载记录</span>
+      <v-spacer />
+      <v-chip size="small" variant="tonal">{{ hint }}</v-chip>
+    </v-card-title>
+    <v-card-text>
+      <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-3 pb-2" style="border-bottom: 1px solid var(--mpt-w-005)">
+        <span class="text-caption text-medium-emphasis">今日动态快筛（点击即筛选明细）：</span>
+        <div class="d-flex flex-wrap align-center ga-2">
+          <v-chip
+            v-for="c in topChips"
+            :key="c.text"
+            size="small"
+            variant="outlined"
+            :color="c.color"
+            style="cursor: pointer"
+            :title="`点此筛选：${c.text}`"
+            @click="applyChipFilter(c.preset)"
+          >{{ c.text }}</v-chip>
+        </div>
+      </div>
+      <v-row v-if="preview.length">
+        <v-col cols="12" :md="rightItems.length ? 6 : 12">
+          <div class="d-flex align-center justify-space-between mb-2 px-1">
+            <div class="d-flex align-center ga-1">
+              <v-icon size="small" style="color: var(--mpt-blue)">mdi-history</v-icon>
+              <span style="font-size: 14px; font-weight: 700">最新记录</span>
+            </div>
+            <v-chip size="x-small" variant="tonal">最新 {{ preview.length }} / 共 {{ merged.length }} 条</v-chip>
+          </div>
+          <RecItemCard
+            v-for="r in leftItems"
+            :key="recKey(r)"
+            :rec="r"
+            :movie-sids="movieSids"
+            :movie-titles="movieTitles"
+            :on-show="onShow"
+          />
+        </v-col>
+        <v-col v-if="rightItems.length" cols="12" md="6">
+          <div class="d-flex align-center justify-space-between mb-2 px-1">
+            <div class="d-flex align-center ga-1">
+              <v-icon size="small" style="color: var(--mpt-purple)">mdi-history</v-icon>
+              <span style="font-size: 14px; font-weight: 700"><span class="mpt-latest-t1">最新记录（续）</span><span class="mpt-latest-t2">最新记录 2/2</span></span>
+            </div>
+            <v-chip size="x-small" variant="tonal">第 {{ half + 1 }}–{{ preview.length }} 条</v-chip>
+          </div>
+          <RecItemCard
+            v-for="r in rightItems"
+            :key="recKey(r)"
+            :rec="r"
+            :movie-sids="movieSids"
+            :movie-titles="movieTitles"
+            :on-show="onShow"
+          />
+        </v-col>
+      </v-row>
+      <v-alert v-else type="info" variant="tonal" density="compact">暂无转存或下载记录。</v-alert>
+      <div ref="recBoxRef" class="rec-table-box">
+        <div class="rec-table-summary" role="button" tabindex="0" :style="showFullTable ? { 'border-bottom': '1px solid var(--mpt-w-007)' } : undefined" @click="showFullTable = !showFullTable" @keydown="onRecSummaryKeydown">
+          <div class="d-flex align-center flex-wrap">
+            <span style="color: var(--mpt-gold)">{{ showFullTable ? '▾ 转存记录' : '▸ 转存记录' }}</span>
+            <span style="color: var(--mpt-text-0); font-weight: 400">{{ isFiltered ? `（已筛 ${filtered.length} 条，显示 ${displayRows.length} 条 / 共 ${merged.length} 条）` : (showAllRows ? `（显示 ${displayRows.length} / 共 ${filtered.length} 条）` : (recentRows.fallback ? `（近 7 日无记录，显示最近 ${displayRows.length} 条 / 共 ${filtered.length} 条）` : `（显示近 7 日 ${displayRows.length} 条 / 共 ${filtered.length} 条）`)) }}</span>
+            <v-btn
+              v-if="!isFiltered && !showAllRows && merged.length > displayRows.length"
+              size="x-small"
+              variant="text"
+              color="primary"
+              style="margin-left: 8px; min-height: 32px; padding: 0 10px"
+              @click.stop="showAllRows = true; allLimit = 200"
+            >查看全部</v-btn>
+            <v-btn
+              v-if="showAllRows"
+              size="x-small"
+              variant="text"
+              style="margin-left: 8px; min-height: 32px; padding: 0 10px"
+              @click.stop="showAllRows = false; allLimit = 200"
+            >仅近7日</v-btn>
+            <v-btn
+              v-if="isFiltered && !showAllRows && displayRows.length < filtered.length"
+              size="x-small"
+              variant="text"
+              color="primary"
+              style="margin-left: 8px; min-height: 32px; padding: 0 10px"
+              @click.stop="filteredLimit += 120"
+            >加载更多</v-btn>
+            <v-btn
+              v-if="showAllRows && displayRows.length < filtered.length"
+              size="x-small"
+              variant="text"
+              color="primary"
+              style="margin-left: 8px; min-height: 32px; padding: 0 10px"
+              @click.stop="allLimit += 200"
+            >加载更多</v-btn>
+          </div>
+        </div>
+        <template v-if="showFullTable">
+          <div :key="'fbar-' + filterChannel" style="width: 100%">
+            <div class="d-flex flex-wrap align-center" style="width: 100%; padding: 8px 14px 4px; gap: 10px">
+              <span class="text-caption text-medium-emphasis">状态：</span>
+              <v-btn
+                v-for="o in statusOptions"
+                :key="o.value"
+                size="small"
+                :class="'rec-filter-btn' + (o.value === 'all' ? ' rec-filter-all' : '')"
+                :variant="filterStatus === o.value ? 'elevated' : 'outlined'"
+                :color="filterStatus === o.value ? 'primary' : undefined"
+                :style="filterStatus === o.value ? SEL_ON_STYLE : undefined"
+                @click="filterStatus = o.value"
+              >{{ o.label }}</v-btn>
+              <span class="text-caption text-medium-emphasis ml-2">渠道：</span>
+              <v-btn
+                v-for="o in channelOptions"
+                :key="o.value"
+                size="small"
+                :class="'rec-filter-btn' + (o.value === 'all' ? ' rec-filter-all' : '')"
+                :variant="filterChannel === o.value ? 'elevated' : 'outlined'"
+                :color="filterChannel === o.value ? 'primary' : undefined"
+                :style="filterChannel === o.value ? SEL_ON_STYLE : undefined"
+                @click="setChannel(o.value)"
+              >{{ o.label }}</v-btn>
+              <v-btn v-if="filterToday" size="small" class="rec-filter-btn" variant="outlined" color="primary" @click="filterToday = false">今天 ×</v-btn>
+              <v-text-field
+                v-model="keywordInput"
+                class="rec-search"
+                placeholder="搜索剧名/原因(回车)"
+                density="compact"
+                variant="outlined"
+                clearable
+                hide-details
+                prepend-inner-icon="mdi-magnify"
+                style="flex: 1 1 200px; max-width: 200px; min-width: 180px; margin-left: auto"
+                @keyup.enter="applyKeyword"
+                @change="applyKeyword"
+                @click:clear="clearKeyword"
+              />
+              <v-btn size="small" class="rec-filter-btn rec-filter-reset" variant="outlined" @click="resetFilter">重置</v-btn>
+            </div>
+            <div v-if="filterChannel !== 'all' && channelSubOptions.length > 1" class="d-flex align-center" style="width: 100%; padding: 0 14px 10px; gap: 10px">
+              <span class="text-caption text-medium-emphasis" style="flex-shrink: 0">来源：</span>
+              <v-btn
+                size="small"
+                class="rec-filter-btn rec-filter-all"
+                :variant="filterChannelSub === 'all' ? 'elevated' : 'outlined'"
+                :color="filterChannelSub === 'all' ? 'primary' : undefined"
+                :style="filterChannelSub === 'all' ? SEL_ON_STYLE : undefined"
+                @click="filterChannelSub = 'all'"
+              >全部</v-btn>
+              <div class="d-flex flex-wrap align-center" style="flex: 1 1 auto; min-width: 0; gap: 10px">
+                <v-btn
+                  v-for="o in channelSubOptions.slice(1)"
+                  :key="o.value"
+                  size="small"
+                  class="rec-filter-btn"
+                  :variant="filterChannelSub === o.value ? 'elevated' : 'outlined'"
+                  :color="filterChannelSub === o.value ? 'primary' : (o.value === 'all' ? undefined : '')"
+                  :style="filterChannelSub === o.value ? SEL_ON_STYLE : (o.value === 'all' ? undefined : { color: 'var(--mpt-text-2b)', fontWeight: '400', outline: 'none', boxShadow: 'none', background: 'transparent' })"
+                  @click="filterChannelSub = o.value"
+                >{{ o.label }}</v-btn>
+              </div>
+            </div>
+          </div>
+          <div style="width: 100%; padding: 4px 0 8px">
+            <div style="width: 100%; max-height: 680px; overflow: auto; padding: 0 8px">
+              <v-table v-if="displayRows.length" density="compact" class="rec-table rec-table-main">
+                <thead>
+                  <tr style="height: 38px; border-bottom: 1px solid var(--mpt-w-01)">
+                    <th class="text-center text-no-wrap" style="width: 10%; padding: 0 8px; font-weight: 600; font-size: 13px">时间</th>
+                    <th class="text-center text-no-wrap" style="width: 15%; padding: 0 8px; font-weight: 600; font-size: 13px">剧名</th>
+                    <th class="text-center text-no-wrap" style="width: 13%; padding: 0 8px; font-weight: 600; font-size: 13px">渠道 / 来源</th>
+                    <th class="text-center text-no-wrap" style="width: 13%; padding: 0 22px 0 8px; font-weight: 600; font-size: 13px">集数</th>
+                    <th class="text-center text-no-wrap" style="width: 18%; padding: 0 22px; font-weight: 600; font-size: 13px">画质 / 体积 / 积分</th>
+                    <th class="text-center text-no-wrap" style="width: 9%; padding: 0 2px 0 18px; font-weight: 600; font-size: 13px"><span style="display: inline-block; transform: translateX(12px)">状态</span></th>
+                    <th class="text-center text-no-wrap" style="width: 22%; padding: 0 8px 0 2px; font-weight: 600; font-size: 13px">原因</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="r in tableRows" :key="recKey(r)" style="height: 38px; border-bottom: 1px solid var(--mpt-w-005)">
+                    <td class="text-center text-no-wrap" style="width: 10%; padding: 0 8px"><span>{{ r.at || '—' }}<v-tooltip activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 240px"><div v-for="row in recTimeTip(r)" :key="row.label" style="display: flex; gap: 8px; font-size: 10px; line-height: 1.7"><span style="color: var(--mpt-text-3); flex-shrink: 0">{{ row.label }}</span><span :style="row.tone === 'warn' ? 'color: var(--mpt-orange);' : 'color: var(--mpt-text-1);'">{{ row.value }}</span></div></div></v-tooltip></span></td>
+                    <td class="text-center font-weight-medium" :title="String(r.error_msg || r.torrent_name || r.size || r.source || '')" style="width: 15%; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">《{{ r.title || '—' }}》</td>
+                    <td class="text-center text-no-wrap font-weight-medium" style="width: 13%; padding: 0 8px">
+                      <span :style="{ color: r._catColor }">{{ r.source_cat || '—' }}</span><span v-if="r.source_sub" :style="{ color: r._subColor, fontWeight: String(r.source_sub || '').includes('Re0') ? '600' : '400' }">/{{ r.source_sub }}</span>
+                    </td>
+                    <td class="text-center text-no-wrap" :title="r._epsTitle" style="width: 13%; padding: 0 22px 0 8px">{{ shortEps(r._epsFull) }}</td>
+                    <td class="text-center text-no-wrap" style="width: 18%; padding: 0 22px">
+                      <!-- 2.4.22：悬浮窗只在滑到画质/体积/积分文字本身时触发——activator
+                           挂在裹住文字的 span 上，不挂整个 td；滑到格子空白处不触发。 -->
+                      <span>
+                      <template v-if="r._qual.pts !== null">
+                        <span v-if="r._qual.q">{{ r._qual.q }} · </span>
+                        <span :style="{ color: r._qual.isPaid ? 'var(--mpt-gold)' : 'var(--mpt-text-3)', fontWeight: r._qual.isPaid ? '600' : '400' }">{{ r._qual.pts }}</span>
+                      </template>
+                      <template v-else>{{ r._qual.text }}</template>
+                      <v-tooltip activator="parent" location="top" :max-width="480">
+                        <div style="padding: 4px 2px; min-width: 240px">
+                          <div v-for="row in r._qualTip" :key="row.label" style="display: flex; gap: 8px; font-size: 10px; line-height: 1.7">
+                            <span style="color: var(--mpt-text-3); flex-shrink: 0">{{ row.label }}</span>
+                            <span :style="row.tone === 'gold' ? 'color: var(--mpt-gold); font-weight: 600;' : 'color: var(--mpt-text-1);'">{{ row.value }}</span>
+                          </div>
+                        </div>
+                      </v-tooltip>
+                      </span>
+                    </td>
+                    <td :class="['text-center text-no-wrap', r.status_dim ? 'font-weight-medium' : (r._statusStyle[1] ? 'font-weight-bold' : 'font-weight-medium')]" :style="{ width: '9%', padding: '0 2px 0 18px', color: r.status_dim ? 'var(--mpt-text-3)' : r._statusStyle[0] }"><span style="display: inline-block; transform: translateX(12px)">{{ r._statusText }}<v-tooltip v-if="r._statusText === '已入库' && (r.reason || r.error_msg)" activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 240px; font-size: 13px; line-height: 1.7; white-space: normal; word-break: break-word">{{ String(r.reason || r.error_msg || '') }}</div></v-tooltip></span></td>
+                    <!-- 2.4.46（用户 2026-12-12 18:13 定）：已入库理由不再直写，滑到「已入库」状态文字悬浮显示；
+                         其余状态理由直写不变。warn 警示仍直写。 -->
+                    <td class="text-center text-medium-emphasis rec-reason-td" :title="r._statusText === '已入库' ? String(r.warn || '') : String(r.warn || r.reason || r.error_msg || '')" style="width: 22%; padding: 0 8px 0 2px; white-space: pre-line">
+                      <span v-if="r.warn" :style="{ color: 'var(--mpt-gold)', fontWeight: '600' }">{{ r.warn }}</span><template v-if="r._statusText !== '已入库'"><span v-if="r.warn && (r.reason || r.error_msg)"> · </span><span class="rec-reason-short">{{ shortReason(String(r.reason || r.error_msg || '')) }}</span><span class="rec-reason-full">{{ String(r.reason || r.error_msg || '') }}</span></template>
+                    </td>
+                  </tr>
+                </tbody>
+              </v-table>
+              <v-alert v-else type="info" variant="tonal" density="compact" class="ma-2">{{ isFiltered ? '没有符合筛选条件的记录。' : '暂无转存或下载记录。' }}</v-alert>
+            </div>
+          </div>
+        </template>
+      </div>
+    </v-card-text>
+  </v-card>
+</template>
+
+<script setup>
+import { computed, defineComponent, h, ref, nextTick, resolveComponent, watch } from 'vue'
+import {
+  SEL_ON_STYLE, countEps, shortEps, shortReason,
+  parseRecTime, groupPackRecords, movieSets, todayCst, cstDateOffset, fmtCstDate,
+  qualityWithTags, qualAndTip, stripWebDl, sourceColors,
+  normStatusText, statusBadgeStyle, splitSource, normRecEps, epsTitleWithCount, normalizeRecord, recTimeTip
+} from '../utils/helpers.js'
+
+const props = defineProps({
+  snapshot: {},
+  onShow: { type: Function }
+})
+
+const posterByTitle = computed(() => {
+  const m = new Map()
+  for (const s of props.snapshot.shows || []) {
+    if (s.title) m.set(String(s.title), { sid: s.sid, poster: s.poster })
+  }
+  return m
+})
+const movieSids = computed(() => movieSets(props.snapshot.shows).sids)
+const movieTitles = computed(() => movieSets(props.snapshot.shows).titles)
+// 2.4.26（F-S2/F-S9）：记录归一化已抽 helpers.js normalizeRecord（以本文件版为准，含 source_cat/sub 预拆）；
+// 此处只传 posterByTitle 回退（ShowDetail 传 title/sid/poster 回退，共用同一入口）。
+function normCloudRec(r) {
+  return normalizeRecord(r, 'cloud', { posterByTitle: posterByTitle.value })
+}
+function normPtRec(r) {
+  return normalizeRecord(r, 'pt', { posterByTitle: posterByTitle.value })
+}
+const cloudItems = computed(
+  () => (props.snapshot.recent_transfers || []).filter((x) => x && typeof x === 'object').map(normCloudRec).sort((a, b) => (parseRecTime(b.at_raw || b.at) || 0) - (parseRecTime(a.at_raw || a.at) || 0))
+)
+const ptItems = computed(
+  () => (props.snapshot.recent_downloads || []).filter((x) => x && typeof x === 'object').map(normPtRec).sort((a, b) => (parseRecTime(b.at_raw || b.at) || 0) - (parseRecTime(a.at_raw || a.at) || 0))
+)
+const merged = computed(
+  () => groupPackRecords(
+    [...cloudItems.value, ...ptItems.value].sort((a, b) => (parseRecTime(b.at_raw || b.at) || 0) - (parseRecTime(a.at_raw || a.at) || 0))
+  )
+)
+const preview = computed(() => {
+  // 与转存记录「全部」一致：默认不显示 115网盘整理/分享整理、过滤数据
+  const base = merged.value.filter((x) => String(x.source_cat || '') !== '115' && String(x.status || '') !== '过滤')
+  const head = base.slice(0, 20)
+  if (!head.some((x) => x.is_failed)) {
+    const firstFail = base.slice(20).find((x) => x.is_failed)
+    if (firstFail) head.push(firstFail)
+  }
+  // 2.4.87：不再凑偶数丢条（奇数丢 1 条、只剩 1 条时整块消失）；
+  // 左右列差 1 条可接受，右列为空时模板隐藏右列。
+  return head
+})
+const half = computed(() => Math.ceil(preview.value.length / 2))
+const leftItems = computed(() => preview.value.slice(0, half.value))
+const rightItems = computed(() => preview.value.slice(half.value))
+const hint = computed(
+  () => `115 网盘 ${cloudItems.value.length} 条 · MP 下载 ${ptItems.value.length} 条`
+)
+const topChips = computed(() => {
+  const t = props.snapshot.totals
+  const trToday = Number(t.transferred_today_eps || 0)
+  const orgToday = Number(t.today_cloud_organize_count ?? t.organized_today_eps ?? 0)
+  const scanned = Number(t.today_monitor_scanned || 0)
+  const filteredN = Number(t.today_monitor_filtered || 0)
+  const todayPt = Number(t.today_pt_count || 0)
+  const failTotal = cloudItems.value.filter((x) => x.is_failed).length + ptItems.value.filter((x) => x.is_failed).length
+  const chips = [
+    { text: `今日 MP-PT ${todayPt} 条`, preset: 'pt_today' },
+    { text: filteredN ? `今日频道监控 ${scanned} 条(过滤 ${filteredN})` : `今日频道监控 ${scanned} 条`, preset: 'monitor_today' },
+    { text: `今日网盘转存 ${trToday} 集`, preset: 'transfer_today' },
+    { text: `今日 115 整理 ${orgToday} 条`, preset: 'organize_today' }
+  ]
+  if (failTotal > 0) chips.push({ text: `失败 ${failTotal} 条`, preset: 'failed' })
+  return chips
+})
+const statusOptions = [
+  { label: '全部', value: 'all' },
+  { label: '已入库', value: '入库' },
+  { label: '已下载', value: '已下载' },
+  { label: '失败', value: '失败' },
+  { label: '已删除', value: '已删除' },
+  { label: '洗版', value: '洗版' }
+]
+const channelOptions = [
+  { label: '全部', value: 'all' },
+  { label: 'MP-PT', value: 'MP-PT' },
+  { label: '115频道监控', value: '115频道监控' },
+  { label: '主动订阅', value: '主动订阅' },
+  { label: '115网盘', value: '115网盘' }
+]
+// 显示分类：后端 source_cat=115（网盘整理/分享整理）归到「115网盘」渠道
+function dispCat(r) {
+  return String(r.source_cat || '') === '115' ? '115网盘' : String(r.source_cat || '')
+}
+const channelSubOptions = computed(() => {
+  const cat = filterChannel.value
+  if (cat === 'all') return []
+  const subs = new Set()
+  for (const r of merged.value) {
+    if (dispCat(r) === cat && r.source_sub) {
+      if (cat === '主动订阅' && Number(r.points) > 0) subs.add('扣积分')
+      subs.add(String(r.source_sub))
+    }
+  }
+  // 按 MP 站点管理顺序排，只用快照 site_order（2.4.26 F-M4：AppPage 不传 api，/site_order 实时拉取
+  // 永远走不到，已删 onMounted 拉取）；不在列表的放最后、字母序兜底
+  const order = (props.snapshot && props.snapshot.site_order) || []
+  const rank = new Map(order.map((n, i) => [String(n), i]))
+  // 115网盘渠道：网盘整理在前、分享整理在后（不跟字母序）
+  if (cat === '115网盘') {
+    rank.set('网盘整理', 0)
+    rank.set('分享整理', 1)
+  }
+  const sorted = [...subs].sort((a, b) => {
+    const ra = rank.has(a) ? rank.get(a) : 1e9
+    const rb = rank.has(b) ? rank.get(b) : 1e9
+    return ra !== rb ? ra - rb : a.localeCompare(b)
+  })
+  return [{ label: '全部', value: 'all' }, ...sorted.map((s) => ({ label: s, value: s }))]
+})
+function setChannel(v) {
+  filterChannel.value = v
+  filterChannelSub.value = 'all'
+}
+// 2.4.26（U-M4）：总表横条键盘可达——Enter/空格切换展开；guard 只放行直接落在横条本身的按键，
+// 内层按钮（查看全部等）上的按键不冒泡触发，避免一次按键既点按钮又折叠。点击行为不变（仍整条可点）。
+function onRecSummaryKeydown(e) {
+  if (e.target !== e.currentTarget) return
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault()
+    showFullTable.value = !showFullTable.value
+  }
+}
+function isTodayRec(r) {
+  const raw = String(r.at_raw || '').trim()
+  if (!raw) return false
+  const todayStr = todayCst()
+  if (/T|\+|Z$/.test(raw)) {
+    const d = new Date(raw)
+    if (Number.isNaN(d.getTime())) return false
+    return fmtCstDate(d) === todayStr
+  }
+  return raw.slice(0, 10) === todayStr
+}
+const showFullTable = ref(false)
+const showAllRows = ref(false)
+const allLimit = ref(200)
+const filteredLimit = ref(120) // 2.4.87：筛选结果超过 120 条可加载更多
+const recBoxRef = ref(null)
+const filterStatus = ref('all')
+const filterChannel = ref('all')
+const filterChannelSub = ref('all')
+const filterPoints = ref('all')
+const filterToday = ref(false)
+const chipPreset = ref('')
+const keyword = ref('')
+const keywordInput = ref('')
+function applyKeyword() {
+  keyword.value = String(keywordInput.value || '').trim().slice(0, 40)
+}
+function clearKeyword() {
+  keywordInput.value = ''
+  keyword.value = ''
+}
+function resetFilter() {
+  showAllRows.value = false
+  filterStatus.value = 'all'
+  filterChannel.value = 'all'
+  filterChannelSub.value = 'all'
+  filterPoints.value = 'all'
+  filterToday.value = false
+  chipPreset.value = ''
+  keyword.value = ''
+  keywordInput.value = ''
+}
+function applyChipFilter(preset) {
+  resetFilter();      showFullTable.value = true
+  if (preset === 'failed') {
+    filterStatus.value = '失败'
+  } else if (preset === 'pt_today') {
+    filterChannel.value = 'MP-PT'
+    filterToday.value = true
+  } else if (preset === 'monitor_today') {
+    filterChannel.value = '115频道监控'
+    filterToday.value = true
+  } else if (preset === 'organize_today') {
+    chipPreset.value = 'cloud_org'
+    filterChannel.value = '115网盘'
+    filterToday.value = true
+  } else if (preset === 'transfer_today') {
+    chipPreset.value = 'cloud_transfer'
+    filterToday.value = true
+  }
+  // 自动滚到转存记录表格（等展开渲染完）
+  nextTick(() => {
+    nextTick(() => {
+      try {
+        const el = recBoxRef.value
+        if (el && typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }
+      } catch (e) {}
+    })
+  })
+}
+const isFiltered = computed(
+  () => filterStatus.value !== 'all' || filterChannel.value !== 'all' || filterChannelSub.value !== 'all' || filterPoints.value !== 'all' || filterToday.value || !!chipPreset.value || !!keyword.value
+)
+const filtered = computed(() => {
+  const st = filterStatus.value
+  const ch = filterChannel.value
+  const chSub = filterChannelSub.value
+  const ptsF = filterPoints.value
+  const todayOnly = filterToday.value
+  const kw = keyword.value.toLowerCase()
+  return merged.value.filter((r) => {
+    const s = String(r.status || '')
+    if (st === '入库') {
+      // 2.4.32：最新入库（115/分享整理版已入库）与已洗版（洗版且已入库）都算入库。
+      if (!['已入库', '已整理', '洗版入库', '最新入库', '已洗版'].includes(s)) return false
+    } else if (st === '已下载') {
+      // 2.4.42：下载中与已下载同属下载阶段，一并筛出；下载失败（主动删除）
+      // 低调处理，只在“全部”里出现，不进失败筛选与失败计数。
+      if (!['已下载', '下载中'].includes(s)) return false
+    } else if (st === '失败') {
+      if (!r.is_failed) return false
+    } else if (st === '已删除') {
+      if (s !== '已删除') return false
+    } else if (st === '洗版') {
+      // 2.4.32：洗版同时认“洗版入库”（分享整理）与“已洗版”（MP-PT/网盘整理）。
+      if (!['洗版入库', '已洗版'].includes(s)) return false
+    }
+    if (ch !== 'all') {
+      if (dispCat(r) !== ch) return false
+      if (ch === '主动订阅' && chSub === '扣积分') {
+        if (!(Number(r.points) > 0)) return false
+      } else if (chSub !== 'all' && String(r.source_sub || '') !== chSub) return false
+    } else if (st === 'all' && !showAllRows.value) {
+      // 仅状态与渠道都为「全部」且未点「查看全部」时隐藏 115网盘整理/分享整理与过滤数据；点了「查看全部」就是全口径，不再隐藏；
+      // 明确筛某状态（如失败）时不过滤渠道，避免 chip 数字与列表对不上
+      if (dispCat(r) === '115网盘') return false
+      // 默认不显示过滤数据
+      if (String(r.status || '') === '过滤') return false
+    }
+    if (todayOnly && !isTodayRec(r)) return false
+    if (chipPreset.value === 'cloud_org') {
+      if (r.channel !== 'cloud') return false
+      // 2.4.32：加进“最新入库”与“已洗版”。
+      if (!['已入库', '洗版入库', '已删除', '最新入库', '已洗版'].includes(s)) return false
+    } else if (chipPreset.value === 'cloud_transfer') {
+      if (r.channel !== 'cloud') return false
+      if (s !== '已转存') return false
+    }
+    if (ptsF === 'paid') {
+      const p = r.points
+      if (p === null || p === undefined || Number(p) <= 0) return false
+    }
+    if (kw) {
+      const hay = ['title', 'reason', 'error_msg', 'eps', 'source'].map((k) => String(r[k] || '')).join(' ').toLowerCase()
+      if (!hay.includes(kw)) return false
+    }
+    return true
+  })
+})
+// 2.4.87：近 7 日 = 今天往前 6 天（原 -7 实际含 8 天）；
+const recentRows = computed(() => {
+  const cutoffStr = cstDateOffset(-6)
+  const d7 = filtered.value.filter((r) => String(r.at_raw || '').slice(0, 10) >= cutoffStr)
+  return { rows: (d7.length ? d7 : filtered.value.slice(0, 80)).slice(0, 200),
+           fallback: !d7.length }
+})
+watch([filterStatus, filterChannel, filterChannelSub, filterPoints,
+       filterToday, chipPreset, keyword],
+      () => { filteredLimit.value = 120 })
+const displayRows = computed(() => {
+  if (showAllRows.value) return filtered.value.slice(0, allLimit.value)
+  if (isFiltered.value) return filtered.value.slice(0, filteredLimit.value)
+  return recentRows.value.rows
+})
+// 2.4.26（F-S5）：总表行级派生字段一次算好（画质/悬浮窗/状态样式/来源色），模板不再每格反复调同一函数；
+// computed 派生，响应性不变；RecItemCard 仍用原始 rec（卡片内各算一次，不重复）。
+const tableRows = computed(() => displayRows.value.map((r) => {
+  const colors = sourceColors(r.source_cat, r.source_sub)
+  const stText = normStatusText(r.status)
+  return {
+    ...r,
+    _qual: recQual(r),
+    _qualTip: recQualTip(r),
+    _statusText: stText,
+    _statusStyle: statusBadgeStyle(stText, !!r.is_failed),
+    _catColor: colors.catColor,
+    _subColor: colors.subColor,
+    _epsFull: normRecEps(r, movieSids.value, movieTitles.value),
+    _epsTitle: epsTitleWithCount(r, movieSids.value, movieTitles.value)
+  }
+}))
+function recKey(r) {
+  return `${r.channel}|${r.title}|${r.eps}|${r.at_raw}|${r.status}|${r.source}|${r.id || ''}`
+}
+// 2.4.38：画质格/悬浮窗统一走 helpers qualAndTip（与 ShowDetail 同口径）。
+function recQual(r) { return qualAndTip(r).qual }
+function recQualTip(r) { return qualAndTip(r).tip }
+
+const RecItemCard = defineComponent({
+  props: {
+    rec: { type: Object, required: true },
+    movieSids: { type: Object, required: true },
+    movieTitles: { type: Object, required: true },
+    onShow: { type: Function }
+  },
+  setup(props2) {
+    return () => {
+      const r = props2.rec
+      const isCloud = r.channel === 'cloud'
+      const isFail = !!r.is_failed
+      const rTitle = String(r.title || '未知剧集')
+      const rPoster = String(r.poster || '')
+      // 2.4.21：清理性删除的“已入库”暗下来（status_dim），只剩 STRM 在库。
+      const [stFg0] = statusBadgeStyle(normStatusText(r.status), isFail)
+      const stFg = r.status_dim ? 'var(--mpt-text-3)' : stFg0
+      const srcParts = splitSource(r.source, r.source_cat, r.source_sub)
+      const { catColor: srcCatFg, subColor: srcSubFg } = sourceColors(srcParts.cat, srcParts.sub)
+      const epFull = normRecEps(r, props2.movieSids, props2.movieTitles)
+      const epDisp = shortEps(epFull, 40)
+      // 2.4.21：卡片第三行的画质同样默认不显示 WEB-DL（与表格格子同一规则）。
+      const qualText = stripWebDl(qualityWithTags(r))
+      const reasonFull = String(r.reason || r.error_msg || '').trim()
+      const reason = reasonFull ? shortReason(reasonFull) : ''
+      // 2.4.21：已下载超 24 小时未整理的 warn，金色显示（优先于原因）。
+      const warnText = String(r.warn || '').trim()
+      const hoverTip = String(r.error_msg || r.torrent_name || r.size || r.source || '')
+      const pts = r.points
+      const cardBd = isFail ? '1px solid rgba(248,113,113,0.35)' : '1px solid var(--mpt-w-007)'
+      const cardBl = isFail ? '3px solid rgba(248,113,113,0.75)' : '3px solid var(--mpt-w-014)'
+      const cardBg = isFail ? 'rgba(248,113,113,0.06)' : 'var(--mpt-w-0025)'
+      const clickable = r.sid !== null && r.sid !== undefined
+      const go = () => {
+        if (clickable) props2.onShow?.(r.sid)
+      }
+      // 第二行只放集数：前置「共 N 集」，后面不再挤画质/体积/积分（避免集数被截断）。
+      const epTotal = countEps(epFull)
+      const midSpans = []
+      if (epTotal > 0) {
+        midSpans.push(
+          // v2.4.1：与详情页 ShowDetail.vue:179 那行一致，加 opacity: 0.65（用户 2026-12-10 决定）。
+          // 只加透明度，不改 float、不改位置、不动“共 N 集”显示与否的逻辑。
+          h('span', { class: 'mpt-ep-total', style: 'font-size: 12px; font-weight: 600; color: var(--mpt-text-3); white-space: nowrap;' }, `共 ${epTotal} 集`)
+        )
+      }
+      midSpans.push(
+        h('span', { title: epTotal > 0 ? `${epFull}（共 ${epTotal} 集）` : epFull, style: 'font-size: 12.5px; font-weight: 600; color: var(--mpt-text-2c);' }, epDisp)
+      )
+      // 第三行：渠道/来源后面接画质 · 体积 · 积分。
+      const tailSpans = []
+      if (qualText) {
+        tailSpans.push(h('span', { style: 'font-size: 12px; color: var(--mpt-text-3); white-space: nowrap;' }, qualText))
+      }
+      if (r.size) {
+        tailSpans.push(h('span', { style: 'font-size: 12px; color: var(--mpt-text-3); white-space: nowrap;' }, r.size))
+      }
+      if (isCloud && pts !== null && pts !== undefined) {
+        const ptsTxt = Number(pts) === 0 ? '0 分' : `${pts} 分`
+        tailSpans.push(
+          h('span', { style: `font-size: 12px; font-weight: 600; white-space: nowrap; color: ${Number(pts) ? 'var(--mpt-gold)' : 'var(--mpt-text-3)'};` }, ptsTxt)
+        )
+      }
+      return h(
+        'div',
+        {
+          class: 'rounded-lg pa-3 mb-2',
+          style: `width: 100%; min-height: 96px; display: flex; flex-direction: column; justify-content: center; background: ${cardBg}; border: ${cardBd}; border-left: ${cardBl};`
+        },
+        [
+          h('div', { style: 'display: flex; align-items: center; gap: 12px; width: 100%;' }, [
+            h(
+              'div',
+              {
+                style: `width: 44px; min-width: 44px; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; background: var(--mpt-w-006);${clickable ? ' cursor: pointer;' : ''}`,
+                onClick: go
+              },
+              [
+                rPoster ? h('img', { src: rPoster, loading: 'lazy', decoding: 'async', onError: (e) => { e.target.style.display = 'none' }, style: 'width: 100%; height: 100%; object-fit: cover; display: block;' }) : h('div', { class: 'd-flex align-center justify-center text-subtitle-1 font-weight-bold text-medium-emphasis', style: 'width: 100%; height: 100%;' }, rTitle.slice(0, 1) || '?')
+              ]
+            ),
+            h('div', { style: 'flex: 1; min-width: 0;' }, [
+              h('div', { class: 'd-flex align-center justify-space-between ga-2' }, [
+                h(
+                  'div',
+                  {
+                    title: hoverTip,
+                    // 2.4.47（用户 19:28）：只有点击海报才跳详情，标题点击不跳。
+                    style: 'font-size: 14px; font-weight: 600; color: var(--mpt-text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;'
+                  },
+                  `《${rTitle}》`
+                ),
+                h('div', { class: 'd-flex align-center flex-shrink-0' }, [
+                  // 2.4.46：已入库理由不直写，悬浮窗只挂状态文字 span 本身（activator=parent），
+                  // 子节点为 VNode 数组（文字 + tooltip），不用 TEXT patchFlag（h() 默认 patchFlag 0）。
+                  h('span', { style: `font-size: 12px; font-weight: ${r.status_dim ? '400' : '600'}; color: ${stFg}; white-space: nowrap;` }, [
+                    normStatusText(r.status),
+                    normStatusText(r.status) === '已入库' && reasonFull
+                      ? h(resolveComponent('v-tooltip'), { activator: 'parent', location: 'top', maxWidth: 480 }, {
+                          default: () => [h('div', { style: 'padding: 4px 2px; min-width: 240px; font-size: 13px; line-height: 1.7; white-space: normal; word-break: break-word;' }, reasonFull)]
+                        })
+                      : null
+                  ])
+                ])
+              ]),
+              h('div', { class: 'd-flex align-center justify-space-between ga-2 mt-1' }, [
+                h('div', { class: 'd-flex flex-wrap align-center ga-1', style: 'flex: 1; min-width: 0;' }, midSpans),
+                h(
+                  'span',
+                  {
+                    // 2.4.46：已入库理由改状态悬浮，此处不再直写、也不带原生 title；warn 警示仍直写。
+                    title: normStatusText(r.status) === '已入库' ? (warnText || undefined) : (warnText || reasonFull),
+                    class: isFail ? 'text-caption text-error text-right flex-shrink-0' : 'text-caption text-medium-emphasis text-right flex-shrink-0',
+                    style: `white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 42%; flex-shrink: 0; text-align: right;${warnText ? ' color: var(--mpt-gold); font-weight: 600;' : ''}`
+                  },
+                  warnText || (normStatusText(r.status) === '已入库' ? '' : reason) || ''
+                )
+              ]),
+              h('div', { class: 'd-flex flex-wrap align-center justify-space-between text-caption mt-1 ga-2' }, [
+                h(
+                  'div',
+                  {
+                    class: 'd-flex flex-wrap align-center ga-1',
+                    style: 'opacity: 0.9; font-weight: 500; min-width: 0; flex: 1; overflow: hidden;'
+                  },
+                  [
+                    h('span', { style: `color: ${srcCatFg}; white-space: nowrap;` }, srcParts.cat),
+                    srcParts.sub ? h('span', { style: `color: ${srcSubFg}; font-weight: ${String(srcParts.sub || '').includes('Re0') ? '600' : '400'}; white-space: nowrap;` }, `/${srcParts.sub}`) : null,
+                    tailSpans.length ? h('span', { style: 'color: var(--mpt-text-4); white-space: nowrap;' }, '·') : null,
+                    // 2.4.22：悬浮窗只在滑到画质/体积/积分文字本身时触发——
+                    // tailSpans 与 v-tooltip 包在同一个 span 里，activator="parent"
+                    // 挂在这个 span 上，不挂整个 div；滑到来源文字上不触发。
+                    // 2.4.21：画质/体积/积分悬浮详情（与 GapfillCard 悬浮窗同一做法；
+                    // 原生 title 气泡调不了字号颜色，不用）。
+                    tailSpans.length ? h('span', { style: 'display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;' }, [
+                      ...tailSpans,
+                      h(resolveComponent('v-tooltip'), { activator: 'parent', location: 'top', maxWidth: 480 }, {
+                        default: () => [h('div', { style: 'padding: 4px 2px; min-width: 240px;' }, recQualTip(r).map((row) =>
+                          h('div', { style: 'display: flex; gap: 8px; font-size: 10px; line-height: 1.7;' }, [
+                            h('span', { style: 'color: var(--mpt-text-3); flex-shrink: 0;' }, row.label),
+                            h('span', { style: row.tone === 'gold' ? 'color: var(--mpt-gold); font-weight: 600;' : 'color: var(--mpt-text-1);' }, row.value)
+                          ])
+                        ))]
+                      })
+                    ]) : null,
+                  ]
+                ),
+                h('span', { class: 'text-no-wrap flex-shrink-0', style: 'color: var(--mpt-text-4);' }, [
+                  String(r.at || ''),
+                  h(resolveComponent('v-tooltip'), { activator: 'parent', location: 'top', maxWidth: 480 }, {
+                    default: () => [h('div', { style: 'padding: 4px 2px; min-width: 240px;' }, recTimeTip(r).map((row) =>
+                      h('div', { style: 'display: flex; gap: 8px; font-size: 10px; line-height: 1.7;' }, [
+                        h('span', { style: 'color: var(--mpt-text-3); flex-shrink: 0;' }, row.label),
+                        h('span', { style: row.tone === 'warn' ? 'color: var(--mpt-orange);' : 'color: var(--mpt-text-1);' }, row.value)
+                      ])
+                    ))]
+                  })
+                ])
+              ])
+            ])
+          ])
+        ]
+      )
+    }
+  }
+})
+</script>
+
+<style>
+/* 备份 v252 全局样式（AppPage-v252.css:399-476, 827-838）：转存记录折叠横条与总表、窄屏原因双标签，非 scoped，照原样保留。 */
+/* 筛选区药丸分三类（2.4.13，用户批准）：① “全部” 13px 字 / 字重 600；② 内容药丸 12px 字 / 左右 10px；③ 重置 12px 字。
+   2.4.14 第 3 项：未选中改回白色（2.4.13 的统一紫描边撤销；:color 只在选中时 primary，来源行子项未选中恢复 dim 内联色）；
+   三行药丸容器垂直居中（align-center）。尺寸与间距（gap 10px）不变。
+   2.4.26（U-M5）：删掉三类药丸的高度覆盖（原 28px/32px !important，与 AppPage 480px 窄屏 36px 下限打架），
+   高度跟随全站（窄屏 36px）；只留内边距/字号/字重。 */
+.mpttd-page .rec-filter-btn.v-btn--size-small {
+  padding: 0 10px !important;
+  font-size: 12px !important;
+}
+.mpttd-page .rec-filter-btn.rec-filter-all.v-btn--size-small {
+  padding: 0 12px !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+}
+.mpttd-page .rec-filter-btn.rec-filter-reset.v-btn--size-small {
+  font-size: 12px !important;
+}
+/* 2.4.96（用户 01:08）：搜索框统一 32px，与洗版候选表/海报墙同款（999 圆角、13px、16px 图标）。 */
+.mpttd-page .rec-search .v-field { height: 32px; min-height: 32px; font-size: 13px; border-radius: 999px; background: transparent; }
+.mpttd-page .rec-search .v-field__input { min-height: 32px; padding-top: 0; padding-bottom: 0; font-size: 13px; }
+.mpttd-page .rec-search .v-field__outline { color: var(--mpt-w-016); }
+.mpttd-page .rec-search .v-field--focused .v-field__outline { color: rgb(var(--v-theme-primary)); }
+.mpttd-page .rec-search .v-field__prepend-inner .v-icon, .mpttd-page .rec-search .v-field__clearable .v-icon { font-size: 16px; }
+.fold-box {
+  width: 100%;
+  border: 1px solid var(--mpt-w-008);
+  border-radius: 11px;
+  overflow: hidden;
+  background: var(--mpt-w-0016);
+}
+.fold-summary {
+  padding: 11px 16px;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--mpt-gold);
+  background: var(--mpt-w-002);
+  transition: background 0.16s ease;
+}
+.fold-summary::-webkit-details-marker {
+  display: none;
+}
+.fold-summary:hover {
+  background: var(--mpt-w-0045);
+}
+/* 2.4.26（U-M3/U-M4）：键盘焦点必须可见——折叠头与总表横条聚焦时用 primary 紫描边。 */
+.fold-summary:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+.rec-table-summary:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+.rec-table-box {
+  width: 100%;
+  margin-top: 14px;
+  border: 1px solid var(--mpt-w-008);
+  border-radius: 11px;
+  overflow: hidden;
+  background: var(--mpt-w-0016);
+}
+.rec-table-summary {
+  padding: 11px 16px;
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--mpt-gold);
+  background: var(--mpt-w-0022);
+  cursor: pointer;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transition: background 0.16s ease;
+}
+.rec-table-summary:hover {
+  background: var(--mpt-w-0045);
+}
+.rec-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+/* table-layout 只对真正的 <table> 生效：v-table 外层 div 上的声明不起作用，
+   须写到 wrapper 里的 table 上，否则 auto 布局下行数一多、长内容就把列撑宽 */
+.rec-table .v-table__wrapper table {
+  table-layout: fixed;
+  width: 100%;
+}
+/* v-table 迁移后：保持透明底，透出 .rec-table-box 的底色，与其余 v-table 视觉一致 */
+.rec-table.v-table,
+.rec-table .v-table__wrapper {
+  background: transparent;
+}
+.rec-table thead th {
+  color: var(--mpt-text-3);
+  background: var(--mpt-w-0018);
+}
+.rec-table tbody tr:hover {
+  background: var(--mpt-w-0025);
+}
+.rec-table td,
+.rec-table th {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* ---- 窄屏双标签默认态（桌面）：原因只显示短版，「最新记录（续）」不变 ---- */
+.rec-reason-full { display: none; }
+.mpt-latest-t2 { display: none; }
+</style>
