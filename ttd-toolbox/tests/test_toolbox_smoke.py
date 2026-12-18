@@ -16,11 +16,11 @@ class ManifestTest(unittest.TestCase):
         on_disk = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(on_disk, toolbox.PLUGIN_MANIFEST)
 
-    def test_six_actions(self):
+    def test_actions(self):
         action = next(i for i in toolbox.PLUGIN_MANIFEST["inputs"] if i["name"] == "action")
         self.assertEqual(
             [o["value"] for o in action["options"]],
-            ["reconcile", "backfill", "run_due", "re0_gate", "deeplink_guard", "sync_guard"],
+            ["reconcile", "backfill", "run_due", "re0_gate", "deeplink_guard", "sync_guard", "sync_config"],
         )
 
     def test_no_private_identifiers(self):
@@ -46,3 +46,49 @@ class PureFunctionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConfigSync236Test(unittest.TestCase):
+    """2.3.6 MP 唯一配置源：只读拉取、令牌只存凭据文件、失败告警。"""
+
+    def test_sync_ok_stores_token_not_in_state(self):
+        import tempfile, os, stat
+        orig = toolbox._http
+        toolbox._http = lambda *a, **k: (200, {"success": True, "data": {
+            "source": "MpTtdLink", "version": "2.5.17",
+            "sync_at": "2026-12-18 14:00:00",
+            "ttd_base_url": "http://127.0.0.1:12366",
+            "mp_base_url": "http://127.0.0.1:3001",
+            "ttd_token": "test-ttd-token", "ttd_token_configured": True}}, False)
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                state = toolbox._sync_config_from_mp(
+                    "http://127.0.0.1:3001", "test-mp-token", pathlib.Path(td))
+                self.assertEqual(state["status"], "ok")
+                self.assertNotIn("test-ttd-token", json.dumps(state))
+                creds = json.loads((pathlib.Path(td) / "credentials.json").read_text())
+                self.assertEqual(creds["ttd_token"], "test-ttd-token")
+                mode = stat.S_IMODE(os.stat(pathlib.Path(td) / "credentials.json").st_mode)
+                self.assertEqual(mode, 0o600)
+                saved = json.loads((pathlib.Path(td) / "sync_state.json").read_text())
+                self.assertNotIn("test-ttd-token", json.dumps(saved))
+        finally:
+            toolbox._http = orig
+
+    def test_sync_failure_is_visible(self):
+        import tempfile
+        orig = toolbox._http
+        toolbox._http = lambda *a, **k: (401, {"success": False, "message": "unauthorized"}, False)
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                state = toolbox._sync_config_from_mp(
+                    "http://127.0.0.1:3001", "bad", pathlib.Path(td))
+                self.assertEqual(state["status"], "error")
+                self.assertIn("401", state["error"])
+        finally:
+            toolbox._http = orig
+
+    def test_readonly_labels(self):
+        for name in ("ttd_base_url", "ttd_token", "mp_base_url", "mp_token"):
+            inp = next(i for i in toolbox.PLUGIN_MANIFEST["inputs"] if i["name"] == name)
+            self.assertIn("只读", inp["label"])

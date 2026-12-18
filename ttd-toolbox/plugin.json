@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "mp-ttd-link-toolbox",
   "name": "MP-TTD 联动工具箱",
-  "version": "2.3.5",
+  "version": "2.3.6",
   "description": "每天自动对账 MoviePilot 与 TgtoDrive 的追剧缺集：汇报缺哪些集、今日积分与洗版；对账/补搜不自动转存；Re0 解锁 gate 仅对确实缺集的包自动解锁转存并补发汇总通知。",
   "author": "TheOne-668",
   "timeout": 900,
@@ -12,7 +12,7 @@
     "components": [
       {
         "type": "alert",
-        "text": "定时计划各自使用独立参数，修改表单不影响定时任务。Re0 解锁阈值自动跟随 TTD 侧「REO 频道积分阈值」，此处无需设置。",
+        "text": "⚠️ 未同步/未配置时请到 MoviePilot 的 MpTtdLink 插件配置页填写，配置将自动同步到此处；本页地址/令牌只读展示、修改无效。已同步时运行「同步配置」可看同步时间与连通状态；同步失效请回 MP 侧检查 MpTtdLink 配置与同步开关。定时计划各自使用独立参数，修改表单不影响定时任务。Re0 解锁阈值自动跟随 TTD 侧「REO 频道积分阈值」，此处无需设置。",
         "style": {
           "tone": "warning"
         }
@@ -46,7 +46,7 @@
           },
           {
             "type": "group",
-            "label": "令牌与地址",
+            "label": "令牌与地址（只读·MP 同步）",
             "children": [
               {
                 "type": "grid",
@@ -134,6 +134,10 @@
         {
           "label": "自检：检查插件四处副本是否一致",
           "value": "sync_guard"
+        },
+        {
+          "label": "同步配置：从 MP 拉取（只读展示状态）",
+          "value": "sync_config"
         }
       ],
       "help": "对账不改任何数据；补搜仅建订阅和搜候选，不自动扣分转存。"
@@ -157,38 +161,38 @@
     },
     {
       "name": "ttd_base_url",
-      "label": "TgtoDrive 地址",
+      "label": "TgtoDrive 地址（只读·MP 同步）",
       "type": "text",
       "default": "http://127.0.0.1:12366",
-      "help": "同机部署默认本机地址，勿改成局域网 IP。"
+      "help": "由 MP 的 MpTtdLink 配置同步派生，此处修改无效。"
     },
     {
       "name": "ttd_token",
-      "label": "TgtoDrive 令牌",
+      "label": "TgtoDrive 令牌（只读·MP 同步）",
       "type": "password",
       "default": "",
-      "help": "在「实用工具 → OpenAPI」创建并填入，留空则读取私有凭据文件。"
+      "help": "在 MP 的 MpTtdLink 配置页填写，此处不回显明文、修改无效。"
     },
     {
       "name": "mp_base_url",
-      "label": "MoviePilot 地址",
+      "label": "MoviePilot 地址（只读·MP 同步）",
       "type": "text",
       "default": "http://127.0.0.1:3001",
-      "help": "同机部署默认本机地址，勿改成局域网 IP。"
+      "help": "由 MP 同步派生，此处修改无效。"
     },
     {
       "name": "mp_token",
-      "label": "MoviePilot 令牌",
+      "label": "MoviePilot 令牌（只读·私有凭据）",
       "type": "password",
       "default": "",
-      "help": "填入 MoviePilot API Token，留空则读取私有凭据文件（「到期检查」无需）。"
+      "help": "首次引导凭据存私有文件，此处修改无效；轮换后更新私有凭据文件。"
     },
     {
       "name": "target_provider",
-      "label": "新订阅目标网盘",
+      "label": "新订阅目标网盘（只读·MP 同步）",
       "type": "text",
       "default": "115",
-      "help": "新建订阅默认转存到的网盘代号。"
+      "help": "由 MP 资源类型多选派生（目前只走 115，123/光鸭接口保留），此处修改无效。"
     },
     {
       "name": "max_points",
@@ -201,11 +205,11 @@
     },
     {
       "name": "sources_override",
-      "label": "限定资源源（可选）",
+      "label": "限定资源源（只读·MP 同步）",
       "type": "text",
       "default": "",
       "placeholder": "留空按系统设置；如：115,123,guangya",
-      "help": "留空使用影视发现默认源，限定时用英文逗号分隔。"
+      "help": "与 MP 资源类型统一口径同步，留空=TTD 影视发现默认源，此处修改无效。"
     },
     {
       "name": "re0_gate_enabled",

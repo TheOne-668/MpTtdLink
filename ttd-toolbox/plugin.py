@@ -71,7 +71,7 @@ PLUGIN_MANIFEST = {
     "schema_version": 1,
     "id": "mp-ttd-link-toolbox",
     "name": "MP-TTD 联动工具箱",
-    "version": "2.3.5",
+    "version": "2.3.6",
     "description": "每天自动对账 MoviePilot 与 TgtoDrive 的追剧缺集：汇报缺哪些集、今日积分与洗版；对账/补搜不自动转存；Re0 解锁 gate 仅对确实缺集的包自动解锁转存并补发汇总通知。",
     "author": "TheOne-668",
     "timeout": 900,
@@ -79,7 +79,7 @@ PLUGIN_MANIFEST = {
         "layout": "stack",
         "width": "wide",
         "components": [
-            {"type": "alert", "text": "定时计划各自使用独立参数，修改表单不影响定时任务。Re0 解锁阈值自动跟随 TTD 侧「REO 频道积分阈值」，此处无需设置。", "style": {"tone": "warning"}},
+            {"type": "alert", "text": "⚠️ 未同步/未配置时请到 MoviePilot 的 MpTtdLink 插件配置页填写，配置将自动同步到此处；本页地址/令牌只读展示、修改无效。已同步时运行「同步配置」可看同步时间与连通状态；同步失效请回 MP 侧检查 MpTtdLink 配置与同步开关。定时计划各自使用独立参数，修改表单不影响定时任务。Re0 解锁阈值自动跟随 TTD 侧「REO 频道积分阈值」，此处无需设置。", "style": {"tone": "warning"}},
             {"type": "tabs", "children": [
                 {"type": "group", "label": "常用", "children": [
                     {"type": "grid", "columns": 2, "children": [
@@ -88,7 +88,7 @@ PLUGIN_MANIFEST = {
                         {"type": "field", "name": "tmdb_ids"},
                     ]},
                 ]},
-                {"type": "group", "label": "令牌与地址", "children": [
+                {"type": "group", "label": "令牌与地址（只读·MP 同步）", "children": [
                     {"type": "grid", "columns": 2, "children": [
                         {"type": "field", "name": "ttd_token"},
                         {"type": "field", "name": "mp_token"},
@@ -114,28 +114,29 @@ PLUGIN_MANIFEST = {
                      {"label": "检查到期的订阅：只查轮到检查的", "value": "run_due"},
                      {"label": "Re0 解锁：按缺集转存 Re0 新帖", "value": "re0_gate"},
                      {"label": "自检：检查并修复 TTD 详情深链补丁", "value": "deeplink_guard"},
-                     {"label": "自检：检查插件四处副本是否一致", "value": "sync_guard"}],
+                     {"label": "自检：检查插件四处副本是否一致", "value": "sync_guard"},
+                     {"label": "同步配置：从 MP 拉取（只读展示状态）", "value": "sync_config"}],
          "help": "对账不改任何数据；补搜仅建订阅和搜候选，不自动扣分转存。"},
         {"name": "max_items", "label": "一次最多搜几集", "type": "number", "default": 20, "min": 1, "max": 500,
          "help": "按集计算单轮上限（1–500），超出部分留待下次继续。真实约束是整轮 900 秒超时。"},
         {"name": "tmdb_ids", "label": "只查这几部剧（可选）", "type": "text", "default": "",
          "placeholder": "例如：281233（多个用逗号分隔，留空查全部）",
          "help": "填入 TMDB 编号（支持英文/中文逗号分隔），留空即查全部缺集剧目。"},
-        {"name": "ttd_base_url", "label": "TgtoDrive 地址", "type": "text", "default": "http://127.0.0.1:12366",
-         "help": "同机部署默认本机地址，勿改成局域网 IP。"},
-        {"name": "ttd_token", "label": "TgtoDrive 令牌", "type": "password", "default": "",
-         "help": "在「实用工具 → OpenAPI」创建并填入，留空则读取私有凭据文件。"},
-        {"name": "mp_base_url", "label": "MoviePilot 地址", "type": "text", "default": "http://127.0.0.1:3001",
-         "help": "同机部署默认本机地址，勿改成局域网 IP。"},
-        {"name": "mp_token", "label": "MoviePilot 令牌", "type": "password", "default": "",
-         "help": "填入 MoviePilot API Token，留空则读取私有凭据文件（「到期检查」无需）。"},
-        {"name": "target_provider", "label": "新订阅目标网盘", "type": "text", "default": "115",
-         "help": "新建订阅默认转存到的网盘代号。"},
+        {"name": "ttd_base_url", "label": "TgtoDrive 地址（只读·MP 同步）", "type": "text", "default": "http://127.0.0.1:12366",
+         "help": "由 MP 的 MpTtdLink 配置同步派生，此处修改无效。"},
+        {"name": "ttd_token", "label": "TgtoDrive 令牌（只读·MP 同步）", "type": "password", "default": "",
+         "help": "在 MP 的 MpTtdLink 配置页填写，此处不回显明文、修改无效。"},
+        {"name": "mp_base_url", "label": "MoviePilot 地址（只读·MP 同步）", "type": "text", "default": "http://127.0.0.1:3001",
+         "help": "由 MP 同步派生，此处修改无效。"},
+        {"name": "mp_token", "label": "MoviePilot 令牌（只读·私有凭据）", "type": "password", "default": "",
+         "help": "首次引导凭据存私有文件，此处修改无效；轮换后更新私有凭据文件。"},
+        {"name": "target_provider", "label": "新订阅目标网盘（只读·MP 同步）", "type": "text", "default": "115",
+         "help": "由 MP 资源类型多选派生（目前只走 115，123/光鸭接口保留），此处修改无效。"},
         {"name": "max_points", "label": "单条最高积分", "type": "number", "default": 10, "min": 0, "max": 10,
          "help": "单条解锁上限（0–10 分），每日总上限 100 分。"},
-        {"name": "sources_override", "label": "限定资源源（可选）", "type": "text", "default": "",
+        {"name": "sources_override", "label": "限定资源源（只读·MP 同步）", "type": "text", "default": "",
          "placeholder": "留空按系统设置；如：115,123,guangya",
-         "help": "留空使用影视发现默认源，限定时用英文逗号分隔。"},
+         "help": "与 MP 资源类型统一口径同步，留空=TTD 影视发现默认源，此处修改无效。"},
         {"name": "re0_gate_enabled", "label": "启用 Re0 解锁 gate", "type": "boolean", "default": True,
          "help": "关闭后定时监控空跑，不拉取频道新帖。"},
     ],
@@ -2970,6 +2971,81 @@ def _deeplink_guard():
     return result
 
 
+
+# ---- 2.3.6 配置同步：MP 为唯一配置源，本工具箱只读拉取 ----
+def _sync_config_from_mp(mp_base, mp_token, data_dir):
+    """从 MpTtdLink 拉取同步配置：地址只读展示，令牌只存私有凭据文件
+    （600，不回显、不进日志/结果）。失败写 sync_state 并返回错误，
+    调用方必须把失败放进结果告警，不静默。"""
+    state_file = data_dir / "sync_state.json"
+    cred_file = data_dir / "credentials.json"
+    def _save_state(state):
+        try:
+            data_dir.mkdir(parents=True, exist_ok=True)
+            state_file.write_text(json.dumps(state, ensure_ascii=False),
+                                  encoding="utf-8")
+        except OSError:
+            pass
+    if not mp_token:
+        state = {"status": "error", "error": "缺少 MoviePilot 令牌，无法拉取同步配置",
+                 "at": int(time.time())}
+        _save_state(state)
+        print("⚠️ 配置同步失败：%s" % state["error"])
+        return state
+    status, payload, _ = _http(
+        "POST", mp_base + "/api/v1/plugin/MpTtdLink/toolbox_config",
+        token=mp_token, token_style="x-api-key", body={},
+        timeout=15, retries=1)
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if status != 200 or not isinstance(data, dict) or not payload.get("success"):
+        msg = ""
+        if isinstance(payload, dict):
+            msg = str(payload.get("message") or "")[:160]
+        state = {"status": "error",
+                 "error": "MP 同步接口失败 HTTP %s %s" % (status, msg),
+                 "at": int(time.time())}
+        _save_state(state)
+        print("⚠️ 配置同步失败：%s" % state["error"])
+        return state
+    creds = {}
+    try:
+        if cred_file.exists():
+            loaded = json.loads(cred_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                creds = loaded
+    except (ValueError, OSError):
+        creds = {}
+    if data.get("ttd_token"):
+        creds["ttd_token"] = str(data["ttd_token"])
+    creds.setdefault("mp_token", mp_token)
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        cred_file.write_text(json.dumps(creds, ensure_ascii=False),
+                             encoding="utf-8")
+        os.chmod(cred_file, 0o600)
+    except OSError as exc:
+        state = {"status": "error", "error": "凭据文件写入失败：%s" % exc,
+                 "at": int(time.time())}
+        _save_state(state)
+        print("⚠️ 配置同步失败：%s" % state["error"])
+        return state
+    state = {"status": "ok", "sync_at": data.get("sync_at") or "",
+             "source": data.get("source") or "MpTtdLink",
+             "source_version": data.get("version") or "",
+             "ttd_base_url": data.get("ttd_base_url") or "",
+             "mp_base_url": data.get("mp_base_url") or "",
+             "ttd_token_configured": bool(data.get("ttd_token_configured")),
+             "allowed_providers": data.get("allowed_providers") or [],
+             "ttd_configured_providers": data.get("ttd_configured_providers") or [],
+             "target_provider": data.get("target_provider") or "115",
+             "sources_override": data.get("sources_override") or [],
+             "at": int(time.time())}
+    _save_state(state)
+    print("配置同步成功：来源 MP MpTtdLink %s，同步时间 %s（令牌不回显）"
+          % (state["source_version"], state["sync_at"]))
+    return state
+
+
 # ---- 主入口 ----
 def run(params, context):
     data_dir = Path(context.get("data_dir", "."))
@@ -2990,22 +3066,44 @@ def run(params, context):
     max_points = _as_int(params.get("max_points", DEFAULT_POINTS), DEFAULT_POINTS)
     if max_points is None:
         max_points = DEFAULT_POINTS
-    target_provider = str(params.get("target_provider", "115") or "115").strip()
+    target_provider = "115"  # 只读：同步成功后以 MP 派生值为准，参数忽略
 
-    ttd_base = _resolve_base(params.get("ttd_base_url"), "TGTO_OPENAPI_BASE_URL",
+    # 2.3.6：地址/令牌只读，表单与计划参数里的值一律忽略；
+    # 地址用同机默认，令牌以 MP 同步写入的私有凭据为准。
+    ttd_base = _resolve_base(None, "TGTO_OPENAPI_BASE_URL",
                              "http://127.0.0.1:12366")
-    mp_base = _resolve_base(params.get("mp_base_url"), "MP_BASE_URL",
+    mp_base = _resolve_base(None, "MP_BASE_URL",
                             "http://127.0.0.1:3001")
     ttd_token = _resolve_token(params.get("ttd_token"), "TGTO_OPENAPI_TOKEN",
                                cred_file, "ttd_token")
     mp_token = _resolve_token(params.get("mp_token"), "MP_API_TOKEN",
                               cred_file, "mp_token")
+    _sync_state = _sync_config_from_mp(mp_base, mp_token, data_dir)
+    if _sync_state.get("status") == "ok":
+        if _sync_state.get("ttd_base_url"):
+            ttd_base = str(_sync_state["ttd_base_url"]).rstrip("/")
+        if _sync_state.get("mp_base_url"):
+            mp_base = str(_sync_state["mp_base_url"]).rstrip("/")
+        ttd_token = _resolve_token(None, "TGTO_OPENAPI_TOKEN",
+                                   cred_file, "ttd_token") or ttd_token
+        # 资源类型实际生效：目标网盘与限定资源源按 MP 同步值，不只显示。
+        if _sync_state.get("target_provider"):
+            target_provider = str(_sync_state["target_provider"]).strip() or target_provider
+    if action == "sync_config":
+        if _sync_state.get("status") == "ok":
+            _notes = ["✅ 已同步：地址/令牌只读展示（令牌不回显），"
+                      "同步时间 %s，连通状态正常。" % _sync_state.get("sync_at", "")]
+        else:
+            _notes = ["⚠️ 同步失效：%s。请到 MoviePilot 的 MpTtdLink 插件配置页"
+                      "检查填写与同步开关，配置将自动同步到此处。"
+                      % _sync_state.get("error", "未知错误")]
+        return {"action": action, "config_sync": _sync_state, "notes": _notes}
 
     sources_override = []
-    raw_sources = str(params.get("sources_override", "") or "").strip()
-    if raw_sources:
-        sources_override = [s.strip() for s in raw_sources.replace("，", ",").split(",")
-                            if s.strip()]
+    if _sync_state.get("status") == "ok":
+        sources_override = [str(x).strip() for x in
+                            (_sync_state.get("sources_override") or [])
+                            if str(x).strip()]
 
     tmdb_filter = set()
     raw_ids = str(params.get("tmdb_ids", "") or "").strip()
@@ -3041,8 +3139,13 @@ def run(params, context):
         "failures": [],
         "unknown_503": [],
         "notes": [],
+        "config_sync": _sync_state,
     }
     posters = {"tmdb": {}, "sub": {}}  # 步骤③拉到 TTD 订阅后才有海报地址
+    if _sync_state.get("status") != "ok":
+        result["notes"].append(
+            "⚠️ 配置同步失败：%s（继续用现有私有凭据，请到 MP 检查 MpTtdLink 配置）"
+            % _sync_state.get("error", "未知错误"))
 
     if not ttd_token:
         raise ValueError("缺少 TgtoDrive OpenAPI Token：请在表单填写，或设环境变量 "

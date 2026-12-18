@@ -743,7 +743,7 @@ class MpTtdLink(_PluginBase):
     # 插件图标
     plugin_icon = "mpttdlink.png"
     # 插件版本
-    plugin_version = "2.5.16"
+    plugin_version = "2.5.17"
     # 插件作者
     plugin_author = "TheOne-668"
     # 作者主页
@@ -770,6 +770,9 @@ class MpTtdLink(_PluginBase):
     )
     _auto_run = True
     _writeback = True
+    # 2.5.17 配置同步：MP 为唯一配置源，TTD 工具箱只读拉取（哥哥定）。
+    _sync_toolbox = True
+    _toolbox_sync_at = ""
     # 新剧订阅开始集数默认（v1.3.14）：电视剧、开始集数未指定、仍在播时，
     # 默认从最新已播集往前 N 集开始（N 由 start_ep_back 控制，默认 3）。
     _start_ep_auto = True
@@ -932,6 +935,7 @@ class MpTtdLink(_PluginBase):
             }
             self._auto_run = bool(config.get("auto_run", True))
             self._writeback = bool(config.get("writeback", True))
+            self._sync_toolbox = bool(config.get("sync_toolbox", True))
             # 新剧订阅开始集数默认（v1.3.14）：开关 + 往前集数，非法值回退默认值。
             self._start_ep_auto = bool(config.get("start_ep_auto", True))
             try:
@@ -1226,7 +1230,7 @@ class MpTtdLink(_PluginBase):
                                             "model": "ttd_base",
                                             "label": "TgtoDrive 地址",
                                             "placeholder": DEFAULT_TTD_BASE,
-                                            "hint": "MP 容器内请填 Docker 网关地址（默认），局域网 IP 与 127.0.0.1 在容器内不通",
+                                            "hint": "MP 容器内请填 Docker 网关地址（默认），局域网 IP 与 127.0.0.1 在容器内不通；TTD 侧工具箱在 TTD 容器内用 127.0.0.1，两边地址不同、不要照抄",
                                             "persistent-hint": True,
                                         },
                                     }
@@ -1243,7 +1247,7 @@ class MpTtdLink(_PluginBase):
                                             "label": "访问令牌（OpenAPI Bearer Token）",
                                             "type": "password",
                                             "placeholder": "在 TgtoDrive 网页创建 OpenAPI 令牌后粘贴",
-                                            "hint": "令牌只存配置，不会出现在日志与通知中",
+                                            "hint": "令牌只存配置，不会出现在日志与通知中；与 TTD 侧工具箱的令牌分开填，不自动同步（防令牌跨容器明文扩散）",
                                             "persistent-hint": True,
                                         },
                                     }
@@ -3940,6 +3944,9 @@ class MpTtdLink(_PluginBase):
                          _qc_daily, "daily_points_cap"),
                 _cfg_row("整包兜底", [("开", True), ("关", False)],
                          _qc_fallback, "pack_text_fallback", is_bool=True),
+                _cfg_row("工具箱同步", [("开", True), ("关", False)],
+                         bool(getattr(self, "_sync_toolbox", True)),
+                         "sync_toolbox", is_bool=True),
                 _cfg_row("洗版自动扫库", [("开", True), ("关", False)],
                          bool(_qc.get("auto_wash_scan", True)),
                          "auto_wash_scan", is_bool=True),
@@ -4262,6 +4269,13 @@ class MpTtdLink(_PluginBase):
                 _apply_after_save.append(
                     lambda k=_k, val=_v: setattr(self, "_" + k, val))
                 updated[_k] = _v
+        # sync_toolbox（2.5.17 配置同步开关，布尔，点选即改立即生效）
+        if "sync_toolbox" in p:
+            _v = _bool_field(p.get("sync_toolbox"))
+            full["sync_toolbox"] = _v
+            _apply_after_save.append(
+                lambda val=_v: setattr(self, "_sync_toolbox", val))
+            updated["sync_toolbox"] = _v
         # pack_text_fallback（布尔）
         if "pack_text_fallback" in p:
             _v = _bool_field(p.get("pack_text_fallback"))
@@ -4331,6 +4345,13 @@ class MpTtdLink(_PluginBase):
                 "methods": ["GET"],
                 "auth": "bear",
                 "summary": "联动状态（不含令牌）",
+            },
+            {
+                "path": "/toolbox_config",
+                "endpoint": self.api_toolbox_config,
+                "methods": ["POST"],
+                "auth": "bear",
+                "summary": "TTD 工具箱只读拉取同步配置（MP 为唯一配置源）",
             },
             {
                 "path": "/snapshot",
@@ -5107,6 +5128,8 @@ class MpTtdLink(_PluginBase):
             "unlinked_count": snap_totals.get("unlinked", 0),
             "unlinked": snap_meta.get("unlinked", []) if isinstance(snap_meta, dict) else [],
             "writeback": self._writeback,
+            "sync_toolbox": bool(getattr(self, "_sync_toolbox", True)),
+            "toolbox_sync_at": getattr(self, "_toolbox_sync_at", ""),
             "auto_gapfill": self._auto_gapfill,
             "auto_wash_scan": bool(getattr(self, "_auto_wash_scan", True)),
             "wash_auto": self._wash_auto_summary(),
@@ -5118,6 +5141,49 @@ class MpTtdLink(_PluginBase):
             "display_snapshot_ok": bool(snap_meta.get("ok")),
             "ledger": self._ledger_status_summary(),
         }
+
+    def api_toolbox_config(self, payload: Dict[str, Any] = None) -> Dict[str, Any]:
+        """2.5.17 配置同步（哥哥定）：MP（本插件配置页）为唯一配置源，
+        TTD 侧工具箱只读拉取、不能修改。地址按工具箱所在网络命名空间
+        派生（TTD 容器 host 网络用 127.0.0.1，端口跟随 ttd_base）；
+        令牌只经 MP 鉴权接口下发供工具箱存入私有凭据文件，
+        不回显到工具箱表单、不进日志。同步失败由工具箱侧告警。"""
+        if not getattr(self, "_sync_toolbox", True):
+            logger.warning("MpTtdLink 工具箱同步拉取被拒：同步开关已关闭")
+            return self._api_resp(False, "工具箱同步开关已关闭（MP 配置页可开启）", None)
+        from urllib.parse import urlparse
+        port = 12366
+        try:
+            parsed_port = urlparse(str(getattr(self, "_ttd_base", "") or "")).port
+            if parsed_port:
+                port = int(parsed_port)
+        except Exception:
+            pass
+        self._toolbox_sync_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        # 资源类型统一口径（哥哥定）：MP allowed_providers 多选为唯一源
+        # （115/123/光鸭/磁力，未配置网盘置灰不可选但接口保留）；
+        # 目标网盘派生为第一个已配置的云盘（目前只走 115），
+        # 限定资源源留空=TTD 影视发现默认源，三处不再各填各的。
+        _allowed = [x.strip().lower() for x in
+                    str(getattr(self, "_allowed_providers", "115,offline") or "").split(",")
+                    if x.strip()]
+        _configured = sorted(self._ttd_configured_providers())
+        _target = next((p for p in _allowed
+                        if p != "offline" and p in _configured), "115")
+        logger.info("MpTtdLink 工具箱已拉取同步配置（令牌不记录）")
+        return self._api_resp(True, "同步配置已下发", {
+            "source": "MpTtdLink",
+            "version": self.plugin_version,
+            "sync_at": self._toolbox_sync_at,
+            "ttd_base_url": f"http://127.0.0.1:{port}",
+            "mp_base_url": "http://127.0.0.1:3001",
+            "ttd_token": getattr(self, "_ttd_token", "") or "",
+            "ttd_token_configured": bool(getattr(self, "_ttd_token", "")),
+            "allowed_providers": _allowed,
+            "ttd_configured_providers": _configured,
+            "target_provider": _target,
+            "sources_override": [],
+        })
 
     def api_snapshot(self, payload: Dict[str, Any] = None) -> Dict[str, Any]:
         """Vue 前端用（v2.1.0）：返回 display_snapshot 全量；无快照时 data 为 null。
@@ -8423,6 +8489,8 @@ class MpTtdLink(_PluginBase):
                 _base_reason = "手动下载"
             elif _confirmed:
                 _base_reason = "确认下载"
+            elif _note_source.startswith("MpTtdLink-TTD"):
+                _base_reason = "TTD转存"
             elif _note_source.startswith("Subscribe"):
                 _base_reason = "订阅下载"
             else:
@@ -8440,7 +8508,9 @@ class MpTtdLink(_PluginBase):
             if is_fail:
                 status_text = "整理失败"
                 reason = fail_reason
-            elif is_org:
+            elif is_org or _note_source.startswith("MpTtdLink-TTD"):
+                # 2.5.17：TTD 转存+Emby 入库补的历史无 MP 整理记录，
+                # 按已入库显示，理由标注 TTD 来源。
                 if _sub_type == "upgrade":
                     status_text = "已洗版"
                     reason = wash_reason
@@ -8449,6 +8519,7 @@ class MpTtdLink(_PluginBase):
                     reason = {"新集": "新集入库", "补缺": "补缺入库",
                               "新片": "新片入库", "手动下载": "手动入库",
                               "确认下载": "确认入库",
+                              "TTD转存": "TTD转存入库",
                               "订阅下载": "订阅入库"}.get(_base_reason,
                                                            "整理入库")
             elif _qb is not None and _qb_progress < 1 and _qb_state in (
@@ -17405,6 +17476,103 @@ class MpTtdLink(_PluginBase):
             logger.error(f"MpTtdLink MP 完成判定《{title}》出错: {err}")
             return False
 
+
+    @staticmethod
+    def _ttd_movie_media_info(cand: Dict[str, Any], emby_item: Any,
+                              pri: Any) -> Dict[str, Any]:
+        """2.5.17 媒体信息拼装：优先 Emby 实际文件（MediaSources），
+        缺失回退 TTD 候选字段；拿不到的字段不写、不猜不编。"""
+        info: Dict[str, Any] = {}
+        cand = cand if isinstance(cand, dict) else {}
+        ms = {}
+        if isinstance(emby_item, dict):
+            sources = emby_item.get("MediaSources") or []
+            if sources and isinstance(sources[0], dict):
+                ms = sources[0]
+        stream = {}
+        for st in (ms.get("MediaStreams") or []):
+            if isinstance(st, dict) and str(st.get("Type") or "") == "Video":
+                stream = st
+                break
+        width = stream.get("Width") or ms.get("Width")
+        height = stream.get("Height") or ms.get("Height")
+        if cand.get("resolution"):
+            info["resolution"] = str(cand["resolution"])
+        elif width and height:
+            info["resolution"] = f"{width}x{height}"
+        if cand.get("quality"):
+            info["quality"] = str(cand["quality"])
+        codec = stream.get("Codec") or cand.get("codec") or cand.get("video_codec")
+        if codec:
+            info["codec"] = str(codec)
+        dynamic = (stream.get("VideoRange") or ms.get("VideoRange")
+                   or cand.get("dynamic_range") or cand.get("effect"))
+        if not dynamic and cand.get("dolby_vision"):
+            dynamic = "Dolby Vision"
+        if dynamic:
+            info["dynamic_range"] = str(dynamic)
+        size = ms.get("Size") or cand.get("size_bytes") or cand.get("size")
+        if size:
+            info["size"] = size
+        try:
+            if pri is not None and int(pri) > 0:
+                info["priority"] = int(pri)
+        except (TypeError, ValueError):
+            pass
+        return info
+
+    def _record_ttd_movie_history(self, mp_sid: int, subscribe: Any, title: str,
+                                  tmdb_id: int, cand: Dict[str, Any], pri: Any,
+                                  emby_item: Any, via: str) -> bool:
+        """2.5.17 补 TTD 来源下载历史（去重）：MP 侧可见来源标注与媒体信息。
+        同一 TMDB 已有 MpTtdLink-TTD 记录则不重复补；查询/写入失败只记日志，
+        不影响 note/cp 回写与完成判定。"""
+        try:
+            from app.db.oper.downloadhistory import DownloadHistoryOper
+            from app.schemas.query import DownloadHistoryFilter, QueryPageRequest
+            filt = DownloadHistoryFilter(media_source="themoviedb",
+                                         media_id=str(tmdb_id))
+            records, _t = DownloadHistoryOper().query(
+                filt, QueryPageRequest(page=1, count=DOWNLOAD_HISTORY_PAGE))
+            for rec in records or []:
+                note = getattr(rec, "note", None)
+                if isinstance(note, str):
+                    try:
+                        note = json.loads(note)
+                    except (TypeError, ValueError):
+                        note = None
+                if isinstance(note, dict) and str(note.get("source") or "").startswith("MpTtdLink-TTD"):
+                    return False
+            info = self._ttd_movie_media_info(cand, emby_item, pri)
+            path = ""
+            if isinstance(emby_item, dict):
+                path = str(emby_item.get("Path") or "")
+            torrent_name = str((cand or {}).get("title") or title)
+            if not path:
+                path = f"TTD://115/{torrent_name}"
+            date_raw = str((cand or {}).get("transferred_at") or "")
+            parsed = self._parse_time(date_raw) if date_raw else None
+            date_text = (parsed.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+                         if parsed is not None
+                         else datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+            DownloadHistoryOper().add(
+                path=path, type="电影", title=title,
+                year=str(getattr(subscribe, "year", "") or ""),
+                media_source="themoviedb", media_id=str(tmdb_id),
+                downloader="TTD", torrent_name=torrent_name,
+                torrent_site="TTD", username="MpTtdLink",
+                channel="TTD", date=date_text,
+                note={"source": "MpTtdLink-TTD",
+                      "subscription_id": mp_sid,
+                      "organized_via": via,
+                      "media": info})
+            logger.info(f"MpTtdLink 已补 TTD 来源下载历史《{title}》"
+                        f"（入库确认={via}，媒体信息={info}）")
+            return True
+        except Exception as err:
+            logger.warning(f"MpTtdLink 补 TTD 下载历史失败《{title}》: {err}")
+            return False
+
     def _confirm_movie_priority(self, mp_sid: int, link: Dict[str, Any], subscribe: Any,
                                 title: str) -> Dict[str, Any]:
         """电影洗版回写（v2.2.76；2.4.92 改为 A∧B 整理入库确认）：
@@ -17434,6 +17602,7 @@ class MpTtdLink(_PluginBase):
             if (decision.get("transfer") or {}).get("success") is not True:
                 continue
             cand_pri = dict(cand)
+            cand_pri["transferred_at"] = item.get("transferred_at") or ""
             cand_pri["high_bitrate"] = MpTtdLink._cand_high_bitrate(cand)
             pri = self._mp_priority(subscribe, 0, cand_pri)
             if pri is None:
@@ -17443,11 +17612,30 @@ class MpTtdLink(_PluginBase):
         if best_cand is None or best_pri is None:
             logger.debug(f"MpTtdLink 电影回写《{title}》：TTD 暂无已转存且确认成功的电影候选")
             return result
-        # B 确认（2.4.92）：必须已整理入库才回写 current_priority。
-        if not self._ttd_movie_organized(int(tmdb_id), title):
-            logger.info(f"MpTtdLink 电影回写《{title}》：已转存但整理入库未确认（下一轮再查）")
-            result["skipped"] += 1
-            return result
+        # B 确认（2.4.92）：必须已整理入库才回写。2.5.17（哥哥批准）：
+        # TTD 已转存（A）+ Emby 已入库（B'）双成立同样告知 MP，入库为准。
+        # 根因实例《宇能鸿一郎：湿骑》：TTD 整理记录 unrecognized、tmdb 为空，
+        # organize-history 永远查不到 success，但 Emby 已有该片条目，
+        # 旧口径下 note/last_update/current_priority 永不回写、完成判定永不触发。
+        # 单 A（只转存未入库）仍不告知；Emby 查询失败（None）也不告知、不误报。
+        _via = ""
+        _emby_item = None
+        if self._ttd_movie_organized(int(tmdb_id), title):
+            _via = "organize"
+        else:
+            _emby_svc = self._ledger_emby_service()
+            _in_emby = (self._movie_in_emby(_emby_svc, int(tmdb_id), title)
+                        if _emby_svc is not None else None)
+            if _in_emby is True:
+                _via = "emby"
+                _emby_item = (getattr(self, "_movie_emby_items", None) or {}).get(int(tmdb_id))
+            else:
+                logger.info(
+                    f"MpTtdLink 电影回写《{title}》：已转存但未入库"
+                    f"（整理记录未确认、Emby {'查询失败' if _in_emby is None else '无条目'}，"
+                    "下一轮再查，不告知 MP）")
+                result["skipped"] += 1
+                return result
         # 只升不降：读当前 current_priority，低于候选才写。
         try:
             from app.db.oper.subscribe import SubscribeOper
@@ -17458,21 +17646,42 @@ class MpTtdLink(_PluginBase):
             logger.warning(f"MpTtdLink 电影回写《{title}》读取 current_priority 失败: {err}")
             return result
         obtained_pri = max(best_pri, current)
-        if getattr(subscribe, "best_version", None) and best_pri > current:
+        # 2.5.17 回写已入库事实：note=[1]（合并）+ 首次告知写 last_update
+        # （MP 订阅页「x天前」下载标记来自 last_update，只在 note 由空变有值时
+        # 写一次，不逐轮刷新冒充新下载）+ current_priority 只升不降
+        # （洗版基线：之后候选严格更好才下，同级/更差不下）。
+        _note_old = set()
+        for _n in (getattr(subscribe, "note", None) or []):
             try:
-                updated = SubscribeOper().update(mp_sid, {"current_priority": best_pri})
+                _note_old.add(int(_n))
+            except (TypeError, ValueError):
+                continue
+        _payload: Dict[str, Any] = {}
+        if 1 not in _note_old:
+            _payload["note"] = sorted(_note_old | {1})
+            if not _note_old:
+                _payload["last_update"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        if getattr(subscribe, "best_version", None) and best_pri > current:
+            _payload["current_priority"] = best_pri
+        if _payload:
+            try:
+                updated = SubscribeOper().update(mp_sid, _payload)
             except Exception as err:
-                logger.error(f"MpTtdLink 电影回写《{title}》写 current_priority 失败: {err}")
-                result["errors"].append(f"写 current_priority: {err}")
+                logger.error(f"MpTtdLink 电影回写《{title}》失败: {err}")
+                result["errors"].append(f"回写已入库: {err}")
                 return result
             if updated is None:
                 logger.warning(f"MpTtdLink 电影回写《{title}》：订阅 {mp_sid} 更新后查不到，跳过")
                 result["skipped"] += 1
                 return result
             result["written"] += 1
-            logger.info(f"MpTtdLink 电影回写《{title}》current_priority {current}->{best_pri}"
-                        f"（{best_cand.get('resolution')} {best_cand.get('quality')}"
-                        f"{' DV' if best_cand.get('dolby_vision') else ''}，来源 TTD 转存）")
+            logger.info(
+                f"MpTtdLink 电影已入库告知 MP《{title}》来源 TTD 转存"
+                f"（入库确认={_via}，档位 pri={best_pri}，回写字段={sorted(_payload)}）")
+        # 来源标注 + 媒体信息：补一条 TTD 来源下载历史（去重，拿不到不编）。
+        if self._record_ttd_movie_history(mp_sid, subscribe, title, int(tmdb_id),
+                                          best_cand, best_pri, _emby_item, _via):
+            result["written"] += 1
         # 2.5.12：网盘已入库后与 MP 站点比对，无更好资源自动标记 MP 完成
         # （含此前已回写、档位未变的存量订阅，不只本轮新写入的）。
         if self._mp_completion_check(mp_sid, subscribe, title, True, {0: obtained_pri}):
@@ -21492,7 +21701,8 @@ class MpTtdLink(_PluginBase):
                 {"api_key": apikey, "IncludeItemTypes": "Movie",
                  "Recursive": "true",
                  "AnyProviderIdEquals": f"tmdb.{int(tmdb_id)}",
-                 "Fields": "ProviderIds", "Limit": 10})
+                 "Fields": "ProviderIds,Path,DateCreated,MediaSources",
+                 "Limit": 10})
             if res is None:
                 return None
             items = res.json().get("Items") or []
@@ -21502,6 +21712,15 @@ class MpTtdLink(_PluginBase):
         for item in items:
             prov = item.get("ProviderIds") or {}
             if str(prov.get("Tmdb") or "") == str(int(tmdb_id)):
+                # 2.5.17：留存条目供回写下载历史取实际路径/媒体信息。
+                try:
+                    cache = getattr(self, "_movie_emby_items", None)
+                    if not isinstance(cache, dict):
+                        cache = {}
+                        self._movie_emby_items = cache
+                    cache[int(tmdb_id)] = item
+                except Exception:
+                    pass
                 return True
         return False
 
