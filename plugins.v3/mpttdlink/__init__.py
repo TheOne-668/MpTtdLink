@@ -6599,10 +6599,13 @@ class MpTtdLink(_PluginBase):
                 import json as _json
                 import urllib.request as _rq
                 _hosts = []
-                _pub = str(getattr(self, "_emby_public_host", "") or "").strip()
-                _pub = _pub.split("://")[-1].split("/")[0].split(":")[0].strip()
-                if _pub and _pub not in ("127.0.0.1", "localhost", "host.docker.internal"):
-                    _hosts.append(_pub)
+                # 宿主机地址优先从 ttd_base 派生（TTD 与 VL 同机；线上 ttd_base
+                # 即宿主机局域网地址，容器内可达），emby_public_host 次之。
+                for _src in (getattr(self, "_ttd_base", ""),
+                             getattr(self, "_emby_public_host", "")):
+                    _h0 = str(_src or "").strip().split("://")[-1].split("/")[0].split(":")[0].strip()
+                    if _h0 and _h0 not in ("127.0.0.1", "localhost", "host.docker.internal", "172.19.0.1") and _h0 not in _hosts:
+                        _hosts.append(_h0)
                 _hosts.append("127.0.0.1")
                 for _h in _hosts:
                     try:
