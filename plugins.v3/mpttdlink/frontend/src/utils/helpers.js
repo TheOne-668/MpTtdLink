@@ -500,18 +500,44 @@ function fmtCstHm(d) {
 }
 // 2.4.26（F-S1）：MP/TTD 搜索跳转统一入口（原 ShowDetail 与 GapfillCard 各写一份）。
 // MP：/#/resource?keyword=..&type=..；TTD：作品详情页深链 md_work_id/md_work_type/md_work_title。
-// TTD 容器内地址（172.19.0.1/127.0.0.1）浏览器打不开，换成局域网可达主机。
-const TTD_LAN_HOST = "127.0.0.1";
+// 2.5.16：TTD/Emby 深链 host 派生。ttd_base 是 MP 容器内地址
+// （172.19.0.1/127.0.0.1/localhost），浏览器打不开；旧版写死局域网 IP，
+// 脱敏推 GitHub 时被误改成 127.0.0.1，商店版装回线上后深链全跳回环被拒。
+// 治本：内网/回环 host 换成浏览器当前 window.location.hostname——用局域网
+// 开 MP 就跳局域网、用 Tailscale 开就跳 Tailscale（同机不同端口），不写死
+// 任何内网 IP。hostname 为空（非浏览器环境）时保持原样。显式配置的真实
+// host（如 emby_public_host 填的地址）不在改写名单内，不覆盖用户配置。
+const INNER_HOSTS = new Set(["172.19.0.1", "127.0.0.1", "localhost", "host.docker.internal"]);
+function browserHostname(explicit) {
+  if (explicit !== undefined) return String(explicit || "").trim();
+  try {
+    return (typeof window !== "undefined" && window.location && window.location.hostname) || "";
+  } catch { return ""; }
+}
+function rewriteInnerHost(url, hostname) {
+  const raw = String(url || "");
+  if (!raw) return raw;
+  const host = browserHostname(hostname);
+  if (!host) return raw;
+  try {
+    const u = new URL(raw);
+    if (!INNER_HOSTS.has(u.hostname.toLowerCase())) return raw;
+    u.hostname = host;
+    return u.toString();
+  } catch {
+    return raw.replace(/^(https?:\/\/)(172\.19\.0\.1|127\.0\.0\.1|localhost|host\.docker\.internal)(?=[:/?#]|$)/i, `$1${host}`);
+  }
+}
 function mpSearchUrl(title, isMovie, origin) {
   const kw = String(title || "").trim();
   if (!kw) return "";
   const base = String(origin || "");
   return `${base}/#/resource?keyword=${encodeURIComponent(kw)}&type=${isMovie ? "movie" : "tv"}`;
 }
-function ttdSearchUrl({ title = "", tmdbId = "", isMovie = false, ttdBase = "" } = {}) {
+function ttdSearchUrl({ title = "", tmdbId = "", isMovie = false, ttdBase = "", hostname } = {}) {
   let base = String(ttdBase || "").replace(/\/$/, "");
   if (!base) return "";
-  base = base.replace("172.19.0.1", TTD_LAN_HOST).replace("127.0.0.1", TTD_LAN_HOST);
+  base = rewriteInnerHost(base, hostname).replace(/\/$/, "");
   const tmdb = String(tmdbId || "").trim();
   if (!tmdb) return base + "/";
   const q = new URLSearchParams({
@@ -684,4 +710,4 @@ function posterTopBadge({ state = "", isMovie = false, missN = 0, unairedN = 0, 
   return ["已完结", "rgba(71, 85, 105, 0.86)", "#e2e8f0"];
 }
 
-export { SEL_ON_STYLE, fmtEpRanges, mergeRanges, countEps, shortEps, shortReason, parseRecTime, groupPackRecords, movieSets, weekdayZh, weekOffset, todayCst, cstDateOffset, qualityWithTags, computeQualPts, stripWebDl, qualAndTip, sourceColors, latestAirDate, nextAirDate, normStatusText, statusBadgeStyle, splitSource, normRecEps, epsTitleWithCount, fmtRecTime, fmtCstDate, fmtCstHm, mpSearchUrl, ttdSearchUrl, normalizeRecord, recTimeTip, posterStateMap, posterTopBadge };
+export { SEL_ON_STYLE, fmtEpRanges, mergeRanges, countEps, shortEps, shortReason, parseRecTime, groupPackRecords, movieSets, weekdayZh, weekOffset, todayCst, cstDateOffset, qualityWithTags, computeQualPts, stripWebDl, qualAndTip, sourceColors, latestAirDate, nextAirDate, normStatusText, statusBadgeStyle, splitSource, normRecEps, epsTitleWithCount, fmtRecTime, fmtCstDate, fmtCstHm, mpSearchUrl, ttdSearchUrl, rewriteInnerHost, normalizeRecord, recTimeTip, posterStateMap, posterTopBadge };

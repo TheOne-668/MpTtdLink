@@ -246,7 +246,7 @@ import {
   parseRecTime, movieSets, qualAndTip, sourceColors,
   latestAirDate, nextAirDate, normStatusText, statusBadgeStyle,
   splitSource, normRecEps, fmtRecTime,
-  mpSearchUrl, ttdSearchUrl, normalizeRecord, posterStateMap, posterTopBadge
+  mpSearchUrl, ttdSearchUrl, rewriteInnerHost, normalizeRecord, posterStateMap, posterTopBadge
 } from '../utils/helpers.js'
 
 const props = defineProps({
@@ -297,7 +297,9 @@ async function loadSeasons() {
   try {
     const data = await props.api.post('/show_seasons', { sid: wantSid })
     if (seq !== seasonsSeq || wantSid !== sid.value) return
-    embyUrl.value = String(data?.emby_url || '')
+    // 2.5.16：后端 emby_url 若是内网/回环 host（emby_public_host 默认值脱敏误伤），
+    // 前端按浏览器当前 hostname 派生，与 TTD 深链同口径；显式配置的真实 host 不动。
+    embyUrl.value = rewriteInnerHost(String(data?.emby_url || ''))
     if (isMovie.value) return
     const list = Array.isArray(data?.seasons) ? data.seasons : []
     seasons.value = list

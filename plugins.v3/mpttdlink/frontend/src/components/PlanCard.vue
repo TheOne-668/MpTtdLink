@@ -518,7 +518,7 @@ function mpTorrentUrl(res) {
 }
 function ttdSideUrl(plan) {
   // 2.4.69（用户 02:55/02:56）：TTD 列首行对应到该资源 TTD 搜索结果页，
-  // 和详情页 TTD 搜索同款构造（ttdSearchUrl：tmdb_id+标题，ttd_base 容器地址换局域网主机）。
+  // 和详情页 TTD 搜索同款构造（ttdSearchUrl：tmdb_id+标题，ttd_base 容器地址换浏览器当前 hostname）。
   // 不是分享链接——存量候选 share_url 全为空（洗版16/16、补全5/5），2.4.68 无链接不跳等于没生效。
   return ttdSearchUrl({ title: plan.title, tmdbId: plan.tmdb_id || '',
     isMovie: plan.kind === 'movie',

@@ -190,19 +190,21 @@ except Exception:  # pragma: no cover
     logger = logging.getLogger("MpTtdLink")
 
 
-# v2.2.81（2026-12-09）：TTD 容器（TgtoDrive）改为 host 网络后，Docker 网关 172.19.0.1:12366
-# 返回 502（网关后面没服务），127.0.0.1:12366 在 MP 容器内无监听；唯一可达的是宿主机局域网地址
-# 127.0.0.1:12366（实测带令牌返回正常 Re0 状态 JSON）。默认地址改为它。
-DEFAULT_TTD_BASE = "http://127.0.0.1:12366"
+# 2.5.16：脱敏误伤修复。原默认值是宿主机局域网地址，2026-12-17 脱敏推
+# GitHub 时被误改成 127.0.0.1，商店版装回线上后默认值全变回环。现默认改
+# Docker 网关地址（MP 容器内可达、与线上 ttd_base 配置一致，不写死内网 IP）；
+# 已保存的 ttd_base 配置不受影响。浏览器深链 host 由前端按当前
+# window.location.hostname 派生（见 helpers.js rewriteInnerHost）。
+DEFAULT_TTD_BASE = "http://172.19.0.1:12366"
 # 连接失败或网关类 5xx（502/503/504，说明该地址后面没服务）时依次尝试的地址。
-# 保留旧网关与回环作兼容，避免换网络后彻底不可用。
-FALLBACK_BASES = ["http://127.0.0.1:12366", "http://172.19.0.1:12366", "http://127.0.0.1:12366"]
+FALLBACK_BASES = ["http://172.19.0.1:12366", "http://127.0.0.1:12366"]
 
 # 详情页 Emby 链接的浏览器可达主机名默认值。
-# 历史原因：原先在代码里写死 127.0.0.1（绿联 NAS 局域网地址），容器内地址
-# host.docker.internal / 127.0.0.1 浏览器打不开。现改为配置项 emby_public_host，
-# 默认沿用旧值以免现有安装的链接失效；换机器/换网段时在插件配置里改。
-DEFAULT_EMBY_PUBLIC_HOST = "127.0.0.1"
+# 2.5.16：原默认局域网地址脱敏误改成 127.0.0.1 后，默认生成的 Emby 链接
+# 浏览器打不开。现默认留空=后端不改写，前端把内网/回环 host 派生为浏览器
+# 当前 hostname（局域网/Tailscale 自适应）；用户显式填了 emby_public_host
+# 则仍按配置固定改写，不覆盖。
+DEFAULT_EMBY_PUBLIC_HOST = ""
 
 # TTD 媒体订阅的过滤同步字段（MP 侧字段名 -> 同步时一并带上的快照键）。
 FILTER_FIELDS = ("filter", "include", "exclude", "quality", "resolution", "effect")
@@ -741,7 +743,7 @@ class MpTtdLink(_PluginBase):
     # 插件图标
     plugin_icon = "mpttdlink.png"
     # 插件版本
-    plugin_version = "2.5.15"
+    plugin_version = "2.5.16"
     # 插件作者
     plugin_author = "TheOne-668"
     # 作者主页
@@ -785,7 +787,7 @@ class MpTtdLink(_PluginBase):
     _wash_exclude_protect = True        # 洗版保护，默认排除
     # Phase 1 账本与去重（配置项，见 get_form；保存即生效）。
     _emby_server = LEDGER_DEFAULT_SERVER
-    # 详情页 Emby 链接的浏览器可达主机名（原来写死 127.0.0.1，现改为可配置）。
+    # 详情页 Emby 链接的浏览器可达主机名（可配置；默认空，前端按浏览器 hostname 派生）。
     _emby_public_host = DEFAULT_EMBY_PUBLIC_HOST
     _dedup_enabled = True
     _ledger_enabled = True
@@ -1295,7 +1297,7 @@ class MpTtdLink(_PluginBase):
                                         "props": {
                                             "model": "emby_public_host",
                                             "label": "Emby 浏览器地址（可选）",
-                                            "hint": "详情页 Emby 链接给浏览器打开用；容器内地址（host.docker.internal/127.0.0.1）浏览器打不开时填这里，如 127.0.0.1。留空则不改写。",
+                                            "hint": "详情页 Emby 链接给浏览器打开用。留空自动跟随浏览器当前地址（局域网/Tailscale 自适应，推荐）；填了则固定用该主机名/IP。",
                                             "persistent-hint": True,
                                         },
                                     }
@@ -3890,8 +3892,10 @@ class MpTtdLink(_PluginBase):
                 {"component": "div",
                  "props": {"style": "font-size: 13px; line-height: 1.6; margin-bottom: 12px; opacity: 0.85;"},
                  "text": "点选即改、立即生效，无需重启。其余高级参数（搜索超时、账本 TTL、体积上限等）在插件设置页。"},
+                # 2.5.16：原「局域网」选项写死宿主机 IP，脱敏误改成 127.0.0.1 后
+                # 与「回环」重复且点选即把 ttd_base 改坏。只留网关/回环两个通用选项，
+                # 局域网地址请在插件设置页手填 ttd_base。
                 _cfg_row("TTD 地址", [
-                    ("局域网", "http://127.0.0.1:12366"),
                     ("网关", "http://172.19.0.1:12366"),
                     ("回环", "http://127.0.0.1:12366"),
                 ], _qc_base, "ttd_base"),
@@ -5371,8 +5375,9 @@ class MpTtdLink(_PluginBase):
             today = _today_cst()
             def _emby_item_url(item_id: Any, server_id: Any = "") -> str:
                 # 详情页 Emby 链接是给用户浏览器点的：容器内地址
-                # host.docker.internal/127.0.0.1/localhost 浏览器打不开，
-                # 改写成配置里的浏览器可达地址（原来写死 127.0.0.1）。
+                # host.docker.internal/127.0.0.1/localhost 浏览器打不开。
+                # 配置了 emby_public_host 就改写成它；留空则原样下发，
+                # 前端按浏览器当前 hostname 派生（2.5.16）。
                 _h = str(getattr(emby_svc, "_host", "") or "").rstrip("/") + "/"
                 _pub = str(getattr(self, "_emby_public_host", "") or "").strip()
                 if _pub:
@@ -6588,16 +6593,27 @@ class MpTtdLink(_PluginBase):
             if timer is not None:
                 timer.cancel()
             def _fire():
-                try:
-                    import json as _json
-                    import urllib.request as _rq
-                    req = _rq.Request(
-                        "http://127.0.0.1:18097/api/v1/mp-subscriptions/webhook",
-                        data=_json.dumps({"event": event}).encode(),
-                        headers={"Content-Type": "application/json"}, method="POST")
-                    _rq.urlopen(req, timeout=5).read()
-                except Exception as err:
-                    logger.debug(f"MpTtdLink 通知虚拟服订阅同步失败（每小时定时兜底）: {err}")
+                # 2.5.16：原写死宿主机局域网地址，脱敏误改成 127.0.0.1 后 MP 容器内
+                # 永远连不上（静默失败靠每小时兜底）。改派生：优先 emby_public_host
+                # 配置的宿主机地址（与 VL 同机），再试回环（同机 host 网络部署）。
+                import json as _json
+                import urllib.request as _rq
+                _hosts = []
+                _pub = str(getattr(self, "_emby_public_host", "") or "").strip()
+                _pub = _pub.split("://")[-1].split("/")[0].split(":")[0].strip()
+                if _pub and _pub not in ("127.0.0.1", "localhost", "host.docker.internal"):
+                    _hosts.append(_pub)
+                _hosts.append("127.0.0.1")
+                for _h in _hosts:
+                    try:
+                        req = _rq.Request(
+                            f"http://{_h}:18097/api/v1/mp-subscriptions/webhook",
+                            data=_json.dumps({"event": event}).encode(),
+                            headers={"Content-Type": "application/json"}, method="POST")
+                        _rq.urlopen(req, timeout=5).read()
+                        return
+                    except Exception as err:
+                        logger.debug(f"MpTtdLink 通知虚拟服订阅同步失败 host={_h}（每小时定时兜底）: {err}")
             self._vl_notify_timer = threading.Timer(5.0, _fire)
             self._vl_notify_timer.daemon = True
             self._vl_notify_timer.start()
@@ -20399,7 +20415,7 @@ class MpTtdLink(_PluginBase):
                 return False, resp.status_code, last_body
             # v2.2.81：连接失败(status=0) 或 网关类错误(502/503/504，说明该地址后面没服务)
             # 都换备用地址再试。旧逻辑只在 status==0 时回退，172.19.0.1 返回 502 时
-            # 直接 break，永远试不到可用的 127.0.0.1，导致「总是连不上」。
+            # 直接 break，永远试不到可用的备用地址，导致「总是连不上」。
             if last_status != 0 and last_status not in (502, 503, 504):
                 break
             logger.warning(f"MpTtdLink 地址 {base} 连不上（status={last_status}），尝试备用地址")
