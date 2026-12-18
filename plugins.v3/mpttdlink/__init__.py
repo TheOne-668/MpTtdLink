@@ -198,6 +198,9 @@ except Exception:  # pragma: no cover
 DEFAULT_TTD_BASE = "http://172.19.0.1:12366"
 # 连接失败或网关类 5xx（502/503/504，说明该地址后面没服务）时依次尝试的地址。
 FALLBACK_BASES = ["http://172.19.0.1:12366", "http://127.0.0.1:12366"]
+# 2.5.17 性能：api_snapshot 接口层 recent_* 各截最近 N 条（存储原量不动，
+# 总数经 recent_*_total 下发，前端计数读 total）。
+SNAPSHOT_RECENT_LIMIT = 200
 
 # 详情页 Emby 链接的浏览器可达主机名默认值。
 # 2.5.16：原默认局域网地址脱敏误改成 127.0.0.1 后，默认生成的 Emby 链接
@@ -812,6 +815,10 @@ class MpTtdLink(_PluginBase):
     _snapshot_lock = threading.Lock()
     # 2.5.10 增量快照内存缓存（basics/fill/cloud_raw/cloud_processed/emby_times）。
     _snap_incr_cache: Dict[str, Any] = {}
+    # 2.5.17 性能：TTD 粘性工作地址 (配置地址, 首选地址)，配置变更自动失效；
+    # api_status 快照 meta 内存缓存（免每次全量读 display_snapshot）。
+    _ttd_preferred_base = None
+    _snap_meta_cache = None
     _snap_cache_stats: Dict[str, Any] = {}
     # 账本写锁：分片与元数据读写必须加锁（不复用 _confirm_lock，
     # 避免回写轮询与订阅事件/手动重建互相覆盖；绝不截断）。
@@ -5105,9 +5112,37 @@ class MpTtdLink(_PluginBase):
             t = "all"
         return self._api_resp(True, "", {"tab": t})
 
+    def _update_snap_meta_cache(self, snap: Any) -> Dict[str, Any]:
+        """2.5.17 性能：只缓存 api_status 需要的快照 meta（totals/unlinked/
+        generated_at/ok），快照重建与 api_snapshot 全量读时顺手刷新。"""
+        if not isinstance(snap, dict) or not snap:
+            self._snap_meta_cache = None
+            return {}
+        totals = snap.get("totals")
+        unlinked = snap.get("unlinked")
+        meta = {
+            "generated_at": snap.get("generated_at", ""),
+            "ok": bool(snap.get("ok")),
+            "totals": dict(totals) if isinstance(totals, dict) else {},
+            "unlinked": list(unlinked) if isinstance(unlinked, list) else [],
+        }
+        self._snap_meta_cache = meta
+        return meta
+
+    def _snap_meta(self) -> Dict[str, Any]:
+        """内存 meta 优先；缓存空时全量读一次并填充。无快照不缓存空值，
+        快照建成后下一次 status 即可读到。"""
+        cache = getattr(self, "_snap_meta_cache", None)
+        if isinstance(cache, dict) and cache:
+            return cache
+        snap = self._load_data("display_snapshot", {}) or {}
+        if isinstance(snap, dict) and snap:
+            return self._update_snap_meta_cache(snap)
+        return {}
+
     def api_status(self) -> Dict[str, Any]:
         links = self._load_links()
-        snap_meta = self._load_data("display_snapshot", {}) or {}
+        snap_meta = self._snap_meta()
         snap_totals = snap_meta.get("totals", {}) if isinstance(snap_meta, dict) else {}
         confirmed = self._load_data("confirmed", {})
         confirmed_eps = 0
@@ -5206,6 +5241,15 @@ class MpTtdLink(_PluginBase):
                 # 每次返回前强制覆盖，避免旧快照里的版本号滞后。
                 snap = dict(snap)
                 snap["version"] = self.plugin_version
+                # 2.5.17 性能：顺手填充 meta 缓存；recent_* 接口层各截最近
+                # SNAPSHOT_RECENT_LIMIT 条 + *_total 报全量（存储原量不动，
+                # snap 为浅拷贝、替换键不回写存储）。前端计数已改读 total。
+                self._update_snap_meta_cache(snap)
+                for _rk in ("recent_transfers", "recent_downloads"):
+                    _rl = snap.get(_rk)
+                    _rl = _rl if isinstance(_rl, list) else []
+                    snap[_rk + "_total"] = len(_rl)
+                    snap[_rk] = _rl[:SNAPSHOT_RECENT_LIMIT]
                 _qc_live = dict(snap.get("quick_config") or {})
                 _qc_live["auto_wash_scan"] = bool(
                     getattr(self, "_auto_wash_scan", True))
@@ -6646,6 +6690,7 @@ class MpTtdLink(_PluginBase):
                     self._snap_incr_cache["full_at"] = time.time()
                     self._snap_incr_cache["date"] = today
                 self._save_data_safe("display_snapshot", snap)
+                self._update_snap_meta_cache(snap)
                 self._snap_last_build_at = time.time()
         return snap
 
@@ -20542,6 +20587,26 @@ class MpTtdLink(_PluginBase):
     def _ttd_headers(self) -> Dict[str, str]:
         return {"Authorization": f"Bearer {self._ttd_token}", "Content-Type": "application/json"}
 
+    def _ttd_bases_ordered(self, idempotent: bool) -> List[str]:
+        """2.5.17 性能：粘性工作地址排序。配置地址在容器内不通时，每次请求
+        先撞它付一轮连接超时；可达（非网关 502/503/504 的响应）后记住首选，
+        后续直用。首选失败时幂等请求按原顺序回退并更新首选；非幂等只发
+        首选一个地址、绝不换地址重发（2.4.65 防重复）。粘性以配置地址为键，
+        配置变更后旧粘性自动失效。"""
+        configured = str(getattr(self, "_ttd_base", "") or DEFAULT_TTD_BASE)
+        preferred = None
+        pref = getattr(self, "_ttd_preferred_base", None)
+        if (isinstance(pref, tuple) and len(pref) == 2
+                and pref[0] == configured and pref[1]):
+            preferred = str(pref[1])
+        if not idempotent:
+            return [preferred or configured]
+        ordered: List[str] = []
+        for base in [preferred, configured] + list(FALLBACK_BASES):
+            if base and base not in ordered:
+                ordered.append(base)
+        return ordered
+
     def _ttd_request(self, method: str, path: str, json: Any = None,
                      retries: int = 3, timeout: int = 10, budget: Any = None) -> Tuple[bool, int, Any]:
         """调 TTD：连接失败/5xx/429 重试 3 次（退避 2s、5s）；4xx 不重试。
@@ -20568,8 +20633,8 @@ class MpTtdLink(_PluginBase):
         _idempotent = str(method or "GET").upper() in ("GET", "HEAD", "OPTIONS")
         if not _idempotent:
             retries = 1
-        bases = [self._ttd_base] + ([b for b in FALLBACK_BASES
-                                     if b != self._ttd_base] if _idempotent else [])
+        _configured_base = str(getattr(self, "_ttd_base", "") or DEFAULT_TTD_BASE)
+        bases = self._ttd_bases_ordered(_idempotent)
         last_status = 0
         last_body: Any = None
         for _bi, base in enumerate(bases):
@@ -20601,6 +20666,9 @@ class MpTtdLink(_PluginBase):
                     last_body = resp.json()
                 except Exception:
                     last_body = resp.text[:500]
+                if resp.status_code not in (502, 503, 504):
+                    # 可达（含 4xx/429/5xx 业务失败）：记粘性首选。
+                    self._ttd_preferred_base = (_configured_base, base)
                 if 200 <= resp.status_code < 300:
                     return True, resp.status_code, last_body
                 if resp.status_code in (502, 503, 504):
