@@ -422,6 +422,9 @@ function normStatusText(statusText) {
   const s = String(statusText ?? "").trim();
   // 2.4.35：后端 unrecognized 显示中文“未识别”（用户 2026-12-12 指示）；颜色仍走默认 muted。
   if (s.toLowerCase() === "unrecognized") return "未识别";
+  // 2.5.18（哥哥定）：洗版行状态显示「已洗版」紫色（后端内部状态仍
+  // 洗版入库，计数/筛选口径不变，只改显示文案）。
+  if (s === "洗版入库") return "已洗版";
   return s === "已整理" ? "已入库" : s || "—";
 }
 function statusBadgeStyle(statusText, isFailed = false) {
@@ -552,7 +555,7 @@ function ttdSearchUrl({ title = "", tmdbId = "", isMovie = false, ttdBase = "", 
 // 以 RecordsCard 版为准：预拆 source_cat/sub；ShowDetail 的三个 fallback 参数（title/sid/poster）
 // 由 fallbacks 传入，RecordsCard 传 posterByTitle（按剧名查 sid/poster）。只做归一化，不改口径。
 
-// 2.4.88 时间悬浮明细（用户 13:39）：MP-PT 下载提交/下载完成/整理完成/Emby 入库；
+// 2.4.88 时间悬浮明细（老板 13:39）：MP-PT 下载提交/下载完成/整理完成/Emby 入库；
 // TTD 转存/整理/Emby 入库。未入库显示待入库（失败未入库、洗版换版旧登记显示已在库）；
 // 耗时为提交（或转存/整理）到 Emby 入库，未入库为已等待时长。
 function fmtFullTime(raw) {
@@ -607,6 +610,33 @@ function recTimeTip(r) {
     }
   }
   return rows;
+}
+// 2.5.18（哥哥定）：分享整理来源悬停文案「最初来源：MP-PT/观众 · 12-11 10:14」；
+// 无最初来源标注返回空串（不挂 tooltip、不编造）。
+function originTip(r) {
+  const src = String((r && r.origin_source) || "").trim();
+  const prev = String((r && r.prev_origin_source) || "").trim();
+  if (!src && !prev) return "";
+  const line = (label, s2, atRaw) => {
+    const at = fmtRecTime(String(atRaw || ""), "");
+    return at && at !== "—" ? `${label}：${s2} · ${at}` : `${label}：${s2}`;
+  };
+  const st = String((r && r.status) || "").trim();
+  // 2.5.18（哥哥定）：洗版行两段（洗版版本/被洗版版本）、删除行两段
+  // （保留版本/删除版本），来源列始终 115/分享整理不变。
+  if (st === "洗版入库" || st === "已洗版") {
+    const rows = [];
+    if (src) rows.push(line("洗版版本", src, r.origin_at_raw));
+    if (prev) rows.push(line("被洗版本", prev, r.prev_origin_at_raw));
+    return rows.join("\n");
+  }
+  if (st === "已删除") {
+    const rows = [];
+    if (src) rows.push(line("删除版本", src, r.origin_at_raw));
+    if (prev) rows.push(line("保留版本", prev, r.prev_origin_at_raw));
+    return rows.join("\n");
+  }
+  return src ? line("最初来源", src, r.origin_at_raw) : "";
 }
 function normalizeRecord(r, channel, fallbacks = {}) {
   const fb = fallbacks || {};
@@ -665,6 +695,12 @@ function normalizeRecord(r, channel, fallbacks = {}) {
     source: src,
     source_cat: parts.cat,
     source_sub: parts.sub,
+    // 2.5.18：分享整理最初来源（后端标注），来源列仍写 115/分享整理，
+    // 悬停来源字体 tooltip 显示最初来源与时间。
+    origin_source: String(r.origin_source || "").trim(),
+    origin_at_raw: String(r.origin_at_raw || ""),
+    prev_origin_source: String(r.prev_origin_source || "").trim(),
+    prev_origin_at_raw: String(r.prev_origin_at_raw || ""),
     resolution: String(r.resolution || ""),
     quality: String(r.quality || ""),
     size: String(r.size || ""),
@@ -690,7 +726,7 @@ const posterStateMap = { R: "进行中", S: "已暂停", P: "待定", N: "未开
 // 2.4.26（F-S4）：海报右上角角标统一入口（原 PosterWall 与 ShowDetail 各写一份，且“已暂停”文字色
 // 一处 '#e2e8f0'、一处 'var(--mpt-text-2)'；统一用 PosterWall 的 '#e2e8f0'，深色徽标底上两主题都可读）。
 // 自然周徽标（catText）只在墙上有，不在这里；返回 [文案，背景，文字色] 或 null（无角标）。
-// 2.5.4（用户 2026-12-14 09:50）海报墙专用口径（posterWall=true，详情页不传、保持原样）：
+// 2.5.4（老板 2026-12-14 09:50）海报墙专用口径（posterWall=true，详情页不传、保持原样）：
 // 只有今日新播集本身还没入库（todayMissN>0）才显示文字「缺 N 集」（N=今日播出未入库集数）；
 // 其他缺集不再显示文字，由 PosterWall 在右上角叠黄色小点。已完结但缺集时状态角标照常
 // 显示「已完结」再叠黄点；暂停/待定/未开始同理（黄点在 PosterWall 叠加）。
@@ -710,4 +746,4 @@ function posterTopBadge({ state = "", isMovie = false, missN = 0, unairedN = 0, 
   return ["已完结", "rgba(71, 85, 105, 0.86)", "#e2e8f0"];
 }
 
-export { SEL_ON_STYLE, fmtEpRanges, mergeRanges, countEps, shortEps, shortReason, parseRecTime, groupPackRecords, movieSets, weekdayZh, weekOffset, todayCst, cstDateOffset, qualityWithTags, computeQualPts, stripWebDl, qualAndTip, sourceColors, latestAirDate, nextAirDate, normStatusText, statusBadgeStyle, splitSource, normRecEps, epsTitleWithCount, fmtRecTime, fmtCstDate, fmtCstHm, mpSearchUrl, ttdSearchUrl, rewriteInnerHost, normalizeRecord, recTimeTip, posterStateMap, posterTopBadge };
+export { SEL_ON_STYLE, fmtEpRanges, mergeRanges, countEps, shortEps, shortReason, parseRecTime, groupPackRecords, movieSets, weekdayZh, weekOffset, todayCst, cstDateOffset, qualityWithTags, computeQualPts, stripWebDl, qualAndTip, sourceColors, latestAirDate, nextAirDate, normStatusText, statusBadgeStyle, splitSource, normRecEps, epsTitleWithCount, fmtRecTime, fmtCstDate, fmtCstHm, mpSearchUrl, ttdSearchUrl, rewriteInnerHost, normalizeRecord, originTip, recTimeTip, posterStateMap, posterTopBadge };

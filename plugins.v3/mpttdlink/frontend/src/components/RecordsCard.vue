@@ -38,7 +38,7 @@
               <v-icon size="small" style="color: var(--mpt-blue)">mdi-history</v-icon>
               <span style="font-size: 14px; font-weight: 700">最新记录</span>
             </div>
-            <v-chip size="x-small" variant="tonal">最新 {{ preview.length }} / 共 {{ merged.length }} 条</v-chip>
+            <v-chip size="x-small" variant="tonal">最新 {{ preview.length }} / 共 {{ mergedTotal }} 条</v-chip>
           </div>
           <RecItemCard
             v-for="r in leftItems"
@@ -72,7 +72,7 @@
         <div class="rec-table-summary" role="button" tabindex="0" :style="showFullTable ? { 'border-bottom': '1px solid var(--mpt-w-007)' } : undefined" @click="showFullTable = !showFullTable" @keydown="onRecSummaryKeydown">
           <div class="d-flex align-center flex-wrap">
             <span style="color: var(--mpt-gold)">{{ showFullTable ? '▾ 转存记录' : '▸ 转存记录' }}</span>
-            <span style="color: var(--mpt-text-0); font-weight: 400">{{ isFiltered ? `（已筛 ${filtered.length} 条，显示 ${displayRows.length} 条 / 共 ${merged.length} 条）` : (showAllRows ? `（显示 ${displayRows.length} / 共 ${filtered.length} 条）` : (recentRows.fallback ? `（近 7 日无记录，显示最近 ${displayRows.length} 条 / 共 ${filtered.length} 条）` : `（显示近 7 日 ${displayRows.length} 条 / 共 ${filtered.length} 条）`)) }}</span>
+            <span style="color: var(--mpt-text-0); font-weight: 400">{{ isFiltered ? `（已筛 ${filtered.length} 条，显示 ${displayRows.length} 条 / 共 ${mergedTotal} 条）` : (showAllRows ? `（显示 ${displayRows.length} / 共 ${mergedTotal} 条）` : (recentRows.fallback ? `（近 7 日无记录，显示最近 ${displayRows.length} 条 / 共 ${filtered.length} 条）` : `（显示近 7 日 ${displayRows.length} 条 / 共 ${filtered.length} 条）`)) }}</span>
             <v-btn
               v-if="!isFiltered && !showAllRows && merged.length > displayRows.length"
               size="x-small"
@@ -191,7 +191,8 @@
                     <td class="text-center text-no-wrap" style="width: 10%; padding: 0 8px"><span>{{ r.at || '—' }}<v-tooltip activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 240px"><div v-for="row in recTimeTip(r)" :key="row.label" style="display: flex; gap: 8px; font-size: 10px; line-height: 1.7"><span style="color: var(--mpt-text-3); flex-shrink: 0">{{ row.label }}</span><span :style="row.tone === 'warn' ? 'color: var(--mpt-orange);' : 'color: var(--mpt-text-1);'">{{ row.value }}</span></div></div></v-tooltip></span></td>
                     <td class="text-center font-weight-medium" :title="String(r.error_msg || r.torrent_name || r.size || r.source || '')" style="width: 15%; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">《{{ r.title || '—' }}》</td>
                     <td class="text-center text-no-wrap font-weight-medium" style="width: 13%; padding: 0 8px">
-                      <span :style="{ color: r._catColor }">{{ r.source_cat || '—' }}</span><span v-if="r.source_sub" :style="{ color: r._subColor, fontWeight: String(r.source_sub || '').includes('Re0') ? '600' : '400' }">/{{ r.source_sub }}</span>
+                      <!-- 2.5.18（哥哥定）：来源仍写 115/分享整理，悬停来源字体显示最初来源与时间 -->
+                      <span><span :style="{ color: r._catColor }">{{ r.source_cat || '—' }}</span><span v-if="r.source_sub" :style="{ color: r._subColor, fontWeight: String(r.source_sub || '').includes('Re0') ? '600' : '400' }">/{{ r.source_sub }}</span><v-tooltip v-if="originTip(r)" activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; font-size: 13px; line-height: 1.7; white-space: pre-line">{{ originTip(r) }}</div></v-tooltip></span>
                     </td>
                     <td class="text-center text-no-wrap" :title="r._epsTitle" style="width: 13%; padding: 0 22px 0 8px">{{ shortEps(r._epsFull) }}</td>
                     <td class="text-center text-no-wrap" style="width: 18%; padding: 0 22px">
@@ -237,7 +238,7 @@ import {
   SEL_ON_STYLE, countEps, shortEps, shortReason,
   parseRecTime, groupPackRecords, movieSets, todayCst, cstDateOffset, fmtCstDate,
   qualityWithTags, qualAndTip, stripWebDl, sourceColors,
-  normStatusText, statusBadgeStyle, splitSource, normRecEps, epsTitleWithCount, normalizeRecord, recTimeTip
+  normStatusText, statusBadgeStyle, splitSource, normRecEps, epsTitleWithCount, normalizeRecord, originTip, recTimeTip
 } from '../utils/helpers.js'
 
 const props = defineProps({
@@ -273,6 +274,21 @@ const merged = computed(
     [...cloudItems.value, ...ptItems.value].sort((a, b) => (parseRecTime(b.at_raw || b.at) || 0) - (parseRecTime(a.at_raw || a.at) || 0))
   )
 )
+// 2.5.17：后端 api_snapshot 将 recent_transfers/recent_downloads 各截最近 200 条，
+// 并下发 recent_*_total（存储总数）；标题计数改读 total，缺失/非法回退已下发列表长度，
+// 避免截断后计数掉到 ≤200。total 小于已下发长度时以已下发为准（防不一致）。
+function recentTotal(total, delivered) {
+  const n = Number(total)
+  return Number.isFinite(n) && n >= 0 ? Math.max(n, delivered) : delivered
+}
+const cloudTotal = computed(() => recentTotal(props.snapshot.recent_transfers_total, cloudItems.value.length))
+const ptTotal = computed(() => recentTotal(props.snapshot.recent_downloads_total, ptItems.value.length))
+// merged 是 groupPackRecords 分组后条数，截断外记录的分组结果前端无从得知；
+// 「共 N 条」= 已下发分组数 + 截断外原始条数：未截断时与原 merged.length 完全一致，
+// 截断时仅多算截断外本会被分组合并的条数，量级恢复。
+const mergedTotal = computed(
+  () => merged.value.length + (cloudTotal.value - cloudItems.value.length) + (ptTotal.value - ptItems.value.length)
+)
 const preview = computed(() => {
   // 与转存记录「全部」一致：默认不显示 115网盘整理/分享整理、过滤数据
   const base = merged.value.filter((x) => String(x.source_cat || '') !== '115' && String(x.status || '') !== '过滤')
@@ -289,7 +305,7 @@ const half = computed(() => Math.ceil(preview.value.length / 2))
 const leftItems = computed(() => preview.value.slice(0, half.value))
 const rightItems = computed(() => preview.value.slice(half.value))
 const hint = computed(
-  () => `115 网盘 ${cloudItems.value.length} 条 · MP 下载 ${ptItems.value.length} 条`
+  () => `115 网盘 ${cloudTotal.value} 条 · MP 下载 ${ptTotal.value} 条`
 )
 const topChips = computed(() => {
   const t = props.snapshot.totals
@@ -298,7 +314,10 @@ const topChips = computed(() => {
   const scanned = Number(t.today_monitor_scanned || 0)
   const filteredN = Number(t.today_monitor_filtered || 0)
   const todayPt = Number(t.today_pt_count || 0)
-  const failTotal = cloudItems.value.filter((x) => x.is_failed).length + ptItems.value.filter((x) => x.is_failed).length
+  const deliveredFail = cloudItems.value.filter((x) => x.is_failed).length + ptItems.value.filter((x) => x.is_failed).length
+  const backendFail = Number(t.cloud_failed_count) + Number(t.pt_failed_count)
+  const failTotal = (cloudTotal.value > cloudItems.value.length || ptTotal.value > ptItems.value.length) && Number.isFinite(backendFail)
+    ? Math.max(backendFail, deliveredFail) : deliveredFail
   const chips = [
     { text: `今日 MP-PT ${todayPt} 条`, preset: 'pt_today' },
     { text: filteredN ? `今日频道监控 ${scanned} 条(过滤 ${filteredN})` : `今日频道监控 ${scanned} 条`, preset: 'monitor_today' },
@@ -623,7 +642,7 @@ const RecItemCard = defineComponent({
                   'div',
                   {
                     title: hoverTip,
-                    // 2.4.47（用户 19:28）：只有点击海报才跳详情，标题点击不跳。
+                    // 2.4.47（老板 19:28）：只有点击海报才跳详情，标题点击不跳。
                     style: 'font-size: 14px; font-weight: 600; color: var(--mpt-text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;'
                   },
                   `《${rTitle}》`
@@ -723,7 +742,7 @@ const RecItemCard = defineComponent({
 .mpttd-page .rec-filter-btn.rec-filter-reset.v-btn--size-small {
   font-size: 12px !important;
 }
-/* 2.4.96（用户 01:08）：搜索框统一 32px，与洗版候选表/海报墙同款（999 圆角、13px、16px 图标）。 */
+/* 2.4.96（老板 01:08）：搜索框统一 32px，与洗版候选表/海报墙同款（999 圆角、13px、16px 图标）。 */
 .mpttd-page .rec-search .v-field { height: 32px; min-height: 32px; font-size: 13px; border-radius: 999px; background: transparent; }
 .mpttd-page .rec-search .v-field__input { min-height: 32px; padding-top: 0; padding-bottom: 0; font-size: 13px; }
 .mpttd-page .rec-search .v-field__outline { color: var(--mpt-w-016); }

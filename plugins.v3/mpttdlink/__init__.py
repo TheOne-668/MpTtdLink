@@ -746,7 +746,7 @@ class MpTtdLink(_PluginBase):
     # 插件图标
     plugin_icon = "mpttdlink.png"
     # 插件版本
-    plugin_version = "2.5.17"
+    plugin_version = "2.5.18"
     # 插件作者
     plugin_author = "TheOne-668"
     # 作者主页
@@ -7420,6 +7420,8 @@ class MpTtdLink(_PluginBase):
         recent_dl, _recent_dl_err = self._collect_recent_downloads(snap["shows"], today)
         snap["recent_downloads"] = recent_dl
         self._enrich_record_emby_times(snap["recent_downloads"], force=full)
+        # 2.5.18：分享整理行标注最初来源并继承画质/体积（积分只计原始来源一次）
+        self._annotate_share_origin(snap["recent_transfers"], snap["recent_downloads"])
         # B-S9：最近下载源不可用时记在独立字段 recent_downloads_error（None=源正常），
         # 绝不写进 snap["errors"]——那会翻转 snap["ok"]，把局部源故障升级成快照失败。
         snap["recent_downloads_error"] = _recent_dl_err
@@ -7433,6 +7435,200 @@ class MpTtdLink(_PluginBase):
             and not r.get("is_failed")
         )
         totals["pt_failed_count"] = sum(1 for r in recent_dl if r.get("is_failed"))
+
+    @staticmethod
+    def _annotate_share_origin(transfers: List[Dict[str, Any]],
+                               downloads: List[Dict[str, Any]]) -> None:
+        """2.5.18（哥哥定）：115 分享整理行来源列仍写「115/分享整理」，最初来源
+        标注到 origin_source/origin_at_raw，前端悬停来源字体时 tooltip 显示
+        「最初来源：MP-PT/观众 · 12-11 10:14」；同时继承同集最初来源行的
+        画质标签（HQ/10bit/动态范围）与体积，积分按原始来源只计一次
+        （分享行 points 保持 None，不重复显示）。
+        链路背景：MP 下载→传 115→分享整理入库→删网盘源，上下两行是同一
+        文件的两个阶段；主动订阅/115 频道监控转存同理。匹配：同剧（sid 或
+        标题）+ 集数区间重叠 + 最初来源时间不晚于分享整理时间；文件名
+        token 重叠（发布组等）优先，其次分辨率一致、非失败、时间最近。
+        找不到最初来源不标注、不编造。"""
+        def _span(eps_s: Any):
+            m = re.search(r"S(\d{1,2})\s*E(\d{1,4})(?:\s*-?\s*E(\d{1,4}))?",
+                          str(eps_s or ""), re.I)
+            if m:
+                return (int(m.group(1)), int(m.group(2)),
+                        int(m.group(3) or m.group(2)))
+            return None
+
+        def _tokens(name: Any) -> set:
+            return {t for t in re.findall(r"[a-z0-9]+", str(name or "").lower())
+                    if len(t) >= 3 and not t.isdigit()}
+
+        def _origin_label(r: Dict[str, Any]) -> str:
+            src = str(r.get("source") or "").strip()
+            sub = str(r.get("source_sub") or "").strip()
+            if src == "MP-PT":
+                return f"MP-PT/{sub}" if sub else "MP-PT"
+            if src == "115 频道监控":
+                return f"115监控/{sub}" if sub else "115监控"
+            # 主动订阅（Re0）等原样保留
+            return src
+
+        cands: List[Dict[str, Any]] = []
+        for r in list(transfers or []) + list(downloads or []):
+            if not isinstance(r, dict):
+                continue
+            if str(r.get("source") or "") in ("115 网盘整理", "115 分享整理"):
+                continue
+            cands.append(r)
+        if not cands:
+            return
+        for rec in transfers or []:
+            if not isinstance(rec, dict):
+                continue
+            if str(rec.get("source") or "") != "115 分享整理":
+                continue
+            if rec.get("origin_source"):
+                continue
+            r_title = str(rec.get("title") or "").strip()
+            r_sid = rec.get("sid")
+            r_span = _span(rec.get("eps"))
+            r_at = MpTtdLink._parse_time(str(rec.get("at_raw") or ""))
+            r_toks = _tokens(rec.get("torrent_name"))
+            best = None
+            best_key = None
+            for c in cands:
+                c_sid = c.get("sid")
+                same_show = (
+                    (r_sid is not None and c_sid is not None
+                     and str(r_sid) == str(c_sid))
+                    or (r_title and r_title == str(c.get("title") or "").strip()))
+                if not same_show:
+                    continue
+                c_span = _span(c.get("eps"))
+                if r_span and c_span:
+                    if r_span[0] != c_span[0]:
+                        continue
+                    if r_span[2] < c_span[1] or c_span[2] < r_span[1]:
+                        continue
+                elif r_span or c_span:
+                    # 一边是电影/整季、一边是具体集数，不串
+                    continue
+                c_at = MpTtdLink._parse_time(str(c.get("at_raw") or ""))
+                if r_at is not None and c_at is not None and c_at > r_at:
+                    continue
+                overlap = len(r_toks & _tokens(c.get("torrent_name")))
+                key = (
+                    overlap,
+                    1 if (rec.get("resolution") and
+                          str(rec.get("resolution")) == str(c.get("resolution") or "")) else 0,
+                    0 if c.get("is_failed") else 1,
+                    c_at.timestamp() if c_at is not None else 0.0,
+                )
+                if best_key is None or key > best_key:
+                    best_key = key
+                    best = c
+            if best is None:
+                continue
+            rec["origin_source"] = _origin_label(best)
+            rec["origin_at_raw"] = str(best.get("at_raw") or "")
+            rec["origin_points"] = best.get("points")
+            # 继承体积（分享行账本 size 常为空）
+            if not str(rec.get("size") or "").strip() and str(best.get("size") or "").strip():
+                rec["size"] = str(best.get("size")).strip()
+            if not str(rec.get("resolution") or "").strip() and str(best.get("resolution") or "").strip():
+                rec["resolution"] = str(best.get("resolution")).strip()
+            # 继承画质标签：最初来源种子名/quality 里的 HQ/10bit/动态范围
+            # 并入分享行 quality（前端 bitrateTags 读 quality），已有不重复。
+            _src_text = " ".join([str(best.get("torrent_name") or ""),
+                                  str(best.get("quality") or "")])
+            _qual = str(rec.get("quality") or "").strip()
+            _tags = []
+            if re.search(r"高码|高帧率|(?<![a-z0-9])(hq|edr|hfr)(?![a-z0-9])|60\s*fps",
+                         _src_text, re.I) and not re.search(
+                             r"(?<![a-z0-9])hq(?![a-z0-9])", _qual, re.I):
+                _tags.append("HQ")
+            if re.search(r"\b10\s*-?\s*bit\b", _src_text, re.I) and not re.search(
+                    r"10\s*-?\s*bit", _qual, re.I):
+                _tags.append("10bit")
+            _dyn_m = re.search(
+                r"(DoVi(?:\s*P[578])?|Dolby[ .]?Vision(?:\s*P[578])?|杜比视界(?:\s*P[578])?"
+                r"|HDR10\+|HDR10|HDR[\s-]?Vivid|HDR|HLG)",
+                _src_text, re.I)
+            if _dyn_m and _dyn_m.group(1).lower() not in _qual.lower():
+                _tags.append(_dyn_m.group(1).strip())
+            if _tags:
+                rec["quality"] = (_qual + " " + " ".join(_tags)).strip()
+            # 积分只计原始来源一次：分享行不重复显示积分
+            rec["points"] = None
+
+        # 2.5.18（哥哥定）洗版/删除行两段最初来源：洗版行带被洗版版本、
+        # 删除行带保留版本。上一版本 = 同剧同集、本行之前最近一条已入库
+        # 记录；其最初来源取其 origin_*（分享整理）或其本身来源（MP-PT/
+        # 主动订阅/115监控）。找不到不标注、不编造。
+        _in_status = ("已入库", "最新入库", "洗版入库", "已洗版", "已整理")
+        _all_recs = [r for r in list(transfers or []) + list(downloads or [])
+                     if isinstance(r, dict)]
+        for rec in transfers or []:
+            if not isinstance(rec, dict):
+                continue
+            if str(rec.get("source") or "") != "115 分享整理":
+                continue
+            if str(rec.get("status") or "") not in ("洗版入库", "已洗版", "已删除"):
+                continue
+            # 哥哥细化：洗版/删除行画质体积积分显示本版本（洗版/删除版本），
+            # 积分取最初来源积分（MP-PT 无积分；Re0 付费显示在本行，
+            # 今日积分统计仍按原始候选只计一次，不重复计）。
+            if rec.get("points") is None and rec.get("origin_points") is not None:
+                rec["points"] = rec.get("origin_points")
+            if rec.get("prev_origin_source"):
+                continue
+            r_title = str(rec.get("title") or "").strip()
+            r_sid = rec.get("sid")
+            r_span = _span(rec.get("eps"))
+            r_at = MpTtdLink._parse_time(str(rec.get("at_raw") or ""))
+            best = None
+            best_at = None
+            for c in _all_recs:
+                if c is rec or c.get("is_failed"):
+                    continue
+                if str(c.get("status") or "") not in _in_status:
+                    continue
+                c_sid = c.get("sid")
+                same_show = (
+                    (r_sid is not None and c_sid is not None
+                     and str(r_sid) == str(c_sid))
+                    or (r_title and r_title == str(c.get("title") or "").strip()))
+                if not same_show:
+                    continue
+                c_span = _span(c.get("eps"))
+                if r_span and c_span:
+                    if r_span[0] != c_span[0]:
+                        continue
+                    if r_span[2] < c_span[1] or c_span[2] < r_span[1]:
+                        continue
+                elif r_span or c_span:
+                    continue
+                c_at = MpTtdLink._parse_time(str(c.get("at_raw") or ""))
+                if c_at is None:
+                    continue
+                if r_at is not None and c_at >= r_at:
+                    continue
+                # 洗版行：被洗版版本必须早于洗版版本最初来源时间，
+                # 否则会把洗版版本自己的下载记录误认成被洗版版本。
+                if str(rec.get("status") or "") in ("洗版入库", "已洗版"):
+                    _o_at = MpTtdLink._parse_time(
+                        str(rec.get("origin_at_raw") or ""))
+                    if _o_at is not None and c_at >= _o_at:
+                        continue
+                if best_at is None or c_at > best_at:
+                    best_at = c_at
+                    best = c
+            if best is None:
+                continue
+            if best.get("origin_source"):
+                rec["prev_origin_source"] = str(best.get("origin_source"))
+                rec["prev_origin_at_raw"] = str(best.get("origin_at_raw") or "")
+            else:
+                rec["prev_origin_source"] = _origin_label(best)
+                rec["prev_origin_at_raw"] = str(best.get("at_raw") or "")
 
     @staticmethod
     def _extract_media_tags(filename: str) -> Tuple[str, str]:
@@ -8032,7 +8228,10 @@ class MpTtdLink(_PluginBase):
         for _lst in _disc_by_title.values():
             _lst.sort(key=lambda t: t[0], reverse=True)
         for _r in records:
-            if str(_r.get("source") or "") not in ("115 网盘整理", "115 分享整理"):
+            # 2.5.18（哥哥定）：115 分享整理来源列保留「115/分享整理」不归一覆盖，
+            # 最初来源（MP-PT/主动订阅/115监控等）由快照组装时标注 origin_*，
+            # 前端悬停来源字体时 tooltip 显示；网盘整理保持原归一口径。
+            if str(_r.get("source") or "") != "115 网盘整理":
                 continue
             _cands = _disc_by_title.get(str(_r.get("title") or "")) or []
             if not _cands:

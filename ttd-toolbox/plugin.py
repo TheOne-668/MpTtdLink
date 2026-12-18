@@ -71,7 +71,7 @@ PLUGIN_MANIFEST = {
     "schema_version": 1,
     "id": "mp-ttd-link-toolbox",
     "name": "MP-TTD 联动工具箱",
-    "version": "2.3.7",
+    "version": "2.3.8",
     "description": "每天自动对账 MoviePilot 与 TgtoDrive 的追剧缺集：汇报缺哪些集、今日积分与洗版；对账/补搜不自动转存；Re0 解锁 gate 仅对确实缺集的包自动解锁转存并补发汇总通知。",
     "author": "TheOne-668",
     "timeout": 900,
@@ -123,20 +123,20 @@ PLUGIN_MANIFEST = {
          "placeholder": "例如：281233（多个用逗号分隔，留空查全部）",
          "help": "填入 TMDB 编号（支持英文/中文逗号分隔），留空即查全部缺集剧目。"},
         {"name": "ttd_base_url", "label": "TgtoDrive 地址（只读·MP 同步）", "type": "text", "default": "http://127.0.0.1:12366",
-         "help": "由 MP 的 MpTtdLink 配置同步派生，此处修改无效。"},
+         "disabled": True, "help": "由 MP 的 MpTtdLink 配置同步派生，此处只显示不能修改。"},
         {"name": "ttd_token", "label": "TgtoDrive 令牌（只读·MP 同步）", "type": "password", "default": "",
-         "help": "在 MP 的 MpTtdLink 配置页填写，此处不回显明文、修改无效。"},
+         "readonly": True, "help": "在 MP 的 MpTtdLink 配置页填写；此处默认掩码，点眼睛可查看同步令牌，不能修改。"},
         {"name": "mp_base_url", "label": "MoviePilot 地址（只读·MP 同步）", "type": "text", "default": "http://127.0.0.1:3001",
-         "help": "由 MP 同步派生，此处修改无效。"},
+         "disabled": True, "help": "由 MP 同步派生，此处只显示不能修改。"},
         {"name": "mp_token", "label": "MoviePilot 令牌（只读·私有凭据）", "type": "password", "default": "",
-         "help": "首次引导凭据存私有文件，此处修改无效；轮换后更新私有凭据文件。"},
+         "readonly": True, "help": "默认掩码，点眼睛可查看；不能修改，轮换后更新私有凭据文件。"},
         {"name": "target_provider", "label": "新订阅目标网盘（只读·MP 同步）", "type": "text", "default": "115",
-         "help": "由 MP 资源类型多选派生（目前只走 115，123/光鸭接口保留），此处修改无效。"},
+         "disabled": True, "help": "由 MP 资源类型多选派生（目前只走 115，123/光鸭接口保留），此处只显示不能修改。"},
         {"name": "max_points", "label": "单条最高积分", "type": "number", "default": 10, "min": 0, "max": 10,
          "help": "单条解锁上限（0–10 分），每日总上限 100 分。"},
         {"name": "sources_override", "label": "限定资源源（只读·MP 同步）", "type": "text", "default": "",
-         "placeholder": "留空按系统设置；如：115,123,guangya",
-         "help": "与 MP 资源类型统一口径同步，留空=TTD 影视发现默认源，此处修改无效。"},
+         "placeholder": "留空按系统设置；如：115,123,guangya", "disabled": True,
+         "help": "与 MP 资源类型统一口径同步，留空=TTD 影视发现默认源，此处只显示不能修改。"},
         {"name": "re0_gate_enabled", "label": "启用 Re0 解锁 gate", "type": "boolean", "default": True,
          "help": "关闭后定时监控空跑，不拉取频道新帖。"},
     ],
@@ -2972,6 +2972,42 @@ def _deeplink_guard():
 
 
 
+
+# ---- 2.3.8 工具箱表单只读/禁用补丁（哥哥定）----
+# TTD 原生 makeField 不认 input.disabled/readonly：地址字段要置灰禁用、
+# 令牌字段只读但眼睛可看。补丁幂等，TTD 升级覆盖后下次运行自动重打。
+TOOLBOX_UI_JS = "/app/static/toolbox_plugins.js"
+TOOLBOX_UI_MARK = "MP_TTD_READONLY_V1"
+
+def _toolbox_ui_guard():
+    p = Path(TOOLBOX_UI_JS)
+    try:
+        s = p.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    if TOOLBOX_UI_MARK in s:
+        return True
+    anchor = "        control.id = fieldId;\n"
+    busy_anchor = "                field.control.disabled = value;\n"
+    if s.count(anchor) != 1 or s.count(busy_anchor) != 1:
+        return False
+    s = s.replace(anchor, anchor +
+                  "        // " + TOOLBOX_UI_MARK + ": disabled 置灰不可改；"
+                  "readonly 只读但密码眼睛可看\n"
+                  "        if (input.disabled) control.disabled = true;\n"
+                  "        if (input.readonly) { control.readOnly = true; "
+                  "control.style.opacity = '0.75'; }\n", 1)
+    s = s.replace(busy_anchor,
+                  "                field.control.disabled = value || !!field.schema.disabled;\n", 1)
+    try:
+        bak = p.with_name(p.name + ".bak.autoguard")
+        if not bak.exists():
+            bak.write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
+        p.write_text(s, encoding="utf-8")
+    except OSError:
+        return False
+    return True
+
 # ---- 2.3.6 配置同步：MP 为唯一配置源，本工具箱只读拉取 ----
 def _sync_config_from_mp(mp_base, mp_token, data_dir):
     """从 MpTtdLink 拉取同步配置：地址只读展示，令牌只存私有凭据文件
@@ -3029,6 +3065,34 @@ def _sync_config_from_mp(mp_base, mp_token, data_dir):
         _save_state(state)
         print("⚠️ 配置同步失败：%s" % state["error"])
         return state
+    # 2.3.8（哥哥定）：同步值写回表单 settings，令牌字段默认掩码、
+    # 点眼睛可看同步令牌明文（仅已登录管理界面、点击才显示、日志不记）；
+    # 地址字段 disabled 置灰只显示。settings 含令牌，权限 600。
+    try:
+        _settings_file = data_dir.parent / "settings.json"
+        _settings = {}
+        if _settings_file.exists():
+            _loaded = json.loads(_settings_file.read_text(encoding="utf-8"))
+            if isinstance(_loaded, dict):
+                _settings = _loaded
+        _params = _settings.get("params")
+        if not isinstance(_params, dict):
+            _params = {}
+        _params.update({
+            "ttd_token": creds.get("ttd_token") or "",
+            "mp_token": creds.get("mp_token") or mp_token or "",
+            "ttd_base_url": data.get("ttd_base_url") or "http://127.0.0.1:12366",
+            "mp_base_url": data.get("mp_base_url") or "http://127.0.0.1:3001",
+            "target_provider": data.get("target_provider") or "115",
+            "sources_override": ",".join(
+                str(x) for x in (data.get("sources_override") or [])),
+        })
+        _settings["params"] = _params
+        _settings_file.write_text(
+            json.dumps(_settings, ensure_ascii=False), encoding="utf-8")
+        os.chmod(_settings_file, 0o600)
+    except (OSError, ValueError) as exc:
+        print("⚠️ 表单同步值写入失败：%s" % exc)
     state = {"status": "ok", "sync_at": data.get("sync_at") or "",
              "source": data.get("source") or "MpTtdLink",
              "source_version": data.get("version") or "",
@@ -3051,6 +3115,7 @@ def run(params, context):
     data_dir = Path(context.get("data_dir", "."))
     cred_file = data_dir / "credentials.json"
 
+    _toolbox_ui_guard()
     action = str(params.get("action", "reconcile") or "reconcile").strip()
     if action == "deeplink_guard":
         return _deeplink_guard()
@@ -3091,7 +3156,7 @@ def run(params, context):
             target_provider = str(_sync_state["target_provider"]).strip() or target_provider
     if action == "sync_config":
         if _sync_state.get("status") == "ok":
-            _notes = ["✅ 已同步：地址/令牌只读展示（令牌不回显），"
+            _notes = ["✅ 已同步：地址置灰只显示，令牌默认掩码、点眼睛可查看（只读），"
                       "同步时间 %s，连通状态正常。" % _sync_state.get("sync_at", "")]
         else:
             _notes = ["⚠️ 同步失效：%s。请到 MoviePilot 的 MpTtdLink 插件配置页"

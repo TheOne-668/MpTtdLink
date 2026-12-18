@@ -3,6 +3,7 @@
     "author": "TheOne-668",
     "description": "联动 MP 与 TTD 订阅：自动建订阅、补搜缺集、回写已入库。",
     "history": {
+      "v2.5.18": "分享整理来源悬停显示最初来源（哥哥定）：详情/记录来源列仍写115/分享整理，鼠标悬停来源字体 tooltip 显示最初来源与具体时间（如 MP-PT/观众 · 12-11 10:14，主动订阅/115监控同理）；分享整理行继承同集最初来源画质标签 HQ/10bit/动态范围与体积，积分按原始来源只计一次不重复显示。背景：MP下载传115后分享整理入库、网盘源删除，上下两行同一文件两阶段，此前分享行只显2160p无体积。选片/洗版/积分口径不变。",
       "v2.5.17": "TTD 已转存+Emby 已入库双成立告知 MP（哥哥批准）：电影 B 确认除整理历史 success 外，Emby 按 TMDB 查到 Movie 同样成立（入库为准），单转存未入库/Emby 查询失败不告知。修复《宇能鸿一郎：湿骑》类存量：整理记录 unrecognized 致 note/last_update/current_priority 永不回写、MP 订阅页无下载标记、完成判定永不触发。回写 note=[1]+首次 last_update+档位只升不降，补一条 TTD 来源下载历史标注媒体信息（分辨率/片源/编码/动态范围/大小/档位，拿不到不编，去重）；达标走既有完成标记停订阅，未达标候选严格更好才洗版、同级更差不下，未达标进 7 天洗版期。配置同步（哥哥定）：MP 配置页为唯一配置源，TTD 侧工具箱只读拉取同步（地址按工具箱网络派生回环、令牌只存私有凭据不回显不进日志、同步失败告警），工具箱侧不能修改；工具箱新版部署另行批准。 性能优化（同版合并）：TTD 粘性工作地址（可达记首选、非幂等只发首选不重发、配置变更失效、网关502不记），免每次先撞容器内不通的配置地址付连接超时；api_status 快照 meta 内存缓存，不再每次全量读 display_snapshot；api_snapshot recent_transfers/recent_downloads 接口层各截最近200条并下发 recent_*_total 全量计数（存储原量不动，前端计数读 total），快照响应约909KB降至约280KB。",
       "v2.4.92": "全量代码与规则逻辑深度优化波（用户2026-12-13确认）：后端修复洗版执行基于raw_plans落库防误删被排除候选+strict前置+generation校验+原选渠道剔空安全降级skip（方案A）、情色缓存加锁/strict首读/keywords瞬断不永久负缓存、ttd_holds与confirmed改strict读、补全失败分支补generation校验、批间休息响应手动暂停、api_wash_execute筛选部数与异常返回结构化、预初始化锁与10处静默异常补日志、_episodes_to_set消除×2000循环；逻辑修复_title_seasons补前边界防DTS5.1/Atmos7.1误提季号、_gapfill_inflight_eps修ttd_holds单集字段ep、_title_year_mismatch兼容片名自带年份与±1年、多季删单季保留共用TTD订阅与账本、新增/删除订阅立即异步同步白名单且按(media_type,tmdb_id)分键防撞号（订阅完成保留洗版期不动）、start_ep_back=0生效、自动补全大包单集超2GB含只缺1集拦截+MP兜底加≥1080p/WEB-DL底线+TMDB外语原名匹配、选片门控同步洗版守卫、电影回写改A∧B验整理入库；前端修复manualChoices回滚与skip口径、详情页洗版保护同步首页快照、断点恢复监听自动扫库与卸载停轮询、日志seq防乱序、快捷配置按字段回滚、手机端转存总表时间列宽修复，以及KPI进度条补填充色、双作业进度栏边距对齐、候选表吸顶表头不透明防穿字、收起态部数提示、执行确认条焦点、详情顶栏洗版保护等高、浅色模式语义变量与等宽数字，联动规则速览同步更新。",
       "v2.4.83": "定档信号全面补全（用户2026-12-13 10:48）：根因《八仙！》现有文件H.265/hevc信号未喂入_mp_rule_priority，现有被压低一层误判洗版。统一从全部文本字段收集信号（标题/文件名/全路径/备注/规格/标签/视频编码/音频/字幕/发布组/站点），现有与候选两侧同口径；H.265/H265/HEVC/X265全认；rank/quality/dv缺失从信号推导；规则关键词全覆盖规则组实际用到的内置（UHD/CNSUB/CNVOI/SPECSUB/ATMOS/60FPS/BLU等）与自定义（filterMovie单集平均体积/PreferenceGroup/Complete/filterextra/Netflix/AMZN/Crunchyroll/REAL3D等，按MP语义评估）。各喂入路径补齐：现有全路径+字幕语言、TTD flags effect/tags、已转存回写标题备注规格、MP已有signal_text、审计完整flags、MP候选大小/副标题/标签。存量候选呈现/执行前按新信号重判，不成立的假洗版剔除不等重扫（结果缓存防轮询重复算）。",
@@ -181,6 +182,6 @@
     "level": 1,
     "name": "TTD 联动",
     "system_version": ">=3.1.8",
-    "version": "2.5.17"
+    "version": "2.5.18"
   }
 }

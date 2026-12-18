@@ -46,7 +46,7 @@
             </div>
             <div class="mt-2">
               <div class="detail-meta-strip">
-                <!-- 2.4.52（用户 22:58）：删「监控：」前缀，直接显示状态。 --><span>{{ monStatusText }}</span>
+                <!-- 2.4.52（老板 22:58）：删「监控：」前缀，直接显示状态。 --><span>{{ monStatusText }}</span>
                 <span style="opacity: 0.4">·</span>
                 <span>下次检查 {{ nextChk }}</span>
                 <span v-if="show.tmdb_id">
@@ -198,7 +198,8 @@
                 </td>
                 <td class="text-center text-no-wrap" style="width: 11%; padding: 0 8px">{{ fmtRecTime(r.at_raw, String(r.at || '')) }}</td>
                 <td class="text-center text-no-wrap font-weight-medium" style="width: 14%; padding: 0 8px">
-                  <span :style="{ color: r._srcColors.catColor }">{{ r._srcParts.cat }}</span><span v-if="r._srcParts.sub" :style="{ color: r._srcColors.subColor, fontWeight: String(r._srcParts.sub || '').includes('Re0') ? '600' : '400' }">/{{ r._srcParts.sub }}</span>
+                  <!-- 2.5.18（哥哥定）：来源仍写 115/分享整理，悬停来源字体显示最初来源与时间 -->
+                  <span><span :style="{ color: r._srcColors.catColor }">{{ r._srcParts.cat }}</span><span v-if="r._srcParts.sub" :style="{ color: r._srcColors.subColor, fontWeight: String(r._srcParts.sub || '').includes('Re0') ? '600' : '400' }">/{{ r._srcParts.sub }}</span><v-tooltip v-if="r._originTip" activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; font-size: 13px; line-height: 1.7; white-space: pre-line">{{ r._originTip }}</div></v-tooltip></span>
                 </td>
                 <td class="text-center text-no-wrap" style="width: 23%; padding: 0 8px">
                   <!-- 2.4.25：与 RecordsCard 统一——格子画质过滤 WEB-DL（_qual），悬浮窗画质完整含 WEB-DL（_qualTip）；activator 只挂文字 span（2.4.22 同款）。2.4.26（U-S2）：原生 title 气泡已删。 -->
@@ -246,7 +247,7 @@ import {
   parseRecTime, movieSets, qualAndTip, sourceColors,
   latestAirDate, nextAirDate, normStatusText, statusBadgeStyle,
   splitSource, normRecEps, fmtRecTime,
-  mpSearchUrl, ttdSearchUrl, rewriteInnerHost, normalizeRecord, posterStateMap, posterTopBadge
+  mpSearchUrl, ttdSearchUrl, rewriteInnerHost, normalizeRecord, originTip, posterStateMap, posterTopBadge
 } from '../utils/helpers.js'
 
 const props = defineProps({
@@ -274,7 +275,7 @@ const nextChk = computed(() => {
   return mon.value.overdue ? `${n}（过期）` : n
 })
 const lastChk = computed(() => String(mon.value.last || '—'))
-// 2.4.51（用户 22:30）：后端 status_text 为准；旧快照无此字段时按 enabled/status/overdue 兜底推导，不再满屏「未知」。
+// 2.4.51（老板 22:30）：后端 status_text 为准；旧快照无此字段时按 enabled/status/overdue 兜底推导，不再满屏「未知」。
 const monStatusText = computed(() => {
   const t = String(mon.value.status_text || '').trim()
   if (t) return t
@@ -559,6 +560,7 @@ const recs = computed(() => {
     nr._epsCount = countEps(nr._eps)
     nr._srcParts = splitSource(nr.source, nr.source_cat, nr.source_sub)
     nr._srcColors = sourceColors(nr._srcParts.cat, nr._srcParts.sub)
+    nr._originTip = originTip(nr)
     nr._qual = showQual(nr)
     nr._qualTip = showQualTip(nr)
     nr._statusText = normStatusText(nr.status)
