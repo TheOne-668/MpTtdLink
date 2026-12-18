@@ -2,9 +2,9 @@
 
 与仓库根目录的 MoviePilot 插件 **MpTtdLink** 配对的 TgtoDrive（TTD）工具箱插件。只装 MP 侧会缺一半：TTD 媒体订阅的定时到期检查、缺集对账、Re0 按缺集解锁都在这一侧。
 
-当前版本 **2.3.5**，纯 Python 标准库，无第三方依赖。许可证 GPL-3.0（见仓库根目录 `LICENSE`）。
+当前版本 **2.3.7**，纯 Python 标准库，无第三方依赖。许可证 GPL-3.0（见仓库根目录 `LICENSE`）。
 
-## 功能（6 个动作）
+## 功能（7 个动作）
 
 | 动作 | 说明 | 建议定时（cron，需自己建） |
 |---|---|---|
@@ -14,14 +14,15 @@
 | `backfill` 补搜 | 给缺失的剧在 TTD 建订阅并逐集搜候选，不自动扣分转存 | 手动 |
 | `deeplink_guard` 深链自检 | 检查并重新应用对 TTD 前端 `media_discovery.js` 的深链注入（让 MP 侧能用 URL 直达 TTD 作品详情）；锚点不唯一时不改 | 可选，`13 * * * *` |
 | `sync_guard` 副本自检 | 检查插件顶层 / metadata / 执行快照副本是否一致，只报不改 | 手动 |
+| `sync_config` 同步配置 | 从 MP 的 MpTtdLink 只读拉取地址、资源类型与令牌到私有凭据，显示同步时间与连通状态 | 每次动作前自动 |
 
 ## 安装
 
 1. 在 TgtoDrive 工具箱中导入本目录的 `plugin.py` + `plugin.json`（插件 id `mp-ttd-link-toolbox`），启用插件。
-2. 在插件表单填令牌与地址：
-   - TTD 令牌：在 TTD「实用工具 → OpenAPI」创建；MP 令牌：MoviePilot API Token。
-   - 地址同机部署默认 `http://127.0.0.1:12366`（TTD）/ `http://127.0.0.1:3001`（MP），不要改成局域网 IP。
-   - 令牌也可走环境变量 `TGTO_OPENAPI_TOKEN` / `MP_API_TOKEN`（地址 `TGTO_OPENAPI_BASE_URL` / `MP_BASE_URL`），或插件 `data_dir/credentials.json` 私有文件。**令牌不要写进定时计划参数，也不要提交到任何仓库。**
+2. 配置只在 MP 的 MpTtdLink 插件页填写，TTD 工具箱只读同步：
+   - 首次引导需把 MoviePilot API Token 放入插件 `data_dir/credentials.json` 私有文件（或环境变量 `MP_API_TOKEN`），工具箱据此拉取 MP 配置；TTD 地址/令牌、资源类型由 MP 同步，表单与定时计划里的地址/令牌参数会被忽略。
+   - 未同步时工具箱会提示去 MP 配置页填写；已同步可运行 `sync_config` 查看同步时间与连通状态。
+   - **令牌不要写进定时计划参数，也不要提交到任何仓库。**
 3. 按上表在 TTD 工具箱「定时执行」里逐条建计划，每条计划用独立参数（`action=...`）；修改表单不影响已建的定时任务。不需要的动作（如 `deeplink_guard`、`re0_gate`）不建计划即可，`re0_gate` 还可在表单里关掉 `re0_gate_enabled`。
 4. 与 MP 侧 MpTtdLink 配对使用：Re0 判断链会调 MpTtdLink 的 `/ledger_check`，请保持两侧都为较新版本。
 

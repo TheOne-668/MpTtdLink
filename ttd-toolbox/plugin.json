@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "mp-ttd-link-toolbox",
   "name": "MP-TTD 联动工具箱",
-  "version": "2.3.6",
+  "version": "2.3.7",
   "description": "每天自动对账 MoviePilot 与 TgtoDrive 的追剧缺集：汇报缺哪些集、今日积分与洗版；对账/补搜不自动转存；Re0 解锁 gate 仅对确实缺集的包自动解锁转存并补发汇总通知。",
   "author": "TheOne-668",
   "timeout": 900,

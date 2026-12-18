@@ -92,3 +92,36 @@ class ConfigSync236Test(unittest.TestCase):
         for name in ("ttd_base_url", "ttd_token", "mp_base_url", "mp_token"):
             inp = next(i for i in toolbox.PLUGIN_MANIFEST["inputs"] if i["name"] == name)
             self.assertIn("只读", inp["label"])
+
+    def test_run_ignores_form_tokens(self):
+        import os, tempfile
+        orig = toolbox._sync_config_from_mp
+        seen = {}
+
+        def fake_sync(mp_base, mp_token, data_dir):
+            seen["mp_base"] = mp_base
+            seen["mp_token"] = mp_token
+            return {"status": "ok", "sync_at": "2026-12-18 14:00:00"}
+
+        toolbox._sync_config_from_mp = fake_sync
+        old_env = {k: os.environ.pop(k, None)
+                   for k in ("MP_API_TOKEN", "TGTO_OPENAPI_TOKEN",
+                             "MP_BASE_URL", "TGTO_OPENAPI_BASE_URL")}
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                pathlib.Path(td, "credentials.json").write_text(json.dumps(
+                    {"mp_token": "private-mp-token",
+                     "ttd_token": "private-ttd-token"}), encoding="utf-8")
+                result = toolbox.run(
+                    {"action": "sync_config", "mp_token": "bogus-form-token",
+                     "ttd_token": "bogus-form-token",
+                     "mp_base_url": "http://invalid.example:9998"},
+                    {"data_dir": td})
+                self.assertEqual(result["config_sync"]["status"], "ok")
+                self.assertEqual(seen["mp_token"], "private-mp-token")
+                self.assertEqual(seen["mp_base"], "http://127.0.0.1:3001")
+        finally:
+            toolbox._sync_config_from_mp = orig
+            for k, v in old_env.items():
+                if v is not None:
+                    os.environ[k] = v

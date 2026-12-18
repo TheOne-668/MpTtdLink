@@ -71,7 +71,7 @@ PLUGIN_MANIFEST = {
     "schema_version": 1,
     "id": "mp-ttd-link-toolbox",
     "name": "MP-TTD 联动工具箱",
-    "version": "2.3.6",
+    "version": "2.3.7",
     "description": "每天自动对账 MoviePilot 与 TgtoDrive 的追剧缺集：汇报缺哪些集、今日积分与洗版；对账/补搜不自动转存；Re0 解锁 gate 仅对确实缺集的包自动解锁转存并补发汇总通知。",
     "author": "TheOne-668",
     "timeout": 900,
@@ -3068,15 +3068,15 @@ def run(params, context):
         max_points = DEFAULT_POINTS
     target_provider = "115"  # 只读：同步成功后以 MP 派生值为准，参数忽略
 
-    # 2.3.6：地址/令牌只读，表单与计划参数里的值一律忽略；
+    # 2.3.7：地址/令牌只读，表单与计划参数里的值一律忽略；
     # 地址用同机默认，令牌以 MP 同步写入的私有凭据为准。
     ttd_base = _resolve_base(None, "TGTO_OPENAPI_BASE_URL",
                              "http://127.0.0.1:12366")
     mp_base = _resolve_base(None, "MP_BASE_URL",
                             "http://127.0.0.1:3001")
-    ttd_token = _resolve_token(params.get("ttd_token"), "TGTO_OPENAPI_TOKEN",
+    ttd_token = _resolve_token(None, "TGTO_OPENAPI_TOKEN",
                                cred_file, "ttd_token")
-    mp_token = _resolve_token(params.get("mp_token"), "MP_API_TOKEN",
+    mp_token = _resolve_token(None, "MP_API_TOKEN",
                               cred_file, "mp_token")
     _sync_state = _sync_config_from_mp(mp_base, mp_token, data_dir)
     if _sync_state.get("status") == "ok":
