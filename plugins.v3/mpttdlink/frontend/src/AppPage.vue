@@ -21,16 +21,16 @@
           </div>
           <div>
             <div class="d-flex align-center ga-2">
-              <span style="font-size: 17px; font-weight: 700; color: var(--mpt-text-1); letter-spacing: 0.01em">TTD 联动控制台</span>
+              <span style="font-size: 17px; font-weight: 700; color: var(--mpt-text-1); letter-spacing: 0.01em">MP-TTD联动控制台</span>
               <span v-if="pluginVersion" class="version-badge">v{{ pluginVersion }}</span>
             </div>
             <div class="d-flex flex-wrap align-center ga-2 mt-1">
-              <span style="font-size: 12px; color: var(--mpt-text-3)">MoviePilot × TgtoDrive 联动台</span>
+              <span style="font-size: 12px; color: var(--mpt-text-3)">MpTtdLink 插件（MP-TTD联动）× ttd-toolbox（MP-TTD联动工具箱）</span>
               <span v-if="snapshot" class="hdr-badge" :style="{ color: hdrDotColor }">
                 <span class="hdr-dot" :style="{ background: hdrDotColor }"></span>
                 {{ connVal }}
               </span>
-              <span v-if="snapshot" style="font-size: 12px; color: var(--mpt-text-4)">截至 {{ genHhmm }}</span>
+              <span v-if="snapshot" style="font-size: 12px; color: var(--mpt-text-4)">截至 {{ genDateTime }}</span>
             </div>
           </div>
         </div>
@@ -69,7 +69,7 @@
           </span>
         </div>
       </div>
-      <!-- 2.4.52（用户 22:56）：双作业状态栏，洗版与补全同时进行时上下两栏都显示。2.4.92：左右 20px 内边距与卡片内容对齐。 -->
+      <!-- 2.4.52（老板 22:56）：双作业状态栏，洗版与补全同时进行时上下两栏都显示。2.4.92：左右 20px 内边距与卡片内容对齐。 -->
       <div v-if="runningProgresses.length" style="padding: 12px 20px 0">
         <v-card v-for="rp in runningProgresses" :key="'901-' + rp.action" class="mb-3 pa-3" variant="outlined">
           <div class="d-flex justify-space-between align-center mb-2">
@@ -91,21 +91,21 @@
         <v-alert v-if="notice" :type="notice.state === 'running' ? 'info' : (notice.state === 'warning' ? 'warning' : (notice.ok ? 'success' : 'error'))" variant="elevated" density="compact" closable class="mb-3" @click:close="notice = null">{{ notice.text }}<template v-if="notice.state === 'running'" #append><v-btn size="small" variant="text" :prepend-icon="candidatesExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'" @click.stop="toggleCandidates">{{ candidatesExpanded ? '收起查看' : '展开查看' }}</v-btn></template></v-alert>
         <v-row>
           <v-col cols="6" sm="6" md="3">
-            <KpiBox label="在追已播缺集" :value="`${actMissEps} 集`" :sub="missSub" :accent="actMissEps ? 'rgb(var(--v-theme-warning))' : null" :val-color="actMissEps ? 'var(--mpt-gold)' : 'var(--mpt-green)'" />
+            <KpiBox label="在追已播缺集（R 总体）" :value="`${actMissEps} 集`" :sub="missSub" :accent="actMissEps ? 'rgb(var(--v-theme-warning))' : null" :val-color="actMissEps ? 'var(--mpt-gold)' : 'var(--mpt-green)'" />
           </v-col>
           <v-col cols="6" sm="6" md="3">
-            <KpiBox label="在追已播进度" :value="`${actPct}%`" :sub="`已入库 ${actHaveEps} / 已播 ${actRangeEps} 集`" :pct="actPct" :accent="actPct >= 100 ? 'var(--mpt-green)' : 'rgb(var(--v-theme-primary))'" />
+            <KpiBox label="在追已播进度（R 总体）" :value="`${actPct}%`" :sub="`在追已入库 ${actHaveEps} / 已播 ${actRangeEps} 集`" :pct="actPct" :accent="actPct >= 100 ? 'var(--mpt-green)' : 'rgb(var(--v-theme-primary))'" />
           </v-col>
           <v-col cols="6" sm="6" md="3">
-            <KpiBox label="联动与监控" :value="`${monEn}/${monTot} 监控`" :sub="`过期 ${overdueN} 条 · 未联动 ${unlN} 部`" :accent="overdueN === 0 ? null : 'rgb(var(--v-theme-warning))'" />
+            <KpiBox label="联动与监控（全部订阅）" :value="`${monEn}/${monTot} 监控`" :sub="`过期 ${overdueN} 条 · 未联动 ${unlN} 部`" :accent="overdueN === 0 ? null : 'rgb(var(--v-theme-warning))'" />
           </v-col>
           <v-col cols="6" sm="6" md="3">
-            <KpiBox label="今日动态" :value="`整理 ${orgToday} 集`" :sub="`转存 ${trToday} 集 · 回写 ${wbRounds} 轮(${wbWritten} 集)`" />
+            <KpiBox label="今日动态（全部订阅）" :value="`今日整理 ${orgToday} 集`" :sub="`今日转存 ${trToday} 集 · 今日回写 ${wbRounds} 轮（${wbWritten} 集）`" />
           </v-col>
         </v-row>
         <v-row class="mt-2">
           <v-col cols="6" sm="6" md="3">
-            <StatusTile icon="mdi-star-circle-outline" label="积分总数" :value="ptsVal" sub="HDHive / Re0 实时余额" val-color="var(--mpt-text-1)" />
+            <StatusTile icon="mdi-star-circle-outline" label="积分总数" :value="ptsVal" :sub="`HDHive / Re0 余额 · 截至 ${genDateTime}`" val-color="var(--mpt-text-1)" />
           </v-col>
           <v-col cols="6" sm="6" md="3">
             <StatusTile icon="mdi-fire" label="今日消耗积分" :value="`${todaySpent} 分`" :sub="`日限 ${Number(quickCfg.daily_points_cap) || 100} 分（TTD + 选片）`" :val-color="todaySpent >= (Number(quickCfg.daily_points_cap) || 100) * 0.8 ? 'var(--mpt-orange)' : 'var(--mpt-text-1)'" />
@@ -188,7 +188,7 @@
                     <td class="qc-td-name" style="width: 104px; padding: 0 6px 0 20px">单项积分上限</td>
                     <td class="qc-td-opts" style="padding: 0 6px">
                       <v-btn
-                        v-for="v in [5, 10, 15, 20]"
+                        v-for="v in [5, 10]"
                         :key="v"
                         size="x-small"
                         variant="outlined"
@@ -197,7 +197,7 @@
                         @click="saveQuickCfg({ max_sel_points: v }, `单项积分上限 ${v} 分`)"
                       >{{ v }} 分</v-btn>
                     </td>
-                    <td class="qc-td-note" title="单集所需积分超过上限时不转存，避免单项扣分过高。">超限不转存</td>
+                    <td class="qc-td-note" title="默认 10 分。单集所需积分超过上限时不转存，避免单项扣分过高。">默认 10 分 · 超限不转存</td>
                   </tr>
                   <tr>
                     <td class="qc-td-name" style="width: 104px; padding: 0 6px 0 20px">每日积分上限</td>
@@ -212,7 +212,7 @@
                         @click="saveQuickCfg({ daily_points_cap: v }, `每日积分上限 ${v} 分`)"
                       >{{ v }} 分</v-btn>
                     </td>
-                    <td class="qc-td-note" title="当日累计积分不超过此值；达到上限后不再解锁付费资源。">当日不超限</td>
+                    <td class="qc-td-note" title="默认 100 分。当日累计积分不超过此值；达到上限后不再解锁付费资源。">默认 100 分 · 当日不超限</td>
                   </tr>
                   <tr>
                     <td class="qc-td-name" style="width: 104px; padding: 0 6px 0 20px">整包兜底</td>
@@ -220,7 +220,7 @@
                       <v-btn size="x-small" variant="outlined" :class="quickCfg.pack_text_fallback ? 'qc-pill qc-pill--on' : 'qc-pill'" :loading="qcSavingKey === 'pack_text_fallback'" @click="saveQuickCfg({ pack_text_fallback: true }, '整包兜底 开')">开</v-btn>
                       <v-btn size="x-small" variant="outlined" :class="!quickCfg.pack_text_fallback ? 'qc-pill qc-pill--on' : 'qc-pill'" :loading="qcSavingKey === 'pack_text_fallback'" @click="saveQuickCfg({ pack_text_fallback: false }, '整包兜底 关')">关</v-btn>
                     </td>
-                    <td class="qc-td-note" title="资源没有明确集号时，按标题或备注文本匹配覆盖集数。">文本匹配</td>
+                    <td class="qc-td-note" title="默认开。资源没有明确集号时，按标题或备注文本匹配覆盖集数。">默认开 · 文本匹配</td>
                   </tr>
                   <tr>
                     <td class="qc-td-name" style="width: 104px; padding: 0 6px 0 20px">洗版自动扫库</td>
@@ -228,7 +228,7 @@
                       <v-btn size="x-small" variant="outlined" :class="quickCfg.auto_wash_scan ? 'qc-pill qc-pill--on' : 'qc-pill'" :loading="qcSavingKey === 'auto_wash_scan'" @click="saveQuickCfg({ auto_wash_scan: true }, '洗版自动扫库 开')">开</v-btn>
                       <v-btn size="x-small" variant="outlined" :class="!quickCfg.auto_wash_scan ? 'qc-pill qc-pill--on' : 'qc-pill'" :loading="qcSavingKey === 'auto_wash_scan'" @click="saveQuickCfg({ auto_wash_scan: false }, '洗版自动扫库 关')">关</v-btn>
                     </td>
-                    <td class="qc-td-note" title="静默时每月扫一轮，只生成洗版候选，不自动执行、不花积分。">静默月扫</td>
+                    <td class="qc-td-note" title="默认开。静默时每月扫一轮，只生成洗版候选，不自动执行、不花积分。">默认开 · 静默月扫</td>
                   </tr>
                   <tr>
                     <td class="qc-td-name" style="width: 104px; padding: 0 6px 0 20px">洗版排除</td>
@@ -244,14 +244,14 @@
                   <tr>
                     <td class="qc-td-name" style="width: 104px; padding: 0 6px 0 20px">Re0 积分阈值</td>
                     <td class="qc-td-opts" style="padding: 0 6px">
-                      <span :class="quickCfg.re0_threshold == null ? 'qc-pill qc-pill--off' : 'qc-pill qc-pill--ro'" title="来源：TTD 设置页改的阈值，存为环境变量 HDHIVE_MAX_Points。
-本项仅读展示，修改请到 TTD 设置页；工具箱 Re0 Gate 每轮实时读取。">{{ quickCfg.re0_threshold == null ? '读取失败' : quickCfg.re0_threshold + ' 分（TTD 侧）' }}</span>
+                      <span :class="quickCfg.re0_threshold == null ? 'qc-pill qc-pill--off' : 'qc-pill qc-pill--ro'" title="来源：TTD 设置「REO 频道积分阈值」（TTD 设置项原名，REO 为原名拼写），存为环境变量 HDHIVE_MAX_Points。
+本项仅读展示，修改请到 TTD 设置页；ttd-toolbox 的 Re0 gate（解锁门控）每轮实时读取。">{{ quickCfg.re0_threshold == null ? '读取失败' : quickCfg.re0_threshold + ' 分（TTD 侧）' }}</span>
                     </td>
                     <td class="qc-td-note" title="单条资源所需积分超过阈值时不解锁；阈值在 TTD 侧维护。">超限不解锁</td>
                   </tr>
                 </tbody>
               </v-table>
-              <div class="qc-note">网盘账号与 Re0 积分阈值均在 TTD 侧维护；其余高级参数在插件设置页。</div>
+              <div class="qc-note">网盘账号与 Re0 积分阈值均在 TTD 侧维护；其余高级参数（9 项）在插件配置页「高级参数」区。</div>
             </v-card-text>
           </v-card>
         </v-col>
@@ -370,7 +370,7 @@ export default defineComponent({
     const snapshotLoadFailed = ref(false)
     const pluginVersion = computed(() => String(snapshot.value?.version || ''))
     const progressInfo = ref(null)
-    // 2.4.51（用户 22:35）：暂停/继续乐观锁——点继续后后端要等下一批 tick 才翻
+    // 2.4.51（老板 22:35）：暂停/继续乐观锁——点继续后后端要等下一批 tick 才翻
     // running，期间轮询拿到的旧 paused 会把界面打回「继续」。锁定期内（15 秒）
     // 轮询结果保留目标状态，后端对齐或到期自动释放；双向一致。
     let pauseOptimistic = null
@@ -400,7 +400,7 @@ export default defineComponent({
     const washConfirmUntil = ref(0)
     const gapfillCardRef = ref(null)
     const washCardRef = ref(null)
-    // 2.4.48（用户 20:58/20:59）：扫描/收集运行时提示条 X 左边「展开查看」，
+    // 2.4.48（老板 20:58/20:59）：扫描/收集运行时提示条 X 左边「展开查看」，
     // 展开下方候选表看已累积候选（每批自动追加），扫描继续不受影响；
     // 收起只折叠。补全洗版一致（按当前作业选卡）。
     const candidatesExpanded = ref(false)
@@ -526,7 +526,7 @@ export default defineComponent({
     onMounted(() => {
       loadAll()
       document.addEventListener('visibilitychange', onVisChange)
-      // 2.4.90（用户 14:40）：切页回来进度条恢复——定时查进度不再以
+      // 2.4.90（老板 14:40）：切页回来进度条恢复——定时查进度不再以
       // 已有 running 为前提，首次加载失败/执行后返回都能补上进度栏。
       progressTimer = setInterval(() => {
         if (!document.hidden) loadProgress()
@@ -774,7 +774,7 @@ export default defineComponent({
       if (selectedSid.value === null || !snapshot.value) return null
       return (snapshot.value.shows || []).find((s) => String(s.sid) === String(selectedSid.value)) || null
     })
-    // 2.4.47（用户 19:28/19:29）：详情返回回到点击前位置（全局所有入口一致，
+    // 2.4.47（老板 19:28/19:29）：详情返回回到点击前位置（全局所有入口一致，
     // 含订阅中心海报墙/候选表/记录卡片），不再回订阅中心顶部。
     // 进详情前记滚动位置（window 与实际滚动容器都记），返回时恢复；
     // 列表重渲染高度变化时多次重试对齐。
@@ -848,7 +848,7 @@ export default defineComponent({
     const re0 = computed(() => snapshot.value?.re0_status || {})
     const ptsVal = computed(() => {
       const p = re0.value.points
-      return p !== null && p !== void 0 ? `${p} 分` : '—'
+      return p !== null && p !== void 0 ? `${p} 分` : '余额未知'
     })
     const todaySpent = computed(() => Number(totals.value.today_points_spent || 0))
     const checkedIn = computed(() => re0.value.checked_in_today)
@@ -859,7 +859,7 @@ export default defineComponent({
         return earned !== null && earned !== void 0 ? `已签到（+${earned} 分）` : '已签到'
       }
       if (checkedIn.value === false) return '未签到'
-      return '—'
+      return '签到状态未知'
     })
     const chkIcon = computed(
       () => checkedIn.value === true ? 'mdi-calendar-check-outline' : checkedIn.value === false ? 'mdi-calendar-alert' : 'mdi-calendar-question'
@@ -898,6 +898,11 @@ export default defineComponent({
       const m = g.match(/T(\d{2}):(\d{2})/)
       return m ? `${m[1]}:${m[2]}` : ''
     })
+    const genDateTime = computed(() => {
+      const g = snapshot.value?.generated_at || ''
+      const m = g.match(/(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/)
+      return m ? `${m[2]}-${m[3]} ${m[4]}:${m[5]}` : '时间未知'
+    })
     const snapshotAgeMin = computed(() => {
       const g = snapshot.value?.generated_at || ''
       if (!g) return null
@@ -933,7 +938,7 @@ export default defineComponent({
         snapVisRefreshing = false
       }
     }
-    // 2.4.52（用户 22:56）：双作业状态栏——洗版/补全各一栏，标题/进度/暂停继续/副文各自独立。
+    // 2.4.52（老板 22:56）：双作业状态栏——洗版/补全各一栏，标题/进度/暂停继续/副文各自独立。
     const runningProgresses = computed(() => {
       const raw = progressInfo.value?.action_progresses
       const list = Array.isArray(raw) && raw.length ? raw : (progressInfo.value?.action_progress ? [progressInfo.value.action_progress] : [])
@@ -946,11 +951,11 @@ export default defineComponent({
           const message = String(p.message || '')
           const paused = p.status === 'paused'
           const pct = total > 0 ? Math.round(current * 100 / total) : 0
-          // 2.4.52（用户 22:54）：自动扫库标题「一键洗版·自动扫库中」，暂停态同口径。
+          // 2.4.52（老板 22:54）：自动扫库标题「一键洗版·自动扫库中」，暂停态同口径。
           const title = action === '自动扫库'
             ? (paused ? '一键洗版·自动扫库暂停中' : '一键洗版·自动扫库中')
             : action + (paused ? '暂停中' : '进行中…')
-          // 2.4.49（用户 21:57）：暂停后副文改暂停中口径，不再显示「正在扫描」。
+          // 2.4.49（老板 21:57）：暂停后副文改暂停中口径，不再显示「正在扫描」。
           let msg = message || '正在处理，点更新进度'
           if (paused) {
             const t = (message.match(/《([^》]+)》/) || [])[1]
@@ -960,12 +965,12 @@ export default defineComponent({
         })
     })
     const runningProgress = computed(() => runningProgresses.value[0] || null)
-    // 2.4.48（用户 21:41）：进度区暂停/继续，断点保留候选不丢，补全洗版一致。
+    // 2.4.48（老板 21:41）：进度区暂停/继续，断点保留候选不丢，补全洗版一致。
     async function togglePause(p) {
       if (!p) p = runningProgress.value
       if (!p) return
       const base = p.action.includes('补全') ? '/gapfill' : '/wash'
-      // 2.4.50（用户 22:23）：点击立即乐观更新（按钮/标题/副文即时切换），
+      // 2.4.50（老板 22:23）：点击立即乐观更新（按钮/标题/副文即时切换），
       // 后端确认后 loadProgress 对齐，失败回滚并提示。补全洗版一致。
       const prev = progressInfo.value
       pauseOptimistic = { action: p.action, status: p.paused ? 'running' : 'paused', until: Date.now() + 15000 }
@@ -1081,7 +1086,7 @@ export default defineComponent({
       }
     }
     const ruleItems = [
-      { title: '监控与主动搜索', pts: ['监控只剩频道监控（推）：115 免费线和 Re0 积分线，频道一有新帖就推过来，不用轮询。', '主动搜索（拉）只有三种触发：新订阅添加时搜一次、手动点补搜、每周定时缺集搜索（每 **10080 分钟**一次）。', '推负责实时上新，拉负责补缺，分工明确。'], icon: 'mdi-access-point', accent: 'var(--mpt-pink)' },
+      { title: '监控与主动搜索', pts: ['监控只剩频道监控（推）：115 免费线和 Re0 线（免费直接转、付费按缺集解锁），频道一有新帖就推过来，不用轮询。', '主动搜索（拉）只有三种触发：新订阅添加时搜一次、手动点补搜、每周定时缺集搜索（每 **10080 分钟**一次）。', '推负责实时上新，拉负责补缺，分工明确。'], icon: 'mdi-access-point', accent: 'var(--mpt-pink)' },
       { title: '115 整包照转', pts: ['115 频道监控免费：白名单命中即整包照转，不挑集、不比画质，先整包拿下来。', '洗版不在转存时做，留到整理侧做：按片源 → 动态范围 → 分辨率 → 高码 → 单集平均大小的顺序比，只保留更好的。', '整包照转保证不漏集，洗版保证不占多余空间。'], icon: 'mdi-package-variant', accent: 'var(--mpt-blue)' },
       { title: '主动补搜与选片', pts: ['选片按 MP 规则组 pri_order 评分，与 PT 种子用同一标尺打分，网盘资源和 PT 种子可比。', '与洗版共用同一升级守卫：严禁画质/动态范围/分辨率降级，同档仅差体积须大 **30%** 以上，现有片源未知→WEB-DL 不算提升；持平或更差的不转。', '已解锁的 **0 分**候选优先（不花积分）；要花积分的，单集上限默认 **10 分**（以当前配置为准），超过直接跳过。'], icon: 'mdi-magnify', accent: 'var(--mpt-purple)' },
       { title: '洗版顺序', pts: ['洗版按固定顺序比：片源 → 动态范围（杜比视界 / HDR10 / SDR）→ 分辨率 → 高码（HQ 等标记）→ 单集平均大小。', '音频不比（Atmos/DDP 不影响判断）；同画质只差体积须大 **30%** 以上才算大小提升；现有片源未知不作为洗版理由，未知→WEB-DL 不算片源提升。', '只比库里已有的更好才换——“更好才换、不要瞎换”，持平不换。'], icon: 'mdi-swap-horizontal-bold', accent: 'var(--mpt-pink)' },
@@ -1091,12 +1096,12 @@ export default defineComponent({
       { title: '回写三层', pts: ['回写分三层兜底，双向：MP 下载入库与 TTD 转存入库都及时回写；电影与剧集同样遵循 A∧B 确认，必须整理进媒体库目录才算入库。', '第一层立即回写：事件监视每 **15 秒**查新转存，整理监视每 **30 秒**扫增量（A 侧逐订阅兜底每 **2 分钟**），确认入库后回写 MP 账本与订阅优先级；MP 整理入库事件立即记账本，选片现查 MP 已有画质防重复扣积分。', '第二层 **1 小时**间隔回写：每小时兜底扫一轮，补上第一层漏掉的。', '第三层 **24 小时**对账：每天深查一次，把账本、Emby、TTD 三边对齐，并补一轮回写。', '以成功入库为准：下载/转存完成不算，必须整理进媒体库目录才算入库。'], icon: 'mdi-history', accent: 'var(--mpt-green)' },
       { title: '白名单单向同步', pts: ['白名单由 MP 订阅单向同步给 TTD：新增/删除 MP 订阅时立即异步触发同步，回写轮询每 **1 小时**兜底；同剧多季只删一季时保留共享 TTD 订阅与未删季账本。', '电影与剧集按类型 + TMDB 分键隔离，避免同 TMDB 编号互相覆盖；MP 订阅完成后仍保留洗版窗口，不立即移出白名单。', 'TTD 里手动加的、MP 里没有的，下次同步自动删除——MP 是唯一事实来源；想加白名单，在 MP 里加订阅即可。'], icon: 'mdi-format-list-checks', accent: 'var(--mpt-purple)' },
       { title: '状态同步与未联动', pts: ['在 MP 订阅里改状态（R 进行中 / S 已暂停 / P 待定）会自动同步到 TTD，不用两边各改一次。', '全部状态与全部类型（电视剧/电影）都在 TTD 建启用态，一样做主动搜索和监控，不会因为停了就漏掉。', '停用/暂停的订阅也回写、也参与补齐——暂停只是不追新集，已有的缺集照样补。'], icon: 'mdi-sync', accent: 'var(--mpt-blue)' },
-      { title: 'Re0 监控解锁', pts: ['TTD 工具箱每 **5 分钟**拉取 Re0 频道新帖。', '单条帖子不超过 TTD 侧设的积分阈值才考虑解锁，且必须同时通过四重“缺”判断：Emby 追更库里没有、MP 没订阅到、115 没转存、Re0 没转存过——四门全判缺才解锁。', '绝不为洗版花积分（已有资源再好也不解锁）。', '页面上显示的阈值是快照生成时从 TTD 读的，带 **5 分钟**缓存，可能滞后；真正解锁判断以 TTD 侧实时值为准。', '与订阅共享每日上限（默认 **100 分**，以当前配置为准），超了当天不再解锁。'], icon: 'mdi-radar', accent: 'var(--mpt-gold)' },
-      { title: '积分红线', pts: ['单集上限默认 **10 分**（以当前配置为准），超过上限的资源直接跳过不解锁。', '每日上限默认 **100 分**、以当前配置为准（订阅 + Re0 监控共享），当天花满上限就停用全部订阅并 TG 通知，次日自动恢复。', '主动订阅花积分前先判值不值：TTD 的资源必须严格好于 MP 已有那集才值得花，同等或更差的不花；Re0 只在确实缺集时解锁、绝不为洗版花积分。', '今日剩余额度在状态区可见；余额和今日花费在 TTD 工具箱里看。'], icon: 'mdi-coins', accent: 'var(--mpt-gold)' },
-      { title: '删除≠失败', pts: ['115 分享整理显示“已删除”多数是已入库成功：文件整理进媒体库后，115 网盘里的源文件被清理掉，系统记为“已删除”，其实是成功。', '只有库里已有更好版本、洗版被刷下来的才是真删除，理由会显示在记录卡上（比如“保留现有版本，删除新文件：动态范围优先级(HDR10>SDR)”）。', '看到“已删除”先看理由，别当成失败。'], icon: 'mdi-check-circle-outline', accent: 'var(--mpt-green)' },
-      { title: '来源两级显示', pts: ['来源拆两级显示：大类 / 具体来源。', '大类只有三种：115频道监控、主动订阅、MP-PT。', '具体来源：主动订阅取括号里的站点（Re0 / 观影 / SeedHub），115 频道监控取频道名，MP-PT 取 PT 站名；取不到时具体来源为空。', '花积分的来源（如 Re0）标黄色，其余暗色。'], icon: 'mdi-tag', accent: 'var(--mpt-purple)' },
+      { title: 'Re0 监控解锁', pts: ['ttd-toolbox（MP-TTD联动工具箱）每 **5 分钟**拉取 Re0 频道新帖，gate（解锁门控）按固定顺序判断：', '① 拉新帖提取链接 → ② 认剧（未订阅不认，P/R/S 都认）→ ③ 查积分是否免费。', '④ 免费/0 分直接转存（不看状态/已有/下载转存中，同链接也转）。', '⑤ 付费仅没资源+没下载+没转存中+最先到才解锁（P 不付费），绝不为洗版花积分。', '⑥ 付费上限（单条/每日/积压）→ ⑦ 转存记账整理。单条阈值跟随 TTD 设置「REO 频道积分阈值」（TTD 设置项原名），每日与订阅共享上限（默认 **100 分**，以当前配置为准），超了当天不再解锁。', '页面上显示的阈值是快照生成时从 TTD 读的，带 **5 分钟**缓存，可能滞后；真正解锁判断以 TTD 侧实时值为准。'], icon: 'mdi-radar', accent: 'var(--mpt-gold)' },
+      { title: '积分红线', pts: ['单集上限默认 **10 分**（以当前配置为准），超过上限的资源直接跳过不解锁。', '每日上限默认 **100 分**、以当前配置为准（订阅 + Re0 监控共享），当天花满上限就停用全部订阅并 TG 通知，次日自动恢复。', '主动订阅花积分前先判值不值：TTD 的资源必须严格好于 MP 已有那集才值得花，同等或更差的不花；Re0 免费/0 分直接转存，付费只在确实缺集时解锁、绝不为洗版花积分。', '今日剩余额度在状态区可见；余额和今日花费在 TTD 工具箱里看。'], icon: 'mdi-coins', accent: 'var(--mpt-gold)' },
+      { title: '删除≠失败', pts: ['115/分享整理显示“已删除”多数是已入库成功：文件整理进媒体库后，115 网盘里的源文件被清理掉，系统记为“已删除”，其实是成功。', '只有库里已有更好版本、洗版被刷下来的才是真删除，理由会显示在记录卡上（比如“保留现有版本，删除新文件：动态范围优先级(HDR10>SDR)”）。', '看到“已删除”先看理由，别当成失败。'], icon: 'mdi-check-circle-outline', accent: 'var(--mpt-green)' },
+      { title: '来源两级显示', pts: ['来源拆两级显示：大类 / 具体来源。', '大类只有三种：115频道监控、主动订阅、MP-PT。', '具体来源：主动订阅取括号里的站点（Re0 / 观影 / SeedHub），115 频道监控取频道名，MP-PT 取 PT 站名；取不到时具体来源为空。', '来源颜色定稿：Re0 金色、主动订阅蓝色，其余暗色；115/分享整理为最终状态，悬停显示最初来源。'], icon: 'mdi-tag', accent: 'var(--mpt-purple)' },
       { title: '自动扫库', pts: ['开关在快捷配置（默认开）：全库纳入（含情色）**每月一轮**，完整扫完后下一次 = 完成 +**30 天**，首次开启即开始首轮。', '静默时才推进（让路规则见下条「静默让路」）：分批扫（每批 **10 部**、批间休息 **15 秒**），断点持久化、重启后续扫不从头。', '智能优先序：失败重扫 → 新入库插队小扫/最近入库 → 在追剧集 → 现有画质低 → 其余；已判定最优本轮跳过，下一月轮再看；同剧多库只扫一次。', '洗版执行失败下一静默批次重扫，不等月轮；新入库静默时插队小扫，只扫新增。', '自动扫只产候选进同一候选表，不自动执行、不花积分，执行仍由你确认；本轮完成在页面提示汇总（扫了多少、可洗多少、积分与大小双口径、失败重扫数），不推 TG。', '洗版排除：快捷配置逐类开关（ISO、原盘、情色、洗版保护、无信息 STRM；ISO/原盘/情色/洗版保护默认排除）；排除资源（含整部 ISO/原盘/无信息 STRM）仍保留在候选表并打标签，默认跳过不执行，点「全部候选」可切绿色「全部可洗版」隐藏排除项，手动改选 MP/TTD 后才参与。候选行或详情页点「洗版保护」药丸即归入洗版保护类（同剧多季一并），再点取消。'], icon: 'mdi-auto-fix', accent: 'var(--mpt-green)' },
-      { title: '静默让路', pts: ['自动扫库优先级最低：MP 主程序资源订阅与用户手动作业优先，忙时让路暂停、断点保留，静默后自动续扫，不从头、不影响主程序订阅。', 'MP 主程序重作业让路：订阅搜索补全、新增订阅搜索、搜索队列、RSS 订阅刷新、下载文件整理、同步媒体服务器、订阅元数据更新、订阅刷新/关注、站点数据刷新、数据库备份、数据表清理、订阅助手巡检（下载检查/通用巡检/元数据检查/洗版检查/自动纠错）、刷流、自动备份——调度器里正在运行就让路。', 'MP 手动作业让路：手动搜索资源、手动整理入库、批量重命名/刮削改名，按搜索/整理/重命名进度信号探测。', '下载转存让路：qB 有下载中种子（每 **60 秒**复查，批内也覆盖）；TTD 近 **5 分钟**有整理记录视为转存整理中（频道监控内部队列无接口，以整理记录新近程度近似）。', 'Emby 让路：扫库任务运行中、有人播放中（不分直放/转码）。', '本插件手动作业让路：手动一键洗版扫描、洗版执行、一键补全收集/执行、首次订阅自动补全、回写确认。', '轻量作业不让路：骰子、站点签到、壁纸/推荐缓存、CookieCloud 同步、插件市场、更新检查、内存回收等高频小作业不挡扫库，否则扫库长期停摆。', '防停扫：同一外部让路原因连续超上限放行推进并记日志（进度信号 **30 分钟**、其余 **3 小时**），只放行扫库、不打断对方作业；某一路探测失败只跳过该路、不误判忙。MP AI 智能体、工作流、单条手动刮削无可靠信号，未纳入让路。'], icon: 'mdi-volume-off', accent: 'var(--mpt-green)' },
+      { title: '静默让路', pts: ['自动扫库优先级最低：MP 主程序资源订阅与老板手动作业优先，忙时让路暂停、断点保留，静默后自动续扫，不从头、不影响主程序订阅。', 'MP 主程序重作业让路：订阅搜索补全、新增订阅搜索、搜索队列、RSS 订阅刷新、下载文件整理、同步媒体服务器、订阅元数据更新、订阅刷新/关注、站点数据刷新、数据库备份、数据表清理、订阅助手巡检（下载检查/通用巡检/元数据检查/洗版检查/自动纠错）、刷流、自动备份——调度器里正在运行就让路。', 'MP 手动作业让路：手动搜索资源、手动整理入库、批量重命名/刮削改名，按搜索/整理/重命名进度信号探测。', '下载转存让路：qB 有下载中种子（每 **60 秒**复查，批内也覆盖）；TTD 近 **5 分钟**有整理记录视为转存整理中（频道监控内部队列无接口，以整理记录新近程度近似）。', 'Emby 让路：扫库任务运行中、有人播放中（不分直放/转码）。', '本插件手动作业让路：手动一键洗版扫描、洗版执行、一键补全收集/执行、首次订阅自动补全、回写确认。', '轻量作业不让路：骰子、站点签到、壁纸/推荐缓存、CookieCloud 同步、插件市场、更新检查、内存回收等高频小作业不挡扫库，否则扫库长期停摆。', '防停扫：同一外部让路原因连续超上限放行推进并记日志（进度信号 **30 分钟**、其余 **3 小时**），只放行扫库、不打断对方作业；某一路探测失败只跳过该路、不误判忙。MP AI 智能体、工作流、单条手动刮削无可靠信号，未纳入让路。'], icon: 'mdi-volume-off', accent: 'var(--mpt-green)' },
       { title: '缺集判定口径', pts: ['缺集以 Emby 追更库为准，不以磁盘文件为准：文件已整理入库、但 Emby 还没登记上，仍算缺集（比如斗破 E208，文件在库里、Emby 没登记，候选表照样列它）。', 'Emby 重复条目按 TMDB 并集：只要 Emby 库里确实有，就不算缺集。', 'Emby 账本逐集记录在库状态（一行一集），是缺集判定的依据；Emby 查不到时回退到订阅范围口径。', '电影只看整部是否入库（“已入库 / 未入库”），不按集算；电视剧按集算。'], icon: 'mdi-database-search', accent: 'var(--mpt-pink)' }
     ]
     const richSpans = (text, accent) => {
@@ -1117,7 +1122,7 @@ export default defineComponent({
         { t: 'MP → TTD 白名单同步', d: '订阅单向同步给 TTD 白名单（电影/剧集分键隔离）。新增/删除订阅立即异步同步，MP 订阅完成后保留洗版窗口不立刻移出。', time: '⏱ 新增/删除**立即**同步 · 回写轮询每 **1 小时**顺带更新', tag: 'MP → TTD' },
         { t: '新订阅触发主动搜索', d: '新订阅添加时，TTD 主动搜一次这部电影。另两种触发：手动补搜、每周定时缺集搜索（每 **10080 分钟**）。', time: '⏱ 新订阅**立即**触发 · 每周定时 **10080 分钟**（7 天）', tag: 'TTD' },
         { t: '找资源、选片', d: '来源分两级，大类只有三种：115频道监控（免费）· 主动订阅：Re0（花积分）· 观影 · SeedHub · MP-PT。打分：片源 → 动态范围 → 分辨率 → 高码 → 单集平均大小。电影整部算，不按集。', time: '⏱ 随搜索同步进行 · 无额外等待', tag: 'TTD' },
-        { t: '转存 / 下载', d: '115：白名单命中整包照转，先拿下来，洗版留到整理侧。MP-PT：MP 下载。Re0：只有确实缺，才考虑解锁，单部上限默认 **10 分**（以当前配置为准）。（免费的，不受限制）TTD 先拿到时 **2 分钟内**回写 MP，MP 看到已有且够好就不下载，不够好才用 PT 洗版替换；**2 分钟**窗口内 MP 已开始下载的可能撞上。', time: '⏱ 115 转存几分钟 · MP-PT 下载看种子速度', tag: 'TTD' },
+        { t: '转存 / 下载', d: '115：白名单命中整包照转，先拿下来，洗版留到整理侧。MP-PT：MP 下载。Re0：免费/0 分直接转存；付费仅确实缺集才解锁，单条上限跟随 TTD 设置「REO 频道积分阈值」（TTD 设置项原名）。TTD 先拿到时 **2 分钟内**回写 MP，MP 看到已有且够好就不下载，不够好才用 PT 洗版替换；**2 分钟**窗口内 MP 已开始下载的可能撞上。', time: '⏱ 115 转存几分钟 · MP-PT 下载看种子速度', tag: 'TTD' },
         { t: '整理入库', d: '资源整理进媒体库目录，才算入库。下载 / 转存完成不算。', time: '⏱ 转存/下载完成后**立即**整理', tag: '整理' },
         { t: '双向回写', d: 'TTD 整理入库（电影同需 A∧B 确认）→ 回写 MP 优先级，MP 资源不优于已入库的不下载、优于才洗版。MP 入库 → 记账本，选片现查已有画质防重复扣积分。', time: '⏱ 事件监视每 **15 秒** · 整理监视每 **30 秒**（A 侧兜底 **2 分钟**）· **1 小时**轮询 · **24 小时**对账', tag: '回写' },
         { t: 'Emby 扫库、上架、通知', d: 'Emby 扫到新文件，电影上架；你收到“已入库”通知。', time: '⏱ 看 Emby 扫库设置；入库事件会触发 Emby 刷新', tag: 'Emby' }
@@ -1127,7 +1132,7 @@ export default defineComponent({
         { t: '定起始集：MP 端按规则来，TTD 端不受限制', d: 'MP 端：start_episode = 最新已播 − **3**。现播到 80 集，联动从 **77 集**开始追（77–80 集是这次要拿的）。TTD 端：**不受 start_episode 限制**。TTD 可以拿 77 集之前的集（比如 1–76 集），不被这个起始集约束。· 想补 1–76 集，TTD 可以拿，或者用一键补全手动选。', time: '⏱ 订阅创建时立即确定', tag: '关键' },
         { t: 'MP → TTD 白名单同步', d: '订阅单向同步给 TTD 白名单（电影/剧集分键隔离；多季删单季保留共享订阅）。MP 是唯一事实来源。', time: '⏱ 新增/删除**立即**同步 · 回写轮询每 **1 小时**顺带更新', tag: 'MP → TTD' },
         { t: '新订阅触发主动搜索 · 逐集找', d: '新订阅添加时，TTD 主动搜 77–80 集（以及 Emby 里缺的集）。另两种触发：手动补搜、每周定时缺集搜索（每 **10080 分钟**）。来源分两级，大类只有三种：115频道监控（免费）· 主动订阅（Re0 / 观影 / SeedHub）· MP-PT。', time: '⏱ 新订阅**立即**触发 · 每周定时 **10080 分钟**（7 天）', tag: 'TTD' },
-        { t: '逐集选片', d: '每集单独按 pri_order 打分：片源 → 动态范围 → 分辨率 → 高码 → 单集平均大小。Re0 只有某集确实缺才考虑解锁，单集上限默认 **10 分**（以当前配置为准），免费的不受限制。', time: '⏱ 现状：逐集顺序调 TTD，**20 集约 8 分钟**，80 集全缺要**半小时以上** · 优化：先搜包再补单集', tag: 'TTD' },
+        { t: '逐集选片', d: '每集单独按 pri_order 打分：片源 → 动态范围 → 分辨率 → 高码 → 单集平均大小。Re0 免费/0 分直接转存；付费仅某集确实缺才解锁，单条上限跟随 TTD 设置「REO 频道积分阈值」（TTD 设置项原名）。', time: '⏱ 现状：逐集顺序调 TTD，**20 集约 8 分钟**，80 集全缺要**半小时以上** · 优化：先搜包再补单集', tag: 'TTD' },
         { t: '逐集转存 / 下载、逐集整理入库', d: '每集独立；115 整包照转；MP-PT 下载；TTD 先拿到某集时 **2 分钟内**回写 MP，MP 看到已有且够好就不下载，不够好才用 PT 洗版替换。', time: '⏱ 115 转存几分钟 · MP-PT 下载看种子速度', tag: 'TTD' },
         { t: '逐集双向回写', d: 'TTD 入库 → 回写 MP 优先级，MP 资源不优于 TTD 已入库的不下载、优于才洗版。MP 入库 → 记账本，选片现查已有画质防主动订阅重复扣积分。', time: '⏱ 事件监视每 **15 秒** · 整理监视每 **30 秒**（A 侧兜底 **2 分钟**）· **1 小时**轮询 · **24 小时**对账', tag: '回写' },
         { t: '持续追更', d: '81、82、83 集播出即推；每周 **10080 分钟**扫一次漏集；缺的集进一键补全候选表。', time: '⏱ 新集播出即推 · 每周 **10080 分钟**扫漏集', tag: '追更' },
@@ -1155,7 +1160,7 @@ export default defineComponent({
         { t: '触发：手动 / 自动扫库', d: '扫描 Emby 追更实例全部媒体库（含情色，候选全部列表显示、默认跳过、筛选可见），同剧多库只扫一次。', cols: [
           { label: '手动一键洗版', text: '点一次扫全库，分批、进度可见、可取消。', color: '#c084fc' },
           { label: '自动扫库（默认开）', text: '**每月一轮**，静默时分批推进、断点续扫；新入库插队小扫、失败下一静默批次重扫。', color: '#34d399' }
-        ], note: '每批 **10 部**、批间休息 **15 秒**；用户手动作业优先，自动扫让路暂停。', time: '⏱ 自动轮完成 +**30 天**下一轮，首次开启即首轮', tag: '扫描' },
+        ], note: '每批 **10 部**、批间休息 **15 秒**；老板手动作业优先，自动扫让路暂停。', time: '⏱ 自动轮完成 +**30 天**下一轮，首次开启即首轮', tag: '扫描' },
         { t: '读现有质量', d: '逐部/逐集从 Emby 文件信息读分辨率、编码、大小、动态范围；读不到不臆测。', time: '⏱ 以库里实际文件为准', tag: '现有' },
         { t: '双渠道搜资源', d: '', cols: [
           { label: 'MP 渠道', text: '每部 **1 搜**；无订阅的用 TMDB ID / 剧名搜。', color: '#c084fc' },
@@ -1301,7 +1306,7 @@ export default defineComponent({
       monEn, monTot, overdueN, unlN, orgToday, trToday, wbRounds, wbWritten, ptsVal,
       todaySpent, checkedIn, chkVal, chkIcon, chkSub,
       ttdLiveOk, embyOk, connVal, connIcon, connAccent,
-      connSub, connSubHtml, connSubFull, hdrDotColor, genHhmm, snapshotWarn,
+      connSub, connSubHtml, connSubFull, hdrDotColor, genHhmm, genDateTime, snapshotWarn,
       runningProgress, runningProgresses, togglePause,
       bgTasks, bgStatus, bgLast, bgNext, runBgTask,
       ruleItems, richSpans, flowDiagrams, extraFlowDiagrams, ruleTotal, flowCard, flowGridAligned
@@ -1603,7 +1608,7 @@ html[data-glass-color-scheme="light"] .log-src-c5 { color: #be185d; background: 
 
 /* ---- 快捷配置表格（v2.2.99：改用与右侧后台任务完全相同的 Vuetify v-table；行高/底色/表头/分隔线由框架统一，旧原生表格规则已删除）---- */
 /* 左表 v-table 单元格内容样式（字号/颜色/不换行）；行高、内边距、底色、表头样式由 v-table（density="compact"）提供，与右侧一致 */
-/* 2.4.63（用户 01:19-01:21）：快捷配置表不横滚；说明短句右对齐、悬浮看详情，
+/* 2.4.63（老板 01:19-01:21）：快捷配置表不横滚；说明短句右对齐、悬浮看详情，
    可选项在列内换行，右边不再参差或截断。 */
 .qc-vtable .v-table__wrapper { overflow-x: hidden !important; }
 .qc-vtable table { width: 100%; min-width: 0; table-layout: fixed; }

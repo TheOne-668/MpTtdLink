@@ -13,10 +13,11 @@ from types import SimpleNamespace
 
 here = os.path.dirname(__file__)
 spec = importlib.util.spec_from_file_location(
-    "mpttdlink2513", os.path.join(here, "__init__.py"))
+    "mpttdlink2513", os.path.join(here, "..", "__init__.py"))
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-assert mod.MpTtdLink.plugin_version == "2.5.13"
+from _harness import package_version
+assert mod.MpTtdLink.plugin_version == package_version(), mod.MpTtdLink.plugin_version
 M = mod.MpTtdLink
 
 # ---- 1. 同路径去重（凡人修仙传 logo.png 实例） ----

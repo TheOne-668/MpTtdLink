@@ -55,14 +55,16 @@ class Re0CacheTest(unittest.TestCase):
     def test_build_snapshot_still_forces(self):
         """重建快照（用户主动刷新）必须仍强制现查，实时性入口不变。
 
-        实际调用链：api_refresh_snapshot → _build_display_snapshot
-                   → _fill_display_snapshot（force=True 在这里）。
+        实际调用链：api_refresh_snapshot → _build_display_snapshot(full=True)
+                   → _fill_display_snapshot(full=full)，其中
+                   _fetch_re0_status(force=full)：全量重建强制现查，
+                   增量重建复用缓存。
         """
         self.assertIn("_fill_display_snapshot", self._method_body("_build_display_snapshot"),
                       "重建路径应通过 _fill_display_snapshot 填充")
         body = self._method_body("_fill_display_snapshot")
-        self.assertIn("_fetch_re0_status(force=True)", body,
-                      "重建快照路径应保持强制现查，否则主动刷新拿不到最新积分")
+        self.assertIn("_fetch_re0_status(force=full)", body,
+                      "全量重建应强制现查（force=full），否则主动刷新拿不到最新积分")
 
     def test_cache_ttl_is_60s(self):
         """缓存有效期应保持 60 秒。"""

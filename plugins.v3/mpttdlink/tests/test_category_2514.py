@@ -15,7 +15,7 @@ import threading
 import unittest
 from types import SimpleNamespace
 
-from _harness import load_plugin
+from _harness import load_plugin, package_path, package_version
 
 mod = load_plugin()
 M = mod.MpTtdLink
@@ -37,16 +37,12 @@ class Category2514Test(unittest.TestCase):
             M._category_warned.clear()
 
     def test_version_consistent(self):
-        self.assertEqual("2.5.16", M.plugin_version)
-        pkg_path = os.path.join(os.path.dirname(__file__),
-                                "..", "..", "..", "package.v3.json")
-        if not os.path.exists(pkg_path):
-            pkg_path = os.path.join(os.path.dirname(__file__),
-                                    "..", "package.v3.json")
+        self.assertEqual(package_version(), M.plugin_version)
+        pkg_path = package_path()
         with open(pkg_path, encoding="utf-8") as f:
             pkg = json.load(f)["MpTtdLink"]
-        self.assertEqual("2.5.16", pkg["version"])
-        self.assertIn("v2.5.16", pkg["history"])
+        self.assertEqual(M.plugin_version, pkg["version"])
+        self.assertIn("v" + pkg["version"], pkg["history"])
 
     # ---- 方案一：剧集欧美剧语言扩充 ----
     def test_tv_western_languages(self):

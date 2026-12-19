@@ -5,29 +5,30 @@
      去声明不改变任何行为），见 OPTIMIZATION.md 第 3 项。 -->
 <template>
   <div class="pa-4">
-    <div class="text-h6 mb-4">插件配置</div>
+    <div class="text-h6 mb-1">MpTtdLink 插件（MP-TTD联动）配置</div>
+    <div class="text-caption text-medium-emphasis mb-4">与 ttd-toolbox（MP-TTD联动工具箱）成对使用；配置只在本页填写，自动同步到 TTD 侧只读展示。各开关后括号为默认值。</div>
     <div class="text-subtitle-1 mb-2">基本</div>
     <v-row dense>
       <v-col cols="12" sm="4">
-        <v-switch v-model="config.enabled" label="启用插件" color="primary" hide-details density="compact" />
+        <v-switch v-model="config.enabled" label="启用插件（默认关）" color="primary" hide-details density="compact" />
       </v-col>
       <v-col cols="12" sm="4">
-        <v-switch v-model="config.notify" label="发送通知（总开关）" color="primary" hide-details density="compact" />
+        <v-switch v-model="config.notify" label="发送通知（总开关，默认开）" color="primary" hide-details density="compact" />
       </v-col>
       <v-col cols="12" sm="4">
-        <v-switch v-model="config.auto_run" label="新建订阅后立即检查" color="primary" hide-details density="compact" />
+        <v-switch v-model="config.auto_run" label="新建订阅后立即检查（默认开）" color="primary" hide-details density="compact" />
       </v-col>
       <v-col cols="12" sm="4">
-        <v-switch v-model="config.start_ep_auto" label="新剧默认从最新集往前开始" color="primary" hide-details density="compact" />
+        <v-switch v-model="config.start_ep_auto" label="新剧默认从最新集往前开始（默认开）" color="primary" hide-details density="compact" />
       </v-col>
       <v-col cols="12" sm="4">
         <v-text-field
           v-model.number="config.start_ep_back"
-          label="往前集数"
+          label="往前集数（默认 3）"
           type="number"
           min="0"
           max="10"
-          hint="0–10，默认 3"
+          hint="0–10，默认 3 集"
           persistent-hint
           density="compact"
           @change="clampStartEpBack"
@@ -40,39 +41,48 @@
     <div class="text-caption text-medium-emphasis mb-2">总开关「发送通知」关则全部不发；总开关开时，关掉哪类就只停哪类。默认全开，与升级前一致。</div>
     <v-row dense>
       <v-col cols="12" sm="3">
-        <v-switch v-model="config.notify_linked" label="已联动" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <v-switch v-model="config.notify_linked" label="已联动（默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12" sm="3">
-        <v-switch v-model="config.notify_link_failed" label="联动失败" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <v-switch v-model="config.notify_link_failed" label="联动失败（默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12" sm="3">
-        <v-switch v-model="config.notify_unlinked" label="已取消联动" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <v-switch v-model="config.notify_unlinked" label="已取消联动（默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12" sm="3">
-        <v-switch v-model="config.notify_ingest" label="入库（含洗版入库）" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <v-switch v-model="config.notify_ingest" label="入库（含洗版入库、整理失败，默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12" sm="3">
-        <v-switch v-model="config.notify_auto_gapfill" label="自动补全" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <v-switch v-model="config.notify_auto_gapfill" label="自动补全（默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12" sm="3">
-        <v-switch v-model="config.notify_gapfill" label="一键补全" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <v-switch v-model="config.notify_gapfill" label="一键补全（默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12" sm="3">
-        <v-switch v-model="config.notify_wash" label="一键洗版" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <v-switch v-model="config.notify_wash" label="一键洗版（默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12" sm="3">
-        <v-switch v-model="config.notify_movie_oneshot" label="电影一次性搜索" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <v-switch v-model="config.notify_movie_oneshot" label="电影一次性搜索（默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
+      </v-col>
+      <v-col cols="12">
+        <v-switch v-model="config.integrated_notify" label="整合通知（下载/转存/真入库，默认关）" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <div class="text-caption text-medium-emphasis">开启后由本插件统一发整合通知，共三类：①下载（MP 开始下载，含洗版下载对比）；②转存（TTD 新转存，含 115 频道监控/主动转存/Re0）；③真入库（MP 主动订阅/手动下载本地入库、115 网盘整理实文件入库、午夜转移入库、洗版入库带旧版对比）。分享整理（另一 bot 发）与 MP 传 115 的第二份跳过，同一集多版本只发第一条。未识别/整理失败自动智能整理，仍失败发带按钮通知。需配合关闭 MediaServerMsg 新入库与 MP 整理入库通知，避免重复。关闭时保持旧行为（各通知照旧）。</div>
+        <div class="d-flex align-center ga-3 mt-2">
+          <v-btn size="small" variant="outlined" rounded="lg" prepend-icon="mdi-bell-ring-outline" :loading="testingNotify" :disabled="!config.notify" @click="onTestIntegratedNotify">发送整合通知测试</v-btn>
+          <span v-if="testNotifyMsg" class="text-caption" :class="testNotifyOk ? 'text-success' : 'text-error'">{{ testNotifyMsg }}</span>
+        </div>
+        <div class="text-caption text-medium-emphasis">点一次发五条标记【测试】的样例（下载 / 转存 / 新入库 / 洗版入库 / 整理失败带按钮，均带海报）到通知渠道，先看效果再决定是否开启整合通知；不写台账、不触发整理。</div>
       </v-col>
     </v-row>
     <v-divider class="my-4" />
     <div class="text-subtitle-1 mb-2">回写与选片</div>
     <v-row dense>
       <v-col cols="12" sm="4">
-        <v-switch v-model="config.writeback" label="回写 episode_priority" color="primary" hide-details density="compact" />
-        <div class="text-caption text-medium-emphasis">开启后每 1 小时检查：已转存且已入库的集按画质定档回写 episode_priority；只对分集洗版订阅生效。入库时另有立即回写（主路），轮询只做兜底。</div>
+        <v-switch v-model="config.writeback" label="回写集数优先级 episode_priority（默认开）" color="primary" hide-details density="compact" />
+        <div class="text-caption text-medium-emphasis">开启后每 1 小时检查：已转存且已入库的集按画质定档回写集数优先级 episode_priority；只对分集洗版订阅生效。入库时另有立即回写（主路），轮询只做兜底。</div>
       </v-col>
       <v-col cols="12" sm="4">
-        <v-switch v-model="config.auto_gapfill" label="首次订阅自动补全" color="primary" hide-details density="compact" />
+        <v-switch v-model="config.auto_gapfill" label="首次订阅自动补全（默认开）" color="primary" hide-details density="compact" />
         <v-switch v-model="config.wash_exclude_iso" label="洗版排除 ISO（默认开，逐集排除）" color="primary" hide-details density="compact" />
         <v-switch v-model="config.wash_exclude_bdmv" label="洗版排除原盘 BDMV（默认开，逐集排除）" color="primary" hide-details density="compact" />
         <v-switch v-model="config.wash_exclude_sensitive" label="洗版排除情色（默认开，纳入扫描、全部列表显示默认跳过）" color="primary" hide-details density="compact" />
@@ -81,8 +91,8 @@
         <div class="text-caption text-medium-emphasis">与详情页快捷配置「洗版排除」同字段同步，改哪边都生效。</div>
       </v-col>
       <v-col cols="12" sm="4">
-        <v-switch v-model="config.selection_driver" label="选片执行器" color="primary" hide-details density="compact" />
-        <div class="text-caption text-medium-emphasis">执行器开启时：新增订阅首轮与手动触发时，按值得 gate 执行选片转存（只选值得的，单集上限 10 分）；关闭时不执行任何选片转存（新增订阅仍走旧的整剧立即检查、手动补搜仍只搜索）。不新增定时搜索。审计只评估并记日志，不调转存接口、不花积分。</div>
+        <v-switch v-model="config.selection_driver" label="选片执行器（默认关）" color="primary" hide-details density="compact" />
+        <div class="text-caption text-medium-emphasis">执行器开启时：新增订阅首轮与手动触发时，按值得 gate（是否值得花积分的判断门控）执行选片转存（只选值得的，单集上限 10 分）；关闭时不执行任何选片转存（新增订阅仍走旧的整剧立即检查、手动补搜仍只搜索）。不新增定时搜索。审计只评估并记日志，不调转存接口、不花积分。</div>
       </v-col>
     </v-row>
     <v-divider class="my-4" />
@@ -100,7 +110,7 @@
       <v-col cols="12" sm="6">
         <v-text-field
           v-model="config.ttd_token"
-          label="访问令牌"
+          label="TgtoDrive 访问令牌"
           type="password"
           hint="令牌只存配置，不会出现在日志与通知中"
           persistent-hint
@@ -110,7 +120,7 @@
     </v-row>
     <v-divider class="my-4" />
     <div class="text-subtitle-1 mb-2">账本与去重</div>
-    <div class="text-body-2 text-medium-emphasis mb-3">账本与去重（Phase 1）：Emby 账本是缺判断 Gate 0（Emby 里有没有）的快速通道，账本一行就是一集的“已转存一次”去重记录。以下改动保存即生效。</div>
+    <div class="text-body-2 text-medium-emphasis mb-3">账本与去重：Emby 账本是第一道缺集判断（Emby 里有没有）的快速通道，账本一行就是一集的“已转存一次”去重记录。以下改动保存即生效。</div>
     <v-row dense>
       <v-col cols="12" sm="4">
         <v-select
@@ -118,7 +128,7 @@
           :items="embyOptions"
           item-title="title"
           item-value="value"
-          label="认哪个 Emby"
+          label="认哪个 Emby（默认 TheOne（New））"
           hint="所有判断（缺判断、账本）都认该 Emby；选错会认错库。选项来自 MP 系统设置 → 媒体服务器。"
           persistent-hint
           density="compact"
@@ -128,11 +138,11 @@
         </div>
       </v-col>
       <v-col cols="12" sm="4">
-        <v-switch v-model="config.dedup_enabled" label="同一集只转存一次" color="primary" hide-details density="compact" />
+        <v-switch v-model="config.dedup_enabled" label="同一集只转存一次（去重，默认开）" color="primary" hide-details density="compact" />
         <div class="text-caption text-medium-emphasis">关 → 同一集多帖/多版本各自评估，可能重复花积分。</div>
       </v-col>
       <v-col cols="12" sm="4">
-        <v-switch v-model="config.ledger_enabled" label="Emby 账本" color="primary" hide-details density="compact" />
+        <v-switch v-model="config.ledger_enabled" label="Emby 账本（快速通道，默认开）" color="primary" hide-details density="compact" />
         <div class="text-caption text-medium-emphasis">关 → 不查账本、每次现查 Emby（更慢）。</div>
       </v-col>
       <v-col cols="12" sm="6">
@@ -141,7 +151,7 @@
           :items="reconcileOptions"
           item-title="title"
           item-value="value"
-          label="账本与 Emby 对账周期"
+          label="账本与 Emby 对账周期（默认每 7 天全量）"
           hint="全量对账更勤 → 账本更准、Emby 读负担更大；更疏 → 账本更可能过期。轻量核对固定每天 1 次。"
           persistent-hint
           density="compact"
@@ -153,12 +163,29 @@
           :items="fallbackOptions"
           item-title="title"
           item-value="value"
-          label="账本不确定时回退策略"
+          label="账本不确定时回退策略（默认回退现查）"
           hint="账本说没有/不确定时：回退现查最稳；按缺处理可能花冤枉积分；按不缺处理可能漏集。"
           persistent-hint
           density="compact"
         />
       </v-col>
+    </v-row>
+    <v-divider class="my-4" />
+    <div class="text-subtitle-1 mb-2">高级参数（保存即生效）</div>
+    <div class="text-caption text-medium-emphasis mb-2">以下 9 项控制积分风控与筛选阈值，范围外非法值自动回退默认；详情页「快捷配置」也能改其中常用值。另含洗版自动扫库、配置同步与 Emby 浏览器地址。</div>
+    <v-row dense>
+      <v-col cols="12" sm="4"><v-switch v-model="config.auto_wash_scan" label="洗版自动扫库（默认开，每月一轮静默扫）" color="primary" hide-details density="compact" /></v-col>
+      <v-col cols="12" sm="4"><v-switch v-model="config.sync_toolbox" label="同步配置到 TTD 工具箱（默认开）" color="primary" hide-details density="compact" /></v-col>
+      <v-col cols="12" sm="4"><v-switch v-model="config.pack_text_fallback" label="整包无集号时按文本兜底（默认开）" color="primary" hide-details density="compact" /></v-col>
+      <v-col cols="12" sm="4"><v-text-field v-model.number="config.max_sel_points" label="单项积分上限（默认 10）" type="number" min="1" max="10" hint="单集转存最多花多少分，上限 10" persistent-hint density="compact" /></v-col>
+      <v-col cols="12" sm="4"><v-text-field v-model.number="config.daily_points_cap" label="每日积分上限（默认 100）" type="number" min="1" hint="TTD + 选片共享的当日总分上限" persistent-hint density="compact" /></v-col>
+      <v-col cols="12" sm="4"><v-text-field v-model="config.allowed_providers" label="资源类型（默认 115,offline）" hint="逗号分隔：115/123/guangya/offline，未配置网盘自动排除" persistent-hint density="compact" /></v-col>
+      <v-col cols="12" sm="4"><v-text-field v-model="config.emby_public_host" label="Emby 浏览器地址（可选，默认留空）" hint="留空自动跟随浏览器当前地址（推荐）" persistent-hint density="compact" /></v-col>
+      <v-col cols="12" sm="4"><v-text-field v-model.number="config.log_display_limit" label="日志显示条数（默认 1000）" type="number" min="50" max="2000" hint="候选表日志区最多显示条数（50–2000）" persistent-hint density="compact" /></v-col>
+      <v-col cols="12" sm="4"><v-text-field v-model.number="config.ttd_search_timeout" label="TTD 搜索超时秒（默认 120）" type="number" min="10" max="600" hint="网络慢时可调大（10–600 秒）" persistent-hint density="compact" /></v-col>
+      <v-col cols="12" sm="4"><v-text-field v-model.number="config.ledger_transferred_ttl_days" label="账本转存态保留天数 TTL（默认 7）" type="number" min="1" max="365" hint="已转存未入库超过该天数视为过期" persistent-hint density="compact" /></v-col>
+      <v-col cols="12" sm="4"><v-text-field v-model.number="config.single_ep_max_gb" label="单集体积上限 GB（默认 20）" type="number" min="1" max="200" hint="超过该值的单集按集平均视为不可信" persistent-hint density="compact" /></v-col>
+      <v-col cols="12" sm="4"><v-text-field v-model.number="config.max_pack_episodes" label="整包集数上限（默认 2000）" type="number" min="100" max="10000" hint="整包展开/统计的集数上限" persistent-hint density="compact" /></v-col>
     </v-row>
     <v-divider class="my-4" />
     <div class="d-flex align-center ga-3">
@@ -192,6 +219,7 @@ const DEFAULTS = {
   notify_gapfill: true,
   notify_wash: true,
   notify_movie_oneshot: true,
+  integrated_notify: false,
   auto_run: true,
   start_ep_auto: true,
   start_ep_back: 3,
@@ -209,7 +237,19 @@ const DEFAULTS = {
   dedup_enabled: true,
   ledger_enabled: true,
   ledger_reconcile_interval: '1/7',
-  ledger_fallback: 'emby'
+  ledger_fallback: 'emby',
+  auto_wash_scan: true,
+  sync_toolbox: true,
+  emby_public_host: '',
+  max_sel_points: 10,
+  daily_points_cap: 100,
+  pack_text_fallback: true,
+  log_display_limit: 1000,
+  ttd_search_timeout: 120,
+  ledger_transferred_ttl_days: 7,
+  single_ep_max_gb: 20,
+  max_pack_episodes: 2000,
+  allowed_providers: '115,offline'
 }
 const config = ref({ ...DEFAULTS, ...(props.initialConfig || {}) })
 const clampStartEpBack = () => {
@@ -217,16 +257,32 @@ const clampStartEpBack = () => {
   config.value.start_ep_back = Number.isFinite(n) ? Math.max(0, Math.min(10, Math.round(n))) : 3
 }
 clampStartEpBack()
+// 高级参数数值钳制（与后端 _cfg_int 范围一致，非法回退默认，保存不冲默认）
+const NUM_RANGES = {
+  max_sel_points: [1, 10, 10], daily_points_cap: [1, 10000, 100],
+  log_display_limit: [50, 2000, 1000], ttd_search_timeout: [10, 600, 120],
+  ledger_transferred_ttl_days: [1, 365, 7], single_ep_max_gb: [1, 200, 20],
+  max_pack_episodes: [100, 10000, 2000]
+}
+const clampAdvanced = () => {
+  for (const [k, [lo, hi, dflt]] of Object.entries(NUM_RANGES)) {
+    const n = Number(config.value[k])
+    config.value[k] = Number.isFinite(n) && config.value[k] !== '' && config.value[k] != null
+      ? Math.max(lo, Math.min(hi, Math.round(n))) : dflt
+  }
+  if (!String(config.value.allowed_providers || '').trim()) config.value.allowed_providers = '115,offline'
+}
+clampAdvanced()
 const embyOptions = ref([
   { title: String(config.value.emby_server || DEFAULTS.emby_server), value: String(config.value.emby_server || DEFAULTS.emby_server) }
 ])
 const reconcileOptions = [
   { title: '每天轻量 + 每 3 天全量', value: '1/3' },
-  { title: '每天轻量 + 每 7 天全量', value: '1/7' },
+  { title: '每天轻量 + 每 7 天全量（默认）', value: '1/7' },
   { title: '每天轻量 + 每 14 天全量', value: '1/14' }
 ]
 const fallbackOptions = [
-  { title: '回退现查 Emby', value: 'emby' },
+  { title: '回退现查 Emby（默认）', value: 'emby' },
   { title: '按缺处理', value: 'missing' },
   { title: '按不缺处理', value: 'present' }
 ]
@@ -234,6 +290,9 @@ const saved = ref(false)
 const saving = ref(false)
 const embyLoadFailed = ref(false)
 const formError = ref('')
+const testingNotify = ref(false)
+const testNotifyMsg = ref('')
+const testNotifyOk = ref(false)
 watch(config, () => {
   saved.value = false
   formError.value = ''
@@ -311,15 +370,36 @@ async function verifySavedConfig(submitted) {
   }
   return { ok: false, readError: true }
 }
+async function onTestIntegratedNotify() {
+  testNotifyMsg.value = ''
+  if (!props.api || typeof props.api.post !== 'function' || !props.pluginId) {
+    testNotifyOk.value = false
+    testNotifyMsg.value = '宿主未提供接口，无法发送测试通知'
+    return
+  }
+  testingNotify.value = true
+  try {
+    const raw = await props.api.post('plugin/' + props.pluginId + '/test_integrated_notify', {})
+    const res = raw && raw.data && typeof raw.data === 'object' && ('success' in raw.data || 'message' in raw.data) ? raw.data : raw
+    testNotifyOk.value = !!(res && res.success)
+    testNotifyMsg.value = String((res && res.message) || (testNotifyOk.value ? '测试通知已发送' : '测试通知发送失败'))
+  } catch (e) {
+    testNotifyOk.value = false
+    testNotifyMsg.value = '测试通知发送失败：' + (e && e.message ? e.message : e)
+  } finally {
+    testingNotify.value = false
+  }
+}
 async function onSave() {
   clampStartEpBack()
+  clampAdvanced()
   const base = String(config.value.ttd_base || '').trim()
   if (base && !/^https?:\/\//i.test(base)) {
     formError.value = 'TgtoDrive 地址格式不对，请以 http:// 或 https:// 开头。'
     return
   }
   formError.value = ''
-  const submitted = { ...config.value }
+  const submitted = { ...(props.initialConfig || {}), ...config.value }
   emit('save', submitted)
   if (!props.api || typeof props.api.get !== 'function' || !props.pluginId) {
     // 没有回读通道时不谎报成功：宿主未提供 api，无法校验。

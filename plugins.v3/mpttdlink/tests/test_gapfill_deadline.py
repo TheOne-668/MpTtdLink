@@ -76,7 +76,7 @@ class DeadlineCollectPlugin(mod.MpTtdLink):
     def _gapfill_collect_one(self, sub, emby_svc):
         return _plan(sub.id, sub.name), 2
 
-    def _notify(self, title, text):
+    def _notify(self, title, text, image=None, **kwargs):
         self.notices.append((title, text))
 
 
@@ -109,7 +109,7 @@ class DeadlineExecutePlugin(mod.MpTtdLink):
         self.recollect_calls += 1
         return 0
 
-    def _notify(self, title, text):
+    def _notify(self, title, text, image=None, **kwargs):
         self.notices.append((title, text))
 
 

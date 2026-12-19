@@ -6,12 +6,30 @@
 保证单测不触网。
 """
 import importlib.util
+import json
 import os
 import sys
 import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLUGIN_PATH = os.path.join(ROOT, "__init__.py")
+
+
+def package_path():
+    """package.v3.json 位置：源码库在插件根，GitHub 仓库在仓库根
+    （plugins.v3/mpttdlink 的上两级），两种布局都认。"""
+    for cand in (os.path.join(ROOT, "package.v3.json"),
+                 os.path.join(ROOT, "..", "..", "package.v3.json")):
+        if os.path.exists(cand):
+            return cand
+    return os.path.join(ROOT, "package.v3.json")
+
+
+def package_version():
+    """package.v3.json 声明版本：版本断言一律与它对碰，不再硬编码，
+    升版时只改 __init__.py + package.v3.json 两处。"""
+    with open(package_path(), encoding="utf-8") as fh:
+        return json.load(fh)["MpTtdLink"]["version"]
 
 
 def _install_requests_stub():
@@ -53,6 +71,13 @@ def new_plugin(module=None):
     """新建一个带内存 plugindata 的插件实例。"""
     module = module or load_plugin()
     plugin = module.MpTtdLink()
+    # 镜像 init_plugin 的缓存重置做测试隔离：增量快照/分类缓存原为类级
+    # 共享，跨测试复用会让后续快照走增量复用、绕过被测路径。
+    plugin._snap_incr_cache = {}
+    plugin._snap_cache_stats = {}
+    with module.MpTtdLink._category_lock:
+        module.MpTtdLink._category_cache.clear()
+        module.MpTtdLink._category_warned.clear()
     plugin._data = {}
     plugin._enabled = True
     plugin._ttd_token = "test-token"

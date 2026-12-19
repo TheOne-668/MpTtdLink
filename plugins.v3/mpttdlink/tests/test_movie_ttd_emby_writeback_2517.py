@@ -47,6 +47,27 @@ class MovieTtdEmbyWriteback2517Test(unittest.TestCase):
         self.mod = load_plugin()
         self.p = new_plugin(self.mod)
         self.updates = []
+        # FakeOper 注入 sys.modules 后必须还原，否则污染后续测试
+        # （snapshot_parallel 曾因此拿到无 list 的 FakeOper 而失败）。
+        _names = ("app", "app.db", "app.db.oper", "app.db.oper.subscribe")
+        _prev_modules = {n: sys.modules.get(n) for n in _names}
+        _prev_mod = _prev_modules["app.db.oper.subscribe"]
+        _had_oper = _prev_mod is not None and hasattr(_prev_mod, "SubscribeOper")
+        _prev_oper = getattr(_prev_mod, "SubscribeOper", None)
+
+        def _restore_fake_oper():
+            for _n, _m in _prev_modules.items():
+                if _m is None:
+                    sys.modules.pop(_n, None)
+                else:
+                    sys.modules[_n] = _m
+            if _prev_mod is not None:
+                if _had_oper:
+                    _prev_mod.SubscribeOper = _prev_oper
+                elif hasattr(_prev_mod, "SubscribeOper"):
+                    delattr(_prev_mod, "SubscribeOper")
+
+        self.addCleanup(_restore_fake_oper)
         _install_fake_subscribe_oper(self.updates)
         self.p._ttd_candidates = lambda ttd_id: [dict(CAND_ITEM)]
         self.p._mp_priority = lambda sub, ep, cand: 86

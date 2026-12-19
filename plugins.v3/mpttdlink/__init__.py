@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-MpTtdLink —— MoviePilot 订阅联动 TgtoDrive（现状说明）
+MpTtdLink 插件（MP-TTD联动）——与 ttd-toolbox（MP-TTD联动工具箱）成对，MoviePilot 订阅联动 TgtoDrive（现状说明）
 
 一句话：MP 订阅 ↔ TTD 媒体订阅双向联动——订阅同步、缺集搜索/转存、整理入库后
 按画质定档回写 MP episode_priority（分集洗版），让 MP 不再为已有集发起 PT 洗版搜索。
@@ -22,9 +22,12 @@ MpTtdLink —— MoviePilot 订阅联动 TgtoDrive（现状说明）
   分辨率 → 高码（HQ/高码率/高码/EDR/60fps/HFR/高帧率 任一标记，2.4.36/2.4.37 用户定）→ 按集平均大小
   （大小未知时该维记相等，绝不编造）；候选归一化 _candidate_flags；
   资源类型按快捷配置开关放行（115/123/光鸭/磁力，未配置置灰、开了才进候选，2.4.66）。音频不比（Atmos/DDP 不影响任何判断）。
-- Re0/HDHive gate：只缺才解锁、单集上限 MAX_SEL_POINTS=10 分、同链接只扣一次、不为洗版花
-  积分；每日上限 DAILY_POINTS_CAP=100 分（熔断后次日恢复）；阈值读 TTD /api/env 的
-  HDHIVE_MAX_Points（_ttd_re0_threshold），绝不走 PUT /api/media/settings。
+- Re0/HDHive gate（解锁门控，在 ttd-toolbox 侧）：拉新帖→认剧（未订阅不认，P/R/S 都认）
+  →查免费→免费/0 分直接转（不看状态/已有/下载转存中，同链接也转）→付费仅没资源
+  +没下载+没转存中+最先到才解锁（P 不付费）→付费上限（单条/每日/积压）→转存记账
+  整理；每日上限 DAILY_POINTS_CAP=100 分（熔断后次日恢复）；单条阈值读 TTD /api/env 的
+  HDHIVE_MAX_Points（TTD 设置「REO 频道积分阈值」原名，_ttd_re0_threshold），
+  绝不走 PUT /api/media/settings。
 - 快照（_build_display_snapshot → _fill_display_snapshot → _snapshot_fill_show，并发聚合，
   240 秒预算，超时标 partial）：写 plugindata display_snapshot；最近下载源异常记
   snap["recent_downloads_error"]，不进 snap["errors"]（不翻转 ok）。
@@ -97,6 +100,7 @@ docs/header-history-2.4.25.md，不再放在头部误导新人。
 
 
 import copy
+import hashlib
 import json
 import os
 import re
@@ -280,6 +284,25 @@ AUTO_WASH_TICK_SECONDS = 60
 AUTO_WASH_RECENT_DAYS = 30
 AUTO_WASH_STATE_KEY = "wash_auto_state"
 ORGANIZE_WM_KEY = "organize_wm"
+# 2.5.20 整合通知（哥哥批准）：integrated_notify 默认关；开时接管真入库
+# 通知（Emby WebhookMessage library.new 分流 + 同集去重台账 + 洗版证据），
+# 未识别/整理失败挂整理监视增量流（水位线为界不回溯存量）。
+INTEGRATED_LEDGER_KEY = "integrated_notify_ledger"
+INTEGRATED_FAIL_KEY = "integrated_notify_failures"
+INTEGRATED_AGGREGATE_SECONDS = 15  # 多集聚合窗口（哥哥定）
+INTEGRATED_LEDGER_KEEP = 3000
+INTEGRATED_FAIL_KEEP = 3000
+INTEGRATED_RETRY_MAX = 3
+INTEGRATED_RETRY_BACKOFF = (300, 900)  # 秒：首次立即，之后 5 分钟、15 分钟
+INTEGRATED_FAIL_NOTIFY_PER_ROUND = 5  # 防刷屏：需人工通知每轮限量，余下排队
+# 2.5.22 整合通知扩围（哥哥批准五项）：下载通知（DownloadAdded）+ 转存通知
+# （transfer-history 频道监控 + 候选主动/Re0 增量监视，水位线初始化不回溯
+# 历史）+ 海报补齐 + 标题只出现一次 + 同 hash 旧记录不蹭最新下载。
+INTEGRATED_DOWNLOAD_KEY = "integrated_download_notify"
+INTEGRATED_TRANSFER_KEY = "integrated_transfer_watch"
+INTEGRATED_TRANSFER_INTERVAL = 110  # 秒：转存监视节流（挂整理监视 30 秒循环，约 2 分钟一轮）
+INTEGRATED_TRANSFER_OVERLAP = 2 * 3600  # 水位线重叠窗口，靠 seen 去重防漏
+INTEGRATED_TRANSFER_MAX_LOOKBACK = 24 * 3600  # 停机超 24 小时不补发洪水
 # 2.4.57 自动扫库让路静默覆盖面（用户 2026-12-13 00:29）：MP 主程序作业
 # 也要让路，不能影响主程序资源订阅。让路信号分四路探测（见
 # _wash_auto_external_busy）：①MP 调度器正在运行的重作业（订阅搜索/RSS/
@@ -735,18 +758,18 @@ def _org_fallback_title(source_path: Any, target_path: Any, fname: Any) -> str:
 
 class MpTtdLink(_PluginBase):
     # 插件名称
-    plugin_name = "TTD 联动"
+    plugin_name = "MP-TTD联动"
     # 插件描述
     # v1.3.3：描述缩短（列表页只显示 2 行，旧描述断在“……自选”）；
     # 并去掉过时的“执行器默认关闭”——执行器 2026-12-05 已按用户批准开启。
     # v1.3.5：描述缩到一句话。MP 列表卡片描述只显示两行（CSS 截断），
     # 上一轮缩短后仍被截掉后半段；现在只留最核心的一句，32 字，两行内
     # 一定能完整显示，不留会被截掉的后半段。
-    plugin_desc = "联动 MP 与 TTD 订阅：自动建订阅、补搜缺集、回写已入库。"
+    plugin_desc = "与 ttd-toolbox（MP-TTD联动工具箱）成对：联动 MP 与 TTD 订阅，自动建订阅、补搜缺集、回写已入库。"
     # 插件图标
     plugin_icon = "mpttdlink.png"
     # 插件版本
-    plugin_version = "2.5.18"
+    plugin_version = "2.5.27"
     # 插件作者
     plugin_author = "TheOne-668"
     # 作者主页
@@ -775,6 +798,12 @@ class MpTtdLink(_PluginBase):
     _writeback = True
     # 2.5.17 配置同步：MP 为唯一配置源，TTD 工具箱只读拉取（哥哥定）。
     _sync_toolbox = True
+    # 2.5.20 整合通知开关（默认关，关时保持旧通知行为）。
+    _integrated_notify = False
+    _integrated_lock = threading.RLock()
+    # 2.5.22 转存监视专用锁：整轮含多次 TTD 请求，不占整合通知锁
+    # 阻塞入库聚合/下载通知；只防转存监视自身并发重入。
+    _integrated_transfer_lock = threading.Lock()
     _toolbox_sync_at = ""
     # 新剧订阅开始集数默认（v1.3.14）：电视剧、开始集数未指定、仍在播时，
     # 默认从最新已播集往前 N 集开始（N 由 start_ep_back 控制，默认 3）。
@@ -927,6 +956,14 @@ class MpTtdLink(_PluginBase):
         self._gapfill_exec_claimed = False
         self._wash_exec_claimed = False
         self._progress_last = {}
+        # 2.5.27 审计修复：增量快照缓存原为类体 dict 且 init 未重置，
+        # 重初始化/重载后会沿用上一轮 basics/fill/cloud 等缓存；改为实例级。
+        # 分类缓存/去重集是类方法经 cls 访问的类级状态，须在锁内清空类 dict/set，
+        # 只给实例赋值影子属性不会生效。
+        self._snap_incr_cache = {}
+        with type(self)._category_lock:
+            type(self)._category_cache.clear()
+            type(self)._category_warned.clear()
         # 2.4.87 性能缓存随重初始化失效。
         self._wash_auto_summary_cache = None
         self._log_parse_cache = None
@@ -943,10 +980,12 @@ class MpTtdLink(_PluginBase):
             self._auto_run = bool(config.get("auto_run", True))
             self._writeback = bool(config.get("writeback", True))
             self._sync_toolbox = bool(config.get("sync_toolbox", True))
+            self._integrated_notify = bool(config.get("integrated_notify", False))
             # 新剧订阅开始集数默认（v1.3.14）：开关 + 往前集数，非法值回退默认值。
             self._start_ep_auto = bool(config.get("start_ep_auto", True))
             try:
-                _back = int(config.get("start_ep_back", 3) or 3)
+                _raw_back_cfg = config.get("start_ep_back", 3)
+                _back = 3 if _raw_back_cfg is None or _raw_back_cfg == "" else int(_raw_back_cfg)
             except (TypeError, ValueError):
                 _back = 3
             self._start_ep_back = max(0, min(10, _back))
@@ -970,7 +1009,7 @@ class MpTtdLink(_PluginBase):
                 except (TypeError, ValueError):
                     v = int(default)
                 return max(lo, min(hi, v))
-            RUNTIME_CFG["max_sel_points"] = _cfg_int("max_sel_points", MAX_SEL_POINTS, 1, 100)
+            RUNTIME_CFG["max_sel_points"] = _cfg_int("max_sel_points", MAX_SEL_POINTS, 1, 10)
             RUNTIME_CFG["daily_points_cap"] = _cfg_int("daily_points_cap", DAILY_POINTS_CAP, 1, 10000)
             RUNTIME_CFG["ledger_transferred_ttl_days"] = _cfg_int("ledger_transferred_ttl_days", LEDGER_TRANSFERRED_TTL_DAYS, 1, 365)
             RUNTIME_CFG["single_ep_max_gb"] = _cfg_int("single_ep_max_gb", 20, 1, 200)
@@ -1060,7 +1099,7 @@ class MpTtdLink(_PluginBase):
                                 "content": [
                                     {
                                         "component": "VSwitch",
-                                        "props": {"model": "enabled", "label": "启用插件"},
+                                        "props": {"model": "enabled", "label": "启用插件（默认关）"},
                                     }
                                 ],
                             },
@@ -1070,7 +1109,7 @@ class MpTtdLink(_PluginBase):
                                 "content": [
                                     {
                                         "component": "VSwitch",
-                                        "props": {"model": "notify", "label": "发送通知"},
+                                        "props": {"model": "notify", "label": "发送通知（总开关，默认开）"},
                                     }
                                 ],
                             },
@@ -1080,7 +1119,7 @@ class MpTtdLink(_PluginBase):
                                 "content": [
                                     {
                                         "component": "VSwitch",
-                                        "props": {"model": "auto_run", "label": "新建订阅后立即检查"},
+                                        "props": {"model": "auto_run", "label": "新建订阅后立即检查（默认开）"},
                                     }
                                 ],
                             },
@@ -1090,7 +1129,7 @@ class MpTtdLink(_PluginBase):
                                 "content": [
                                     {
                                         "component": "VSwitch",
-                                        "props": {"model": "start_ep_auto", "label": "新剧默认从最新集往前开始"},
+                                        "props": {"model": "start_ep_auto", "label": "新剧默认从最新集往前开始（默认开）"},
                                     }
                                 ],
                             },
@@ -1117,15 +1156,36 @@ class MpTtdLink(_PluginBase):
                                 "content": [{"component": "VSwitch", "props": {"model": _m, "label": _l}}],
                             }
                             for _m, _l in (
-                                ("notify_linked", "通知：已联动"),
-                                ("notify_link_failed", "通知：联动失败"),
-                                ("notify_unlinked", "通知：已取消联动"),
-                                ("notify_ingest", "通知：入库"),
-                                ("notify_auto_gapfill", "通知：自动补全"),
-                                ("notify_gapfill", "通知：一键补全"),
-                                ("notify_wash", "通知：一键洗版"),
-                                ("notify_movie_oneshot", "通知：电影一次性搜索"),
+                                ("notify_linked", "通知：已联动（默认开）"),
+                                ("notify_link_failed", "通知：联动失败（默认开）"),
+                                ("notify_unlinked", "通知：已取消联动（默认开）"),
+                                ("notify_ingest", "通知：入库（含洗版入库、整理失败，默认开）"),
+                                ("notify_auto_gapfill", "通知：自动补全（默认开）"),
+                                ("notify_gapfill", "通知：一键补全（默认开）"),
+                                ("notify_wash", "通知：一键洗版（默认开）"),
+                                ("notify_movie_oneshot", "通知：电影一次性搜索（默认开）"),
                             )
+                        ],
+                    },
+                    # 2.5.20 整合通知（默认关）：整宽开关 + 说明，与 Vue 配置页同字段。
+                    {
+                        "component": "VRow",
+                        "content": [
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 12},
+                                "content": [
+                                    {
+                                        "component": "VSwitch",
+                                        "props": {"model": "integrated_notify", "label": "整合通知（接管真入库，默认关）"},
+                                    },
+                                    {
+                                        "component": "div",
+                                        "props": {"style": "font-size: 14px; line-height: 1.7;"},
+                                        "text": "开启后由本插件统一发整合通知，共三类：①下载（MP 开始下载，含洗版下载对比）；②转存（TTD 新转存，含 115 频道监控/主动转存/Re0）；③真入库（MP 主动订阅/手动下载本地入库、115 网盘整理实文件入库、午夜转移入库、洗版入库带旧版对比）。分享整理（另一 bot 发）与 MP 传 115 的第二份跳过，同一集多版本只发第一条。未识别/整理失败自动智能整理，仍失败发带按钮通知。需配合关闭 MediaServerMsg 新入库与 MP 整理入库通知，避免重复。关闭时保持旧行为（各通知照旧）。",
+                                    },
+                                ],
+                            },
                         ],
                     },
                     {
@@ -1137,7 +1197,7 @@ class MpTtdLink(_PluginBase):
                                 "content": [
                                     {
                                         "component": "VSwitch",
-                                        "props": {"model": "writeback", "label": "回写 episode_priority"},
+                                        "props": {"model": "writeback", "label": "回写集数优先级 episode_priority（默认开）"},
                                     }
                                 ],
                             },
@@ -1201,7 +1261,7 @@ class MpTtdLink(_PluginBase):
                                         # v1.3.3：标签去掉“（默认关闭）”——执行器已于
                                         # 2026-12-05 按用户批准开启（配置 selection_driver=true），
                                         # 开关显示开启是对的，旧标签误导人。
-                                        "props": {"model": "selection_driver", "label": "选片执行器"},
+                                        "props": {"model": "selection_driver", "label": "选片执行器（默认关）"},
                                     }
                                 ],
                             },
@@ -1218,7 +1278,7 @@ class MpTtdLink(_PluginBase):
                                     {
                                         "component": "div",
                                         "props": {"style": "font-size: 14px; line-height: 1.7;"},
-                                        "text": "执行器开启时：新增订阅首轮与手动触发时，按值得 gate 执行选片转存（只选值得的，单集上限 10 分）；关闭时不执行任何选片转存（新增订阅仍走旧的整剧立即检查、手动补搜仍只搜索）。不新增定时搜索。审计只评估并记日志，不调转存接口、不花积分。",
+                                        "text": "执行器开启时：新增订阅首轮与手动触发时，按值得 gate（是否值得花积分的判断门控）执行选片转存（只选值得的，单集上限 10 分）；关闭时不执行任何选片转存（新增订阅仍走旧的整剧立即检查、手动补搜仍只搜索）。不新增定时搜索。审计只评估并记日志，不调转存接口、不花积分。",
                                     }
                                 ],
                             },
@@ -1273,7 +1333,7 @@ class MpTtdLink(_PluginBase):
                                         "component": "div",
                                         # v1.3.3：说明放大字号、放宽行距。
                                         "props": {"style": "font-size: 14px; line-height: 1.7;"},
-                                        "text": "账本与去重（Phase 1）：Emby 账本是缺判断 Gate 0（Emby 里有没有）的快速通道，账本一行就是一集的“已转存一次”去重记录。以下改动保存即生效。",
+                                        "text": "账本与去重：Emby 账本是第一道缺集判断（Emby 里有没有）的快速通道，账本一行就是一集的“已转存一次”去重记录。以下改动保存即生效。",
                                     }
                                 ],
                             },
@@ -1320,7 +1380,7 @@ class MpTtdLink(_PluginBase):
                                 "content": [
                                     {
                                         "component": "VSwitch",
-                                        "props": {"model": "dedup_enabled", "label": "同一集只转存一次（去重）"},
+                                        "props": {"model": "dedup_enabled", "label": "同一集只转存一次（去重，默认开）"},
                                     },
                                     {
                                         "component": "div",
@@ -1336,7 +1396,7 @@ class MpTtdLink(_PluginBase):
                                 "content": [
                                     {
                                         "component": "VSwitch",
-                                        "props": {"model": "ledger_enabled", "label": "Emby 账本（快速通道）"},
+                                        "props": {"model": "ledger_enabled", "label": "Emby 账本（快速通道，默认开）"},
                                     },
                                     {
                                         "component": "div",
@@ -1423,7 +1483,7 @@ class MpTtdLink(_PluginBase):
                                     {
                                         "component": "div",
                                         "props": {"style": "font-size: 14px; line-height: 1.7; margin-top: 8px;"},
-                                        "text": "⚙ 高级参数（保存即生效，无需重启）：以下 10 项控制积分风控与筛选阈值。改完点保存，插件会立即用新值；范围外的非法值自动回退默认。详情页「快捷配置」卡片也能改其中 6 项常用值。",
+                                        "text": "⚙ 高级参数（保存即生效，无需重启）：以下 9 项控制积分风控与筛选阈值。改完点保存，插件会立即用新值；范围外的非法值自动回退默认。详情页「快捷配置」卡片也能改其中 6 项常用值。",
                                     }
                                 ],
                             },
@@ -1440,7 +1500,7 @@ class MpTtdLink(_PluginBase):
                             {
                                 "component": "VCol",
                                 "props": {"cols": 12, "md": 4},
-                                "content": [{"component": "VSwitch", "props": {"model": "pack_text_fallback", "label": "整包无集号时按文本兜底"}}],
+                                "content": [{"component": "VSwitch", "props": {"model": "pack_text_fallback", "label": "整包无集号时按文本兜底（默认开）"}}],
                             },
                             {
                                 "component": "VCol",
@@ -1455,7 +1515,7 @@ class MpTtdLink(_PluginBase):
                             {
                                 "component": "VCol",
                                 "props": {"cols": 12, "md": 4},
-                                "content": [{"component": "VTextField", "props": {"model": "ledger_transferred_ttl_days", "label": "账本转存态 TTL 天（默认 7）", "type": "number", "hint": "transferred 未入库超过该天数视为过期。", "persistent-hint": True}}],
+                                "content": [{"component": "VTextField", "props": {"model": "ledger_transferred_ttl_days", "label": "账本转存态保留天数 TTL（默认 7）", "type": "number", "hint": "已转存但未入库超过该天数，账本记录视为过期。", "persistent-hint": True}}],
                             },
                             {
                                 "component": "VCol",
@@ -1488,6 +1548,8 @@ class MpTtdLink(_PluginBase):
             "notify_gapfill": True,
             "notify_wash": True,
             "notify_movie_oneshot": True,
+            "integrated_notify": False,
+            "sync_toolbox": True,
             "auto_run": True,
             "start_ep_auto": True,
             "start_ep_back": 3,
@@ -2752,7 +2814,7 @@ class MpTtdLink(_PluginBase):
                                "content": [
                                    {"component": "span",
                                     "props": {"style": "font-size: 17px; font-weight: 700; color: #F8FAFC; letter-spacing: 0.01em;"},
-                                    "text": "TTD 联动控制台"},
+                                    "text": "MP-TTD联动控制台"},
                                    {"component": "span",
                                     "props": {"style": "font-size: 11px; padding: 1px 7px; border-radius: 999px; background: rgba(255,255,255,0.07); color: #94A3B8;"},
                                     "text": f"v{self.plugin_version}"},
@@ -2927,16 +2989,16 @@ class MpTtdLink(_PluginBase):
             kpi_row = {
                 "component": "VRow",
                 "content": [
-                    _kpi_box("在追已播缺集", f"{act_miss_eps} 集", miss_sub,
+                    _kpi_box("在追已播缺集（R 总体）", f"{act_miss_eps} 集", miss_sub,
                              accent="rgb(var(--v-theme-warning))" if act_miss_eps else "rgb(var(--v-theme-success))"),
-                    _kpi_box("在追已播进度", f"{act_pct}%",
-                             f"已入库 {act_have_eps} / 已播 {act_range_eps} 集",
+                    _kpi_box("在追已播进度（R 总体）", f"{act_pct}%",
+                             f"在追已入库 {act_have_eps} / 已播 {act_range_eps} 集",
                              accent="#FBBF24", pct=act_pct),
-                    _kpi_box("联动与监控", f"{mon_en}/{mon_tot} 监控",
+                    _kpi_box("联动与监控（全部订阅）", f"{mon_en}/{mon_tot} 监控",
                              f"过期 {overdue_n} 条 · 未联动 {unl_n} 部",
                              accent="rgb(var(--v-theme-success))" if overdue_n == 0 else "rgb(var(--v-theme-warning))"),
-                    _kpi_box("今日动态", f"整理 {org_today} 集",
-                             f"转存 {tr_today} 集 · 回写 {wb_rounds} 轮({wb_written} 集)",
+                    _kpi_box("今日动态（全部订阅）", f"今日整理 {org_today} 集",
+                             f"今日转存 {tr_today} 集 · 今日回写 {wb_rounds} 轮（{wb_written} 集）",
                              accent="rgb(var(--v-theme-info))"),
                 ],
             }
@@ -2945,7 +3007,7 @@ class MpTtdLink(_PluginBase):
                    if self._ttd_token
                    else (snap.get("re0_status") if isinstance(snap.get("re0_status"), dict) else {}))
             pts = re0.get("points") if isinstance(re0, dict) else None
-            pts_val = f"{pts} 分" if pts is not None else "—"
+            pts_val = f"{pts} 分" if pts is not None else "余额未知"
 
             if totals.get("today_points_spent") is not None:
                 today_spent = int(totals.get("today_points_spent") or 0)
@@ -3866,6 +3928,7 @@ class MpTtdLink(_PluginBase):
             _qc["pack_text_fallback"] = rcfg("pack_text_fallback")
             _qc["allowed_providers"] = getattr(self, "_allowed_providers", "115,offline")
             _qc["auto_wash_scan"] = bool(getattr(self, "_auto_wash_scan", True))
+            _qc["integrated_notify"] = bool(getattr(self, "_integrated_notify", False))
             for _ek, _ed in (("wash_exclude_iso", True), ("wash_exclude_bdmv", True),
                              ("wash_exclude_strm_no_info", False),
                              ("wash_exclude_sensitive", True),
@@ -3945,7 +4008,7 @@ class MpTtdLink(_PluginBase):
                                          "style": "margin-bottom: 10px;"},
                                "content": _prov_row})
             _cfg_nodes.extend([
-                _cfg_row("单项积分上限", [(f"{v} 分", v) for v in (5, 10, 15, 20)],
+                _cfg_row("单项积分上限", [(f"{v} 分", v) for v in (5, 10)],
                          _qc_max, "max_sel_points"),
                 _cfg_row("每日积分上限", [(f"{v} 分", v) for v in (100, 200, 500)],
                          _qc_daily, "daily_points_cap"),
@@ -4002,7 +4065,7 @@ class MpTtdLink(_PluginBase):
         # ---- 卡片 5：联动规则速览（v1.3.28：默认折叠，点开看全部重点规则；v2.3.3：要点分行、数字加粗标色，按先总后分、先流程后例外重排；v2.3.6：新增电影与电视剧添加全流程，共 16 条；v2.3.8：先搜包再补单集 + TTD 事件监视回写；v2.3.10：删除电影/电视剧两条文字规则（与顶部流程图重复，图为正式呈现），规则变回 14 条；电影流程图 Re0 口径 2.3.9 已修正，本次无需再改） ----
         rule_items = [
             ("监控与主动搜索",
-             ["监控只剩频道监控（推）：115 免费线和 Re0 积分线，频道一有新帖就推过来，不用轮询。",
+             ["监控只剩频道监控（推）：115 免费线和 Re0 线（免费直接转、付费按缺集解锁），频道一有新帖就推过来，不用轮询。",
               "主动搜索（拉）只有三种触发：新订阅添加时搜一次、手动点补搜、每周定时缺集搜索（每 **10080 分钟**一次）。",
               "推负责实时上新，拉负责补缺，分工明确。"],
              "mdi-access-point", "#f472b6"),
@@ -4057,11 +4120,12 @@ class MpTtdLink(_PluginBase):
               "停用/暂停的订阅也回写、也参与补齐——暂停只是不追新集，已有的缺集照样补。"],
              "mdi-sync", "#38bdf8"),
             ("Re0 监控解锁",
-             ["TTD 工具箱每 **5 分钟**拉取 Re0 频道新帖。",
-              "单条帖子不超过 TTD 侧设的积分阈值才考虑解锁，且必须同时通过四重“缺”判断：Emby 追更库里没有、MP 没订阅到、115 没转存、Re0 没转存过——四门全判缺才解锁。",
-              "绝不为洗版花积分（已有资源再好也不解锁）。",
-              "页面上显示的阈值是快照生成时从 TTD 读的，带 **5 分钟**缓存，可能滞后；真正解锁判断以 TTD 侧实时值为准。",
-              "与订阅共享每日上限（默认 **100 分**，以当前配置为准），超了当天不再解锁。"],
+             ["ttd-toolbox（MP-TTD联动工具箱）每 **5 分钟**拉取 Re0 频道新帖，gate（解锁门控）按固定顺序判断：",
+              "① 拉新帖提取链接 → ② 认剧（未订阅不认，P/R/S 都认）→ ③ 查积分是否免费。",
+              "④ 免费/0 分直接转存（不看状态/已有/下载转存中，同链接也转）。",
+              "⑤ 付费仅没资源+没下载+没转存中+最先到才解锁（P 不付费），绝不为洗版花积分。",
+              "⑥ 付费上限（单条/每日/积压）→ ⑦ 转存记账整理。单条阈值跟随 TTD 设置「REO 频道积分阈值」（TTD 设置项原名），每日与订阅共享上限（默认 **100 分**，以当前配置为准），超了当天不再解锁。",
+              "页面上显示的阈值是快照生成时从 TTD 读的，带 **5 分钟**缓存，可能滞后；真正解锁判断以 TTD 侧实时值为准。"],
              "mdi-radar", "#fbbf24"),
             ("积分红线",
              ["单集上限 **10 分**，超过 10 分的资源直接跳过不解锁。",
@@ -4070,7 +4134,7 @@ class MpTtdLink(_PluginBase):
               "今日剩余额度在候选表与状态区可见；余额和今日花费在 TTD 工具箱里看。"],
              "mdi-coins", "#fbbf24"),
             ("删除≠失败",
-             ["115 分享整理显示“已删除”多数是已入库成功：文件整理进媒体库后，115 网盘里的源文件被清理掉，系统记为“已删除”，其实是成功。",
+             ["115/分享整理显示“已删除”多数是已入库成功：文件整理进媒体库后，115 网盘里的源文件被清理掉，系统记为“已删除”，其实是成功。",
               "只有库里已有更好版本、洗版被刷下来的才是真删除，理由会显示在记录卡上（比如“保留现有版本，删除新文件：动态范围优先级(HDR10>SDR)”）。",
               "看到“已删除”先看理由，别当成失败。"],
              "mdi-check-circle-outline", "#34d399"),
@@ -4078,7 +4142,7 @@ class MpTtdLink(_PluginBase):
              ["来源拆两级显示：大类 / 具体来源。",
               "大类只有三种：115频道监控、主动订阅、MP-PT。",
               "具体来源：主动订阅取括号里的站点（Re0 / 观影 / SeedHub），115 频道监控取频道名，MP-PT 取 PT 站名；取不到时具体来源为空。",
-              "花积分的来源（如 Re0）标黄色，其余暗色。"],
+              "来源颜色定稿：Re0 金色、主动订阅蓝色，其余暗色；115/分享整理为最终状态，悬停显示最初来源。"],
              "mdi-tag", "#a78bfa"),
             ("自动扫库",
              ["开关在快捷配置（默认开）：全库纳入（含情色）**每月一轮**，完整扫完后下一次 = 完成 +**30 天**，首次开启即开始首轮。",
@@ -4201,7 +4265,7 @@ class MpTtdLink(_PluginBase):
         return [
             {
                 "nav_key": "main",
-                "title": "TTD 联动",
+                "title": "MP-TTD联动",
                 "icon": "mdi-link-variant",
                 "section": "subscribe",
                 "permission": "subscribe",
@@ -4218,7 +4282,7 @@ class MpTtdLink(_PluginBase):
         p = payload if isinstance(payload, dict) else {}
         # 白名单：详情页 5 项常用配置
         NUM_FIELDS = {
-            "max_sel_points": (1, 100, MAX_SEL_POINTS),
+            "max_sel_points": (1, 10, MAX_SEL_POINTS),
             "daily_points_cap": (1, 10000, DAILY_POINTS_CAP),
             "log_display_limit": (50, 2000, 1000),
             "ttd_search_timeout": (10, 600, 120),
@@ -4283,6 +4347,13 @@ class MpTtdLink(_PluginBase):
             _apply_after_save.append(
                 lambda val=_v: setattr(self, "_sync_toolbox", val))
             updated["sync_toolbox"] = _v
+        # integrated_notify（2.5.20 整合通知开关，布尔，点选即改立即生效）
+        if "integrated_notify" in p:
+            _v = _bool_field(p.get("integrated_notify"))
+            full["integrated_notify"] = _v
+            _apply_after_save.append(
+                lambda val=_v: setattr(self, "_integrated_notify", val))
+            updated["integrated_notify"] = _v
         # pack_text_fallback（布尔）
         if "pack_text_fallback" in p:
             _v = _bool_field(p.get("pack_text_fallback"))
@@ -4408,6 +4479,13 @@ class MpTtdLink(_PluginBase):
                 "methods": ["POST"],
                 "auth": "bear",
                 "summary": "测试 TgtoDrive 连接与令牌",
+            },
+            {
+                "path": "/test_integrated_notify",
+                "endpoint": self.api_test_integrated_notify,
+                "methods": ["POST"],
+                "auth": "bear",
+                "summary": "发送整合通知测试样例（下载/转存/新入库/洗版入库/整理失败共五条，标记测试）",
             },
             {
                 "path": "/search_missing",
@@ -5192,8 +5270,8 @@ class MpTtdLink(_PluginBase):
             parsed_port = urlparse(str(getattr(self, "_ttd_base", "") or "")).port
             if parsed_port:
                 port = int(parsed_port)
-        except Exception:
-            pass
+        except Exception as err:
+            logger.debug(f"MpTtdLink 工具箱同步派生端口失败，沿用默认端口: {err}")
         self._toolbox_sync_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         # 资源类型统一口径（哥哥定）：MP allowed_providers 多选为唯一源
         # （115/123/光鸭/磁力，未配置网盘置灰不可选但接口保留）；
@@ -5825,6 +5903,93 @@ class MpTtdLink(_PluginBase):
         if status == 0:
             return _done(False, "连接失败：MP 容器连不上 TTD，请检查地址（容器内请用 Docker 网关地址）")
         return _done(False, f"连接失败（HTTP {status}）")
+
+    def api_test_integrated_notify(self, payload: Dict[str, Any] = None) -> Dict[str, Any]:
+        """整合通知测试按钮：发五条标记【测试】的样例通知
+        （下载/转存/新入库/洗版入库/整理失败带按钮），走与正式
+        整合通知相同的 _notify 入口与入库分类开关，不写去重台账、
+        不触发整理。五条都带海报（取任一联动订阅的真实海报，
+        拿不到无图不编造），标题只出现一次（正文不重复标题/文件名）。"""
+        if not self._notify_enabled:
+            return self._api_resp(
+                False, "发送通知总开关未开，测试通知未发；请先打开总开关", {})
+        switches = getattr(self, "_notify_switches", None) or {}
+        if switches.get("ingest", True) is False:
+            return self._api_resp(
+                False, "入库（含洗版入库、整理失败）通知分类开关未开，测试通知未发；请先打开该开关", {})
+        now = datetime.now(_CST_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        samples = [
+            ("🎬《凡人修仙传》(2020) 开始下载【测试】",
+             "\n".join([
+                 "🕐 时间：%s" % now,
+                 "📺 季集：S01 E206",
+                 "🌐 站点：观众",
+                 "👥 小组：ADWeb",
+                 "🌟 质量：WEB-DL HDR 2160p AAC",
+                 "💾 大小（单集）：1.41GB",
+                 "📡 来源：MP·站点下载（主动订阅 · 观众）",
+                 "🪙 积分：0分",
+                 "📝 这是整合通知测试样例，不是真实下载。",
+             ]), None),
+            ("🎬《凡人修仙传》(2020) 新转存剧集【测试】",
+             "\n".join([
+                 "🕐 时间：%s" % now,
+                 "📺 季集：S01 E206",
+                 "👥 小组：ADWeb",
+                 "🌟 质量：WEB-DL HDR 2160p AAC",
+                 "💾 大小（单集）：1.41GB",
+                 "🪙 积分：0分",
+                 "📡 来源：TTD·115转存（主动订阅 · 观影）",
+                 "📝 这是整合通知测试样例，不是真实转存。",
+             ]), None),
+            ("🎬《凡人修仙传》(2020) 新入库剧集【测试】",
+             "\n".join([
+                 "🕐 时间：%s" % now,
+                 "📺 季集：S01 E205",
+                 "📁 分类：07-国漫",
+                 "👥 小组：ADWeb",
+                 "🌟 质量：WEB-DL HDR 2160p AAC",
+                 "💾 大小（单集）：1.41GB",
+                 "🪙 积分：0分",
+                 "⭐ 评分：8.6",
+                 "📚 类型：电视剧 · 动画",
+                 "📡 来源：MP·站点下载（主动订阅 · 观众）",
+                 "📝 这是整合通知测试样例，不是真实入库。",
+             ]), None),
+            ("🎬《你是我的眼》(2015) 🔄洗版入库【测试】",
+             "\n".join([
+                 "🕐 时间：%s" % now,
+                 "📺 季集：S01 E01-E32（共32集）",
+                 "📁 分类：国产剧",
+                 "👥 小组：HDSWEB",
+                 "🌟 质量：WEB-DL 2160p → WEB-DL HQ 2160p",
+                 "💾 大小（合计 32 集）：63.69GB → 72.80GB（单集平均 1.99GB → 2.28GB）",
+                 "🔄 洗版：高码提升：非高码 → 高码（HQ）",
+                 "🪙 积分：0分",
+                 "📚 类型：电视剧",
+                 "📡 来源：MP·站点下载（主动订阅 · 天空）",
+                 "📝 这是整合通知测试样例，不是真实入库。",
+             ]), None),
+            ("⚠️ 整理失败：测试文件 S01E01.mkv【测试】",
+             "\n".join([
+                 "📡 来源：TTD·115/分享整理",
+                 "❗ 原因：未识别（测试样例）",
+                 "🔁 已自动重试 3 次仍失败",
+                 "点「智能整理」自动识别重整；「手动编辑」回复 TMDB ID / 片名 / 新文件名；「忽略」不再提醒。",
+                 "📝 这是整合通知测试样例；按钮需开启整合通知后才响应，测试记录点「忽略」即可。",
+             ]), self._integrated_buttons("test-notify")),
+        ]
+        poster = self._integrated_test_poster()
+        sent = 0
+        for title, text, buttons in samples:
+            if self._notify(title, text, image=poster, category="ingest",
+                            buttons=buttons):
+                sent += 1
+        ok = sent == len(samples)
+        msg = ("已发送 %d 条整合通知测试样例（下载/转存/新入库/洗版入库/整理失败），请到通知渠道查看效果" % sent
+               if ok else "整合通知测试只发出 %d/%d 条，请查看 MP 日志" % (sent, len(samples)))
+        self._record_action_notice("整合通知测试", ok, msg)
+        return self._api_resp(ok, msg, {"sent": sent, "total": len(samples)})
 
     def api_search_missing(self, payload: Dict[str, Any] = None) -> Dict[str, Any]:
         payload = payload or {}
@@ -6654,6 +6819,7 @@ class MpTtdLink(_PluginBase):
                 "log_display_limit": rcfg("log_display_limit"),
                 "pack_text_fallback": rcfg("pack_text_fallback"),
                 "auto_wash_scan": bool(getattr(self, "_auto_wash_scan", True)),
+                "integrated_notify": bool(getattr(self, "_integrated_notify", False)),
                 "wash_exclude_iso": bool(getattr(self, "_wash_exclude_iso", True)),
                 "wash_exclude_bdmv": bool(getattr(self, "_wash_exclude_bdmv", True)),
                 "wash_exclude_strm_no_info": bool(
@@ -6731,8 +6897,8 @@ class MpTtdLink(_PluginBase):
             self._vl_notify_timer = threading.Timer(5.0, _fire)
             self._vl_notify_timer.daemon = True
             self._vl_notify_timer.start()
-        except Exception:
-            pass
+        except Exception as err:
+            logger.debug(f"MpTtdLink 通知虚拟服订阅同步调度失败（每小时定时兜底）: {err}")
 
     def _request_snapshot_refresh(self, reason: str) -> None:
         """2.4.40 事件触发快照重建：提交下载/整理完成/订阅变化/TTD 新动态后
@@ -7030,8 +7196,8 @@ class MpTtdLink(_PluginBase):
                             _rd = str(_tmdb_info.get("release_date") or "").strip()[:10]
                             if len(_rd) == 10 and _rd[4] == "-" and _rd[7] == "-":
                                 _release_date = _rd
-                    except Exception:
-                        pass
+                    except Exception as err:
+                        logger.debug(f"MpTtdLink 海报墙电影上映日期解析失败: {err}")
             poster_raw = getattr(sub, "poster", "") or ""
             poster = ""
             if poster_raw:
@@ -7324,14 +7490,19 @@ class MpTtdLink(_PluginBase):
                 if pts > 0:
                     today_points_spent += pts
                     eps_cov = ent.get("eps") or []
+                    try:
+                        ent_season = int(ent.get("season") or b.get("season") or 0)
+                    except (TypeError, ValueError):
+                        ent_season = 0
                     if eps_cov:
                         for ep_no in eps_cov:
                             try:
-                                candidates_paid_eps.add((b_title, int(ep_no)))
+                                candidates_paid_eps.add(
+                                    (b_title, ent_season, int(ep_no)))
                             except (TypeError, ValueError):
                                 continue
                     else:
-                        candidates_paid_eps.add((b_title, 0))
+                        candidates_paid_eps.add((b_title, ent_season, 0))
         sel_spent = self._selection_daily_spent()
         if isinstance(sel_spent, dict) and sel_spent.get("date") == today:
             sel_transfers = sel_spent.get("transfers")
@@ -7350,7 +7521,13 @@ class MpTtdLink(_PluginBase):
                         tr_ep = int(tr.get("episode") or 0)
                     except (TypeError, ValueError):
                         tr_ep = 0
-                    if (tr_title, tr_ep) in candidates_paid_eps:
+                    try:
+                        tr_season = int(tr.get("season") or 0)
+                    except (TypeError, ValueError):
+                        tr_season = 0
+                    # 去重键含季号：同名不同季同集号不互相误判已计。
+                    # 旧台账无 season 时 tr_season=0，仅与季号未知条目对账。
+                    if (tr_title, tr_season, tr_ep) in candidates_paid_eps:
                         continue
                     today_points_spent += tr_pts
             else:
@@ -8345,6 +8522,9 @@ class MpTtdLink(_PluginBase):
                     "size": _size,
                     # 2.4.89：下载完成时间（qB completion_on，epoch 秒；未下完为 0/-1）。
                     "completion_on": int(t.get("completion_on") or 0),
+                    # 2.5.22：qB 任务添加时间（added_on，epoch 秒），供同 hash
+                    # 旧记录提交时间对账（旧提交不认领后来重加的种子）。
+                    "added_on": int(t.get("added_on") or 0),
                 }
             return out
         except Exception as err:
@@ -8513,6 +8693,14 @@ class MpTtdLink(_PluginBase):
         org_key_empty: Dict[Tuple[str, str, str], str] = {}
         fail_by_hash: Dict[str, Tuple[str, str]] = {}
         fail_key_empty: Dict[Tuple[str, str, str], Tuple[str, str]] = {}
+        # 2.5.22 同 hash 旧记录纠正：整理/失败证据保留全量时间列表，
+        # 按 [本条提交, 下一次同 hash 重叠集提交) 窗口认领——旧行不能蹭
+        # 最新一次下载的整理/qB 证据挂下载中/新集（《你是我的眼》实例：
+        # 12-15 旧行与 12-18 洗版行同 hash，旧行曾挂下载中/新集）。
+        org_times_by_hash: Dict[str, List[str]] = {}
+        org_times_key_empty: Dict[Tuple[str, str, str], List[str]] = {}
+        fail_times_by_hash: Dict[str, List[Tuple[str, str]]] = {}
+        fail_times_key_empty: Dict[Tuple[str, str, str], List[Tuple[str, str]]] = {}
         fail_rows_raw: List[Any] = []
         # 体积映射：transferhistory 的 dest/src_fileitem 里有 size（字节）。
         # DownloadHistory 本身没有体积字段。只按 hash 取本条种子的体积；
@@ -8542,19 +8730,23 @@ class MpTtdLink(_PluginBase):
                 t_date = str(getattr(th, "date", None) or "").strip()
                 if getattr(th, "status", False):
                     if dh:
+                        org_times_by_hash.setdefault(dh, []).append(t_date)
                         if t_date > org_by_hash.get(dh, ""):
                             org_by_hash[dh] = t_date
                     elif t_name:
                         _k = (t_name, t_s, t_e)
+                        org_times_key_empty.setdefault(_k, []).append(t_date)
                         if t_date > org_key_empty.get(_k, ""):
                             org_key_empty[_k] = t_date
                 else:
                     errmsg = str(getattr(th, "errmsg", None) or "").strip() or "整理失败"
                     if dh:
+                        fail_times_by_hash.setdefault(dh, []).append((t_date, errmsg))
                         if t_date > fail_by_hash.get(dh, ("", ""))[0]:
                             fail_by_hash[dh] = (t_date, errmsg)
                     elif t_name:
                         _k = (t_name, t_s, t_e)
+                        fail_times_key_empty.setdefault(_k, []).append((t_date, errmsg))
                         if t_date > fail_key_empty.get(_k, ("", ""))[0]:
                             fail_key_empty[_k] = (t_date, errmsg)
                     fail_rows_raw.append(th)
@@ -8633,6 +8825,9 @@ class MpTtdLink(_PluginBase):
             _prior_ver.setdefault((_show_key, _s, _e), []).append({
                 "date": str(getattr(_r, "date", None) or "").strip(),
                 "torrent_name": str(getattr(_r, "torrent_name", None) or "").strip(),
+                # 2.5.19：副标题随身带，高码标记常只在副标题（如「高码率版本」），
+                # 洗版原因推导漏读会误标“大小提升”（《你是我的眼》实例）。
+                "torrent_description": str(getattr(_r, "torrent_description", None) or "").strip(),
                 "size": size_by_hash.get(_dh) or 0,
                 "episodes": _e,
                 "hash": _dh,
@@ -8643,7 +8838,15 @@ class MpTtdLink(_PluginBase):
                     (str(getattr(_r, "date", None) or "").strip(), max(_ep_nums)))
         for _k in _prior_ver:
             _prior_ver[_k].sort(key=lambda _v: _v["date"])
-        for x in dl_rows:
+        # 2.5.22 同 hash 只有最新一次（集数重叠）认领 qB/整理证据：
+        # _hash_stale[idx] = 下一次同 hash 重叠集提交时间（无则不在表内）。
+        _hash_stale = self._hash_stale_map([
+            {"hash": str(getattr(_r, "download_hash", None) or "").strip().lower(),
+             "date": str(getattr(_r, "date", None) or "").strip(),
+             "id": getattr(_r, "id", None),
+             "eps": self._episodes_to_set(getattr(_r, "episodes", None))}
+            for _r in dl_rows])
+        for _row_idx, x in enumerate(dl_rows):
             title = str(getattr(x, "title", None) or "").strip()
             if not title:
                 continue
@@ -8667,18 +8870,23 @@ class MpTtdLink(_PluginBase):
             # 整理失败）。状态在快照生成时现算，存量记录随重建一并回溯纠正，
             # 无落库状态需要迁移。
             _key = (title, seasons, episodes)
-            org_at = ""
-            if dhash and org_by_hash.get(dhash, "") >= date_raw:
-                org_at = org_by_hash[dhash]
-            if org_key_empty.get(_key, "") >= date_raw and org_key_empty.get(_key, "") > org_at:
-                org_at = org_key_empty[_key]
-            fail_at, fail_reason = "", ""
-            if dhash and fail_by_hash.get(dhash, ("", ""))[0] >= date_raw:
-                fail_at, fail_reason = fail_by_hash[dhash]
+            # 2.5.22 证据窗口 [提交, 下一次同 hash 重叠提交)：窗口外证据
+            # 属于后一次提交，本条不认领。
+            _next_submit = _hash_stale.get(_row_idx) or ""
+            _stale_hash = bool(_next_submit)
+            org_at = self._pick_window_time(
+                [(t, "") for t in (org_times_by_hash.get(dhash) or [])]
+                + [(t, "") for t in (org_times_key_empty.get(_key) or [])],
+                date_raw, _next_submit)[0]
+            fail_at, fail_reason = self._pick_window_time(
+                list(fail_times_by_hash.get(dhash) or [])
+                + list(fail_times_key_empty.get(_key) or []),
+                date_raw, _next_submit)
+            if fail_at and dhash and any(
+                    t == fail_at for t, _ in (fail_times_by_hash.get(dhash) or [])):
                 seen_fail_hashes.add(dhash)
-            _fk = fail_key_empty.get(_key, ("", ""))
-            if _fk[0] >= date_raw and _fk[0] > fail_at:
-                fail_at, fail_reason = _fk
+            if fail_at and any(
+                    t == fail_at for t, _ in (fail_times_key_empty.get(_key) or [])):
                 seen_fail_keys.add(_key)
             is_org = bool(org_at) and org_at >= fail_at
             is_fail = bool(fail_at) and fail_at > org_at
@@ -8709,13 +8917,25 @@ class MpTtdLink(_PluginBase):
                 _confirmed = isinstance(_note.get("confirmed_selection"), dict)
             _qb = _qb_of(dhash)  # 2.4.89：已整理也查 qB，取下载完成时间供时间悬浮
             _qb_size = int((_qb or {}).get("size") or 0)
+            # 2.5.22 提交时间对账：qB 任务 added_on 比本条提交晚 6 小时以上
+            # = 种子后来被删后重加，当前 qB 任务不属于本条提交（同 hash
+            # 只有最新一次认领）；过期行 qB 证据清零，不挂下载中/完成时间。
+            if _qb is not None and not _stale_hash:
+                _added_on = int(_qb.get("added_on") or 0)
+                _submit_dt = self._parse_time(date_raw)
+                if _added_on > 0 and _submit_dt is not None and \
+                        _added_on - _submit_dt.timestamp() > 6 * 3600:
+                    _stale_hash = True
+            if _stale_hash:
+                _qb = None
             wash_reason = ""
             if _sub_type == "upgrade" and not is_fail:
                 wash_reason = self._mp_wash_reason(
                     tname, date_raw,
                     size_by_hash.get(dhash) or _qb_size or 0,
                     # 同上：DownloadHistory 的 TMDB ID 在 media_id 列，不在 tmdbid
-                    episodes, getattr(x, "media_id", None) or tmdb_id, title, seasons, _prior_ver)
+                    episodes, getattr(x, "media_id", None) or tmdb_id, title, seasons, _prior_ver,
+                    str(getattr(x, "torrent_description", None) or "").strip())
             # 2.4.42 全部状态带理由（用户 16:36/16:40/16:41 定）：按实际证据
             # 分类，证据不足不乱猜。提交类型理由：upgrade=洗版原因（上）；
             # initial=新集/补缺（提交前同剧同季已有更高集下载过为补缺）；
@@ -8752,7 +8972,8 @@ class MpTtdLink(_PluginBase):
             if is_fail:
                 status_text = "整理失败"
                 reason = fail_reason
-            elif is_org or _note_source.startswith("MpTtdLink-TTD"):
+            elif is_org or (_note_source.startswith("MpTtdLink-TTD")
+                            and not _stale_hash):
                 # 2.5.17：TTD 转存+Emby 入库补的历史无 MP 整理记录，
                 # 按已入库显示，理由标注 TTD 来源。
                 if _sub_type == "upgrade":
@@ -8766,6 +8987,15 @@ class MpTtdLink(_PluginBase):
                               "TTD转存": "TTD转存入库",
                               "订阅下载": "订阅入库"}.get(_base_reason,
                                                            "整理入库")
+            elif _stale_hash:
+                # 2.5.22 同 hash 旧记录：窗口内无整理/失败证据、qB 当前
+                # 任务属于后一次提交，本条按下载失败/主动删除显示（暗色、
+                # 不算失败计数，与种子已不在 qB 同口径），不再蹭最新下载
+                # 挂下载中/新集。存量随快照重建自动纠正。
+                status_text = "下载失败"
+                reason = "主动删除（同一种子已重新提交）"
+                if wash_reason:
+                    reason += f" · {wash_reason}"
             elif _qb is not None and _qb_progress < 1 and _qb_state in (
                     "error", "missingFiles"):
                 # 还在 qB 但种子已报错/文件丢失：下载失败，理由下载错误
@@ -9058,6 +9288,7 @@ class MpTtdLink(_PluginBase):
                         "item_key": _spent_key,
                         "points": _spent_pts,
                         "eps": _ep_cov,
+                        "season": season,
                     })
             ep_season = self._resolve_episode_season(_cand or {}, ep)
             if ep_season is not None and ep_season != season:
@@ -9307,6 +9538,16 @@ class MpTtdLink(_PluginBase):
         except Exception as err:
             logger.debug(f"MpTtdLink DownloadAdded 解析失败（仍刷新快照）: {err}")
         self._request_snapshot_refresh("MP提交下载")
+        # 2.5.22 下载通知：整合开关开时后台发（保留自定义模板全字段 +
+        # 来源/洗版对比/积分 0/海报，去重防重复）；关时保持旧行为，
+        # MP 原生下载通知照常由 MP 渠道开关决定。
+        if getattr(self, "_integrated_notify", False):
+            try:
+                self._start_background(
+                    self._integrated_download_notify,
+                    getattr(event, "event_data", None))
+            except Exception as err:
+                logger.warning(f"MpTtdLink 整合通知下载通知启动失败: {err}")
 
     @eventmanager.register(getattr(EventType, "TransferFailed", "transfer.failed"))
     def _on_transfer_failed(self, event: Event) -> None:
@@ -11297,7 +11538,8 @@ class MpTtdLink(_PluginBase):
             except Exception as err:
                 if eff_pts > 0:
                     self._selection_settle_spent(ctx.get("spent"), eff_pts, 0,
-                                                 title, covers[0] if covers else 0)
+                                                 title, covers[0] if covers else 0,
+                                                 season)
                 if held:
                     self._hold_release(int(sid), write_eps, restore=True)
                 out["errors"].append(f"《{title}》{label}：TTD 转存出错（{err}）")
@@ -11306,7 +11548,8 @@ class MpTtdLink(_PluginBase):
             if not ok:
                 if eff_pts > 0:
                     self._selection_settle_spent(ctx.get("spent"), eff_pts, 0,
-                                                 title, covers[0] if covers else 0)
+                                                 title, covers[0] if covers else 0,
+                                                 season)
                 if held:
                     self._hold_release(int(sid), write_eps, restore=True)
                 out["errors"].append(f"《{title}》{label}：TTD 转存失败（HTTP {status}，资源失效）")
@@ -11315,10 +11558,12 @@ class MpTtdLink(_PluginBase):
             actual = MpTtdLink._transfer_actual_points(body, eff_pts)
             if eff_pts > 0:
                 self._selection_settle_spent(ctx.get("spent"), eff_pts, actual,
-                                             title, covers[0] if covers else 0)
+                                             title, covers[0] if covers else 0,
+                                             season)
             else:
                 self._selection_record_spent(ctx["spent"], actual, title,
-                                             covers[0] if covers else 0)
+                                             covers[0] if covers else 0,
+                                             season)
             if dedup_key:
                 ctx["transferred"].add(dedup_key)
             # 2.5.13：TTD 转存成功同样记下载事实，防 MP 订阅侧重复下载
@@ -16307,6 +16552,13 @@ class MpTtdLink(_PluginBase):
             logger.warning(f"MpTtdLink 增量整理拉取异常，本轮跳过 B 侧（1 小时轮询兜底）: {err}")
             inc = None
         if inc is not None:
+            # 2.5.20 整合通知：失败/未识别挂增量流新记录分类；无水位线
+            # 首轮（since_dt 为 None）跳过，绝不回溯历史存量。
+            if since_dt is not None and getattr(self, "_integrated_notify", False):
+                try:
+                    self._integrated_failure_scan(inc.get("records") or [])
+                except Exception as err:
+                    logger.warning(f"MpTtdLink 整合通知失败扫描异常: {err}")
             # 按订阅判定新记录：匹配规则与 _ttd_organized_records 一致（tmdb/季/status/
             # 来源/扩展名），只用 tmdb 归属、不用 keyword（全局拉取无 keyword，更精确）。
             sub_newest: Dict[str, Dict[str, Any]] = {}
@@ -16494,6 +16746,17 @@ class MpTtdLink(_PluginBase):
                         )
         except Exception as err:
             logger.debug(f"MpTtdLink 整理失败回收异常: {err}")
+        # 2.5.20 整合通知：到期自动重试 + 排队失败通知限量发送。
+        try:
+            self._integrated_failure_tick()
+        except Exception as err:
+            logger.debug(f"MpTtdLink 整合通知失败 tick 异常: {err}")
+        # 2.5.22 整合通知：转存增量监视（频道监控/主动/Re0，水位线
+        # 初始化不回溯历史；整合开关关时内部直接返回）。
+        try:
+            self._integrated_transfer_watch_once()
+        except Exception as err:
+            logger.debug(f"MpTtdLink 整合通知转存监视异常: {err}")
         # 2.5.13：115 分享扫描同路径冲突兜底告警（每小时至多一次）。
         self._share_scan_conflict_watch_once()
         return {"changed": changed, "error": ""}
@@ -17322,6 +17585,10 @@ class MpTtdLink(_PluginBase):
                        wash_reasons: Dict[int, str]) -> None:
         """TTD 入库通知汇总到 MP（v1.3.18，board id 60）：TTD 原有通知不动，
         只额外发一条 MP 通知。模板以 TTD 格式为基底，只加来源与洗版信息，无查看详情。"""
+        # 2.5.20：整合通知开时旧入库通知停发（真入库走新模板，防双发）；
+        # 洗版证据由 _confirm_one 另行存入台账。关时保持旧行为。
+        if getattr(self, "_integrated_notify", False):
+            return
         try:
             title = getattr(subscribe, "name", "") or ""
             year = getattr(subscribe, "year", None) or ""
@@ -17369,7 +17636,7 @@ class MpTtdLink(_PluginBase):
             is_wash = bool(wash_reasons)
             title_line = f"🎬 {title} ({year}) 🔄" if is_wash else f"🎬 {title} ({year}) 已入库"
             total_eps = sum(len(v) for v in eps_by_season.values())
-            lines = [title_line, f"📺 集数：{self._fmt_episode_list(eps_by_season)}",
+            lines = [f"📺 集数：{self._fmt_episode_list(eps_by_season)}",
                      f"📁 文件：{total_eps}个"]
             # 评分（TMDB vote_average）。
             rating = ""
@@ -17591,8 +17858,8 @@ class MpTtdLink(_PluginBase):
                         for ep in obtained:
                             merged[str(ep)] = 100
                         snapshot.episode_priority = merged
-                except Exception:
-                    pass
+                except Exception as err:
+                    logger.debug(f"MpTtdLink 完成标记合并 episode_priority 失败 {mp_sid}: {err}")
             mediainfo = self._mp_mediainfo_for_subscribe(subscribe)
             if mediainfo is None:
                 mediainfo = MediaInfo(
@@ -18142,6 +18409,14 @@ class MpTtdLink(_PluginBase):
                 self._save_data_safe("confirmed", confirmed)
         # v1.3.18：本轮有新写入即发一条入库通知（TTD 原有通知不动，只额外发 MP 通知）。
         if notify_eps:
+            if getattr(self, "_integrated_notify", False):
+                # 2.5.20：整合开时存洗版证据供 Emby 真入库事件判定，
+                # 旧 _notify_ingest 停发（函数内亦有守卫）。
+                try:
+                    self._integrated_note_wash_evidence(
+                        subscribe, notify_eps, notify_cands, notify_wash)
+                except Exception as err:
+                    logger.warning(f"MpTtdLink 整合通知洗版证据记录失败: {err}")
             self._notify_ingest(subscribe, notify_eps, notify_cands, notify_wash)
         # TTD 优先协调：释放已确认入库集占位，并触发 MP 重搜按最新 note 与优先级评估是否需升级下载。
         written_eps = sorted({ep_no for eps_list in notify_eps.values() for ep_no in eps_list})
@@ -18870,7 +19145,8 @@ class MpTtdLink(_PluginBase):
     def _mp_wash_reason(self, tname: str, date_raw: str, size_bytes: int,
 
                         episodes: str, tmdb_id: Any, title: str, seasons: str,
-                        prior_ver: Dict[Tuple[str, str, str], List[Dict[str, Any]]]) -> str:
+                        prior_ver: Dict[Tuple[str, str, str], List[Dict[str, Any]]],
+                        tdesc: str = "") -> str:
         """MP 洗版原因（2.4.20）：在 prior_ver 里找被替换的旧版，拼好新旧画质 dict 后
         交 _wash_reason_from_keys 按规则组维度逐项比，返回起决定作用的那一维。
         找不到被替换的旧版 → “按规则组判定为更优版本（无旧版可比）”。原因一集一行。"""
@@ -18885,6 +19161,13 @@ class MpTtdLink(_PluginBase):
             return MpTtdLink._wash_reason_from_keys({}, None)
         new_q = MpTtdLink._parse_title_quality(tname)
         old_q = MpTtdLink._parse_title_quality(old.get("torrent_name") or "")
+        # 2.5.19：高码标记常只在副标题（torrent_description，如「[高码率版本]」），
+        # 标题里没有；只补高码维，不拿副标题解析片源/分辨率/动态范围，
+        # 避免副标题里顺带提及的其他规格污染其余维度。
+        if MpTtdLink._high_bitrate(tdesc):
+            new_q["high_bitrate"] = True
+        if MpTtdLink._high_bitrate(old.get("torrent_description") or ""):
+            old_q["high_bitrate"] = True
         new_d = dict(new_q)
         new_d["size_bytes"] = int(size_bytes or 0) or None
         new_d["ep_count"] = self._epc_of_eps(episodes)
@@ -19712,7 +19995,8 @@ class MpTtdLink(_PluginBase):
 
     def _selection_settle_spent(self, spent: Optional[Dict[str, Any]],
                                 reserved: int, actual: int,
-                                title: str, ep: int) -> bool:
+                                title: str, ep: int,
+                                season: int = 0) -> bool:
         """2.4.87 预留结算：锁内重读最新，按实际积分修正预留差额并记
         明细。保存失败显性记 error 并保留内存 total（本进程上限仍生效）。"""
         with self._spent_lock:
@@ -19729,6 +20013,7 @@ class MpTtdLink(_PluginBase):
                                   + int(actual or 0) - int(reserved or 0))
             transfers = list(latest.get("transfers") or [])
             transfers.append({"title": title, "episode": ep,
+                              "season": int(season or 0),
                               "points": int(actual or 0),
                               "time": datetime.now().strftime("%H:%M:%S")})
             latest["transfers"] = transfers[-500:]
@@ -19739,10 +20024,10 @@ class MpTtdLink(_PluginBase):
             self._spent_sync(spent, latest)
             return ok
 
-    def _selection_record_spent(self, spent: Dict[str, Any], points: int, title: str, ep: int) -> bool:
+    def _selection_record_spent(self, spent: Dict[str, Any], points: int, title: str, ep: int, season: int = 0) -> bool:
         """2.4.87：锁内 strict 重读最新台账累加保存，不再整表覆盖并发
         记账；读/保存失败显性返回 False（免费转存记 0 分也走此路）。"""
-        return self._selection_settle_spent(spent, 0, points, title, ep)
+        return self._selection_settle_spent(spent, 0, points, title, ep, season)
 
     def _record_selection_decision(self, title: str, season: int, eps: List[int],
                                    decision: str, reason: str, points: int) -> None:
@@ -19902,13 +20187,13 @@ class MpTtdLink(_PluginBase):
                 "POST", "/api/media/resources/transfer", json=payload, timeout=rcfg('ttd_search_timeout'))
         except Exception:
             if eff_pts > 0:
-                self._selection_settle_spent(spent, eff_pts, 0, title, ep)
+                self._selection_settle_spent(spent, eff_pts, 0, title, ep, season or 0)
             if held:
                 self._hold_release(mp_sid, write_eps, restore=True)
             raise
         if not ok:
             if eff_pts > 0:
-                self._selection_settle_spent(spent, eff_pts, 0, title, ep)
+                self._selection_settle_spent(spent, eff_pts, 0, title, ep, season or 0)
             if held:
                 self._hold_release(mp_sid, write_eps, restore=True)
             logger.error(f"MpTtdLink 选片执行《{title}》E{ep} 转存失败（HTTP {status}）")
@@ -19918,9 +20203,9 @@ class MpTtdLink(_PluginBase):
         if actual_pts != eff_pts:
             logger.info(f"MpTtdLink 选片执行《{title}》E{ep} 转存积分按 TTD 响应记账：预估 {eff_pts} → 实际 {actual_pts} 分")
         if eff_pts > 0:
-            self._selection_settle_spent(spent, eff_pts, actual_pts, title, ep)
+            self._selection_settle_spent(spent, eff_pts, actual_pts, title, ep, season or 0)
         else:
-            self._selection_record_spent(spent, actual_pts, title, ep)
+            self._selection_record_spent(spent, actual_pts, title, ep, season or 0)
         dec_season = ep_obj.get("season_num")
         if dec_season is None:
             dec_season = season
@@ -21986,8 +22271,8 @@ class MpTtdLink(_PluginBase):
                         cache = {}
                         self._movie_emby_items = cache
                     cache[int(tmdb_id)] = item
-                except Exception:
-                    pass
+                except Exception as err:
+                    logger.debug(f"MpTtdLink 电影 Emby 条目缓存写入失败 tmdb={tmdb_id}: {err}")
                 return True
         return False
 
@@ -23291,6 +23576,2881 @@ class MpTtdLink(_PluginBase):
         except Exception as err:
             return {"enabled": bool(getattr(self, "_ledger_enabled", True)), "error": str(err)}
 
+    # ---------------- 2.5.20 整合通知（哥哥批准） ----------------
+    # 开关 integrated_notify 默认关：关时保持旧行为（MediaServerMsg 新入库 +
+    # MP 整理入库 + 本插件旧 _notify_ingest 各发各的）；开时本插件接管真入库
+    # 通知——只认 Emby WebhookMessage library.new（真入库），按 item_path
+    # 分流：本地 /media 发 MP·站点下载，115 网盘整理实文件发
+    # TTD·115网盘整理，午夜目录发午夜转移，分享整理全部跳过，同一集多
+    # 版本只发第一条（去重台账 integrated_notify_ledger，含版本快照供
+    # 下次洗版对比）；洗版只认判定证据（MP submission_type=upgrade /
+    # TTD replace / 回写 wash 集），不凭画质变好猜。未识别/整理失败挂
+    # 整理监视增量流（水位线为界不回溯存量）：可自动重试类智能整理
+    # （上限 3 次退避，成功静默走入库通知），正常未识别只计数，仍失败/
+    # 需人工类发带按钮通知（智能整理/手动编辑/忽略）。
+    # 2.5.22 扩围（哥哥批准五项）：①下载通知 DownloadAdded（自定义模板
+    # 全字段+来源区分主动/手动/洗版+洗版对比理由+积分0+海报+去重，
+    # 关时不发保持旧行为）；②转存通知（频道监控 transfer-history +
+    # 候选主动/Re0 + 事件触发未联动订阅，水位线初始化不回溯历史，
+    # 积分同链接只计一次；TTD 自有 bot 仍照发、与整合通知并存）；
+    # ③海报补齐测试三条/下载/转存/入库/失败；④标题只出现一次
+    # （_notify 中央去重 + 各调用方正文去标题行）；⑤同 hash 旧记录
+    # 只认最新一次提交证据，旧行改下载失败/主动删除、存量自动纠正。
+
+    @staticmethod
+    def _integrated_classify_path(path: Any) -> Tuple[str, str]:
+        """Emby item_path → (类别, 跳过原因)。类别 mp_local / ttd115 /
+        midnight / share / unknown。路径口径实查：Emby 挂载 /media 本地、
+        /media-115-CD2 115 网盘（01-影视-115网盘 整理实文件、
+        168-绿联云-NAS备份 午夜）、/media-115-strm 分享 STRM。"""
+        p = str(path or "").replace("\\", "/")
+        if not p:
+            return ("unknown", "无路径")
+        if "/media-115-strm/" in p or "分享影视库" in p:
+            return ("share", "分享整理跳过")
+        if "168-绿联云-NAS备份" in p:
+            return ("midnight", "")
+        if "/media-115-CD2/01-影视-115网盘/" in p:
+            return ("ttd115", "")
+        if p.startswith("/media/"):
+            return ("mp_local", "")
+        if "/media-115-CD2/" in p:
+            # CD2 其它目录（如最近接收）不是整理入库落点，不发不猜。
+            return ("unknown", "115 非整理目录跳过")
+        return ("unknown", "未知路径跳过")
+
+    @staticmethod
+    def _integrated_sanitize(text: Any, limit: int = 300) -> str:
+        """通知文本清洗：链接一律隐藏（media_probe_error 含签名直链，
+        绝不进通知；其它 message 里的链接同样不带），截断防超长。"""
+        s = re.sub(r"https?://\S+", "[链接已隐藏]", str(text or ""))
+        s = re.sub(r"\s+", " ", s).strip()
+        return s[:limit]
+
+    @staticmethod
+    def _integrated_key(kind: str, tmdb_id: Any, title: str,
+                        season: Any, episode: Any) -> str:
+        ident = str(tmdb_id or "").strip() or re.sub(
+            r"\s+", "", str(title or "").strip().lower())
+        try:
+            s_no = int(season or 0)
+        except (TypeError, ValueError):
+            s_no = 0
+        try:
+            e_no = int(episode or 0)
+        except (TypeError, ValueError):
+            e_no = 0
+        return "%s:%s:%d:%d" % (kind or "tv", ident, s_no, e_no)
+
+    @staticmethod
+    def _integrated_fingerprint(path: str, quality: str, size: str) -> str:
+        raw = "%s|%s|%s" % (str(path or ""), str(quality or ""),
+                            str(size or ""))
+        return hashlib.md5(raw.encode("utf-8", "ignore")).hexdigest()[:16]
+
+    def _integrated_ledger_load(self) -> Dict[str, Any]:
+        data = self._load_data(INTEGRATED_LEDGER_KEY, {})
+        if not isinstance(data, dict):
+            data = {}
+        if not isinstance(data.get("items"), dict):
+            data["items"] = {}
+        if not isinstance(data.get("wash_evidence"), dict):
+            data["wash_evidence"] = {}
+        return data
+
+    def _integrated_ledger_save(self, data: Dict[str, Any]) -> None:
+        # 台账封顶：只留最近 INTEGRATED_LEDGER_KEEP 条版本快照，
+        # wash_evidence 只留 7 天内，避免 plugindata 无限膨胀。
+        try:
+            items = data.get("items") or {}
+            if len(items) > INTEGRATED_LEDGER_KEEP:
+                ordered = sorted(
+                    items.items(),
+                    key=lambda kv: str((kv[1] or {}).get("last_sent_at") or ""))
+                data["items"] = dict(ordered[-INTEGRATED_LEDGER_KEEP:])
+            cutoff = (datetime.now(_CST_TZ) - timedelta(days=7)).isoformat(
+                timespec="seconds")
+            evidence = data.get("wash_evidence") or {}
+            data["wash_evidence"] = {
+                k: v for k, v in evidence.items()
+                if isinstance(v, dict) and str(v.get("at") or "") >= cutoff}
+            data["updated"] = datetime.now(_CST_TZ).isoformat(timespec="seconds")
+        except Exception as err:
+            logger.debug(f"MpTtdLink 整合通知台账修剪失败（照常保存）: {err}")
+        self._save_data_safe(INTEGRATED_LEDGER_KEY, data)
+
+    def _integrated_record_skip(self, key: str, reason: str, path: str) -> None:
+        """跳过也记台账（原因/路径/时间），同集后续版本可追溯。"""
+        try:
+            with self._integrated_lock:
+                data = self._integrated_ledger_load()
+                item = data["items"].get(key)
+                if not isinstance(item, dict):
+                    item = {"key": key, "skipped": []}
+                    data["items"][key] = item
+                skipped = item.get("skipped")
+                if not isinstance(skipped, list):
+                    skipped = []
+                skipped.append({
+                    "reason": reason, "path": str(path or "")[:300],
+                    "at": datetime.now(_CST_TZ).isoformat(timespec="seconds")})
+                item["skipped"] = skipped[-10:]
+                self._integrated_ledger_save(data)
+        except Exception as err:
+            logger.warning(f"MpTtdLink 整合通知跳过记录保存失败: {err}")
+
+    @eventmanager.register(getattr(EventType, "WebhookMessage", "webhook.message"))
+    def _on_webhook_message(self, event: Event) -> None:
+        """真入库事件入口：只处理 library.new / ItemAdded，其余忽略。
+        整合开关关时完全不动作（旧通知照常）。"""
+        if not self._enabled or not getattr(self, "_integrated_notify", False):
+            return
+        try:
+            info = self._integrated_event_info(getattr(event, "event_data", None))
+            if info is None:
+                return
+            self._start_background(self._integrated_ingest_event, info)
+        except Exception as err:
+            logger.warning(f"MpTtdLink 整合通知 Webhook 处理失败: {err}")
+
+    @staticmethod
+    def _integrated_event_info(data: Any) -> Optional[Dict[str, Any]]:
+        """WebhookEventInfo（对象或 dict）→ 归一化 dict；非新入库返回 None。"""
+        if data is None:
+            return None
+        event_name = str(_ev_get(data, "event") or "").strip()
+        if event_name not in ("library.new", "ItemAdded"):
+            return None
+        json_object = _ev_get(data, "json_object") or {}
+        if not isinstance(json_object, dict):
+            json_object = {}
+        item = json_object.get("Item") or {}
+        if not isinstance(item, dict):
+            item = {}
+        item_type = str(_ev_get(data, "item_type") or "").strip()
+        media_type = str(_ev_get(data, "media_type")
+                         or item.get("Type") or "").strip()
+        path = str(_ev_get(data, "item_path") or item.get("Path") or "")
+        # 只认单集/电影条目；Series/Season 容器事件不发（集事件会逐个来）。
+        if media_type in ("Series", "Season"):
+            return None
+        if media_type == "Episode" or item_type == "TV":
+            kind = "tv"
+        elif media_type == "Movie" or item_type == "MOV":
+            kind = "movie"
+        elif re.search(r"\bS\d{1,2}E\d{1,4}\b", path, re.I):
+            kind = "tv"
+        else:
+            kind = "movie"
+        season = _ev_get(data, "season_id")
+        episode = _ev_get(data, "episode_id")
+        if season is None:
+            season = item.get("ParentIndexNumber")
+        if episode is None:
+            episode = item.get("IndexNumber")
+        if kind == "tv" and (season is None or episode is None):
+            m = re.search(r"\bS(\d{1,2})E(\d{1,4})\b", path, re.I)
+            if m:
+                season = season if season is not None else int(m.group(1))
+                episode = episode if episode is not None else int(m.group(2))
+        try:
+            season = int(season) if season is not None else None
+        except (TypeError, ValueError):
+            season = None
+        try:
+            episode = int(episode) if episode is not None else None
+        except (TypeError, ValueError):
+            episode = None
+        tmdb_id = None
+        media_source = str(_ev_get(data, "media_source") or "")
+        media_id = _ev_get(data, "media_id")
+        if media_id and ("tmdb" in media_source.lower()
+                         or media_source == ""):
+            try:
+                tmdb_id = int(media_id)
+            except (TypeError, ValueError):
+                tmdb_id = None
+        if tmdb_id is None:
+            raw_tmdb = _ev_get(data, "tmdb_id")
+            try:
+                tmdb_id = int(raw_tmdb) if raw_tmdb else None
+            except (TypeError, ValueError):
+                tmdb_id = None
+        if tmdb_id is None:
+            provider_ids = item.get("ProviderIds") or {}
+            if isinstance(provider_ids, dict):
+                for pk in ("Tmdb", "tmdb", "TMDB"):
+                    if provider_ids.get(pk):
+                        try:
+                            tmdb_id = int(provider_ids[pk])
+                        except (TypeError, ValueError):
+                            tmdb_id = None
+                        break
+        if tmdb_id is None and path:
+            m = re.search(r"tmdb[-=](\d+)", path, re.I)
+            if m:
+                tmdb_id = int(m.group(1))
+        title = str(item.get("SeriesName") or "").strip()
+        ep_name = ""
+        if kind == "tv":
+            ep_name = str(item.get("Name") or "").strip()
+            if not title:
+                raw_name = str(_ev_get(data, "item_name") or "").strip()
+                title = re.split(r"\s+S\d{1,2}E\d{1,4}\b", raw_name)[0].strip()
+        else:
+            title = str(item.get("Name") or "").strip()
+            if not title:
+                raw_name = str(_ev_get(data, "item_name") or "").strip()
+                title = re.sub(r"\s*\(\d{4}\)\s*$", "", raw_name).strip()
+        year = item.get("ProductionYear")
+        if year is None and path:
+            m = re.search(r"\((\d{4})\)", path)
+            year = int(m.group(1)) if m else None
+        genres = item.get("Genres") or []
+        if not isinstance(genres, list):
+            genres = []
+        size_bytes = None
+        media_sources = item.get("MediaSources") or []
+        if isinstance(media_sources, list) and media_sources:
+            first = media_sources[0]
+            if isinstance(first, dict) and first.get("Size"):
+                try:
+                    size_bytes = int(first["Size"])
+                except (TypeError, ValueError):
+                    size_bytes = None
+        return {
+            "event": event_name,
+            "server_name": str(_ev_get(data, "server_name") or ""),
+            "kind": kind,
+            "title": title,
+            "ep_name": ep_name,
+            "year": year,
+            "season": season,
+            "episode": episode,
+            "tmdb_id": tmdb_id,
+            "path": path,
+            "overview": str(_ev_get(data, "overview")
+                            or item.get("Overview") or ""),
+            "rating": item.get("CommunityRating"),
+            "genres": [str(g) for g in genres if str(g).strip()],
+            "size_bytes": size_bytes,
+            "at": datetime.now(_CST_TZ).isoformat(timespec="seconds"),
+        }
+
+    def _integrated_ingest_event(self, info: Dict[str, Any]) -> None:
+        """单条真入库事件：分流 → 去重初筛 → 进 15 秒聚合窗口。"""
+        try:
+            path_kind, skip_reason = self._integrated_classify_path(
+                info.get("path"))
+            key = self._integrated_key(
+                info.get("kind") or "tv", info.get("tmdb_id"),
+                info.get("title") or "", info.get("season"),
+                info.get("episode"))
+            info["key"] = key
+            info["path_kind"] = path_kind
+            if path_kind in ("share", "unknown"):
+                logger.info(
+                    f"MpTtdLink 整合通知跳过《{info.get('title')}》"
+                    f"S{info.get('season')}E{info.get('episode')}：{skip_reason}")
+                self._integrated_record_skip(key, skip_reason,
+                                             info.get("path") or "")
+                return
+            # 同路径同版本重复事件（Emby 重扫）直接跳过；不同版本先入
+            # 聚合窗口，flush 时结合洗版证据判定发洗版还是多版本跳过。
+            with self._integrated_lock:
+                ledger = self._integrated_ledger_load()
+                prev = ledger["items"].get(key)
+            if isinstance(prev, dict) and prev.get("path") \
+                    and prev.get("path") == info.get("path") \
+                    and prev.get("sent"):
+                logger.info(f"MpTtdLink 整合通知跳过重复事件 {key}（同路径已发）")
+                self._integrated_record_skip(key, "重复事件（同路径已发）",
+                                             info.get("path") or "")
+                return
+            agg_key = (info.get("kind"), str(info.get("tmdb_id") or info.get("title")),
+                       info.get("season"), path_kind)
+            with self._integrated_lock:
+                pending = getattr(self, "_integrated_pending", None)
+                if not isinstance(pending, dict):
+                    pending = {}
+                    self._integrated_pending = pending
+                bucket = pending.get(agg_key)
+                if bucket is None:
+                    bucket = {"items": [], "timer": None}
+                    pending[agg_key] = bucket
+                    timer = threading.Timer(
+                        INTEGRATED_AGGREGATE_SECONDS,
+                        self._integrated_flush, args=(agg_key,))
+                    timer.daemon = True
+                    bucket["timer"] = timer
+                    timer.start()
+                # 同集同路径在窗口内重复到达只留一条。
+                if not any(it.get("key") == key
+                           and it.get("path") == info.get("path")
+                           for it in bucket["items"]):
+                    bucket["items"].append(info)
+        except Exception as err:
+            logger.warning(f"MpTtdLink 整合通知事件处理失败: {err}")
+
+    def _integrated_flush(self, agg_key: tuple) -> None:
+        """聚合窗口到期：富集字段 → 洗版/去重判定 → 发一条合并通知。"""
+        with self._integrated_lock:
+            pending = getattr(self, "_integrated_pending", {}) or {}
+            bucket = pending.pop(agg_key, None)
+        if not bucket or not bucket.get("items"):
+            return
+        items = sorted(bucket["items"],
+                       key=lambda it: (it.get("episode") or 0))
+        try:
+            self._integrated_send_batch(items)
+        except Exception as err:
+            logger.warning(f"MpTtdLink 整合通知发送失败: {err}")
+
+    def _integrated_flush_all(self) -> None:
+        """立即刷出全部聚合窗口（测试/停机前用）。"""
+        with self._integrated_lock:
+            keys = list((getattr(self, "_integrated_pending", {}) or {}).keys())
+            for k in keys:
+                bucket = (self._integrated_pending or {}).get(k) or {}
+                timer = bucket.get("timer")
+                if timer is not None:
+                    timer.cancel()
+        for k in keys:
+            self._integrated_flush(k)
+
+    def _integrated_link_for_tmdb(self, tmdb_id: Any) -> Tuple[Optional[int], Dict[str, Any]]:
+        """links 按 tmdb 反查 sid / ttd_id。"""
+        if not tmdb_id:
+            return (None, {})
+        try:
+            links = self._load_links()
+        except Exception as err:
+            logger.debug(f"MpTtdLink 整合通知读 links 失败: {err}")
+            return (None, {})
+        for k, link in (links or {}).items():
+            try:
+                if int((link or {}).get("tmdb_id") or 0) == int(tmdb_id):
+                    return (int(k), link or {})
+            except (TypeError, ValueError):
+                continue
+        return (None, {})
+
+    def _downloadhistory_latest(self, tmdb_id: int, season: int,
+                                cache: Any = None) -> Dict[int, Dict[str, Any]]:
+        """MP 下载历史按集取最新一条（含 submission_type / 来源 / 站点），
+        供整合通知判主动订阅/手动/洗版。查不到返回 {}，不报错。"""
+        cache_key = (int(tmdb_id), int(season))
+        if isinstance(cache, dict) and cache_key in cache:
+            return cache[cache_key]
+        out: Dict[int, Dict[str, Any]] = {}
+        try:
+            from app.db.oper.downloadhistory import DownloadHistoryOper
+            from app.schemas.query import DownloadHistoryFilter, QueryPageRequest
+            _filt_kw = {"media_source": "themoviedb",
+                        "media_id": str(tmdb_id)}
+            if int(season) > 0:
+                _filt_kw["seasons"] = "S%02d" % int(season)
+            filt = DownloadHistoryFilter(**_filt_kw)
+            records, _total = DownloadHistoryOper().query(
+                filt, QueryPageRequest(page=1, count=DOWNLOAD_HISTORY_PAGE))
+        except Exception as err:
+            logger.debug(f"MpTtdLink 整合通知下载历史查询失败: {err}")
+            records = []
+        for rec in records or []:
+            note = getattr(rec, "note", None)
+            if isinstance(note, str) and note.strip():
+                try:
+                    note = json.loads(note)
+                except (TypeError, ValueError):
+                    note = None
+            if not isinstance(note, dict):
+                note = {}
+            sub_dl = note.get("subscription_download") or {}
+            if not isinstance(sub_dl, dict):
+                sub_dl = {}
+            entry = {
+                "torrent_name": str(getattr(rec, "torrent_name", None) or ""),
+                "site": str(getattr(rec, "torrent_site", None) or ""),
+                "submission_type": str(
+                    sub_dl.get("submission_type") or "").strip().lower(),
+                "note_source": str(note.get("source") or "").strip(),
+                "date": str(getattr(rec, "date", None) or ""),
+            }
+            eps = self._episodes_to_set(getattr(rec, "episodes", None))
+            if not eps and int(season) == 0:
+                eps = {0}
+            for ep in eps:
+                cur = out.get(int(ep))
+                if cur is None or entry["date"] >= cur.get("date", ""):
+                    out[int(ep)] = entry
+        if isinstance(cache, dict):
+            cache[cache_key] = out
+        return out
+
+    def _integrated_enrich(self, items: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """批量富集：订阅/候选/整理记录/下载历史/TMDB，一次查齐。
+        关联不到的字段留空，绝不猜。"""
+        first = items[0]
+        kind = first.get("kind") or "tv"
+        tmdb_id = first.get("tmdb_id")
+        season = first.get("season")
+        title = first.get("title") or ""
+        sid, link = self._integrated_link_for_tmdb(tmdb_id)
+        subscribe = self._get_subscribe(sid) if sid else None
+        if subscribe is not None:
+            title = getattr(subscribe, "name", "") or title
+            if not first.get("year"):
+                first["year"] = getattr(subscribe, "year", None)
+        cand_by_ep: Dict[int, Dict[str, Any]] = {}
+        ttd_id = (link or {}).get("ttd_id")
+        if ttd_id and kind == "tv" and season is not None:
+            try:
+                cand_by_ep = self._transferred_episodes(
+                    self._ttd_candidates(ttd_id), int(season)) or {}
+            except Exception as err:
+                logger.debug(f"MpTtdLink 整合通知候选查询失败: {err}")
+        org_by_ep: Dict[int, Dict[str, Any]] = {}
+        if tmdb_id and kind == "tv" and season is not None and title:
+            try:
+                for rec in self._ttd_organized_records(
+                        int(tmdb_id), int(season), title):
+                    try:
+                        ep_no = int(rec.get("episode_num"))
+                    except (TypeError, ValueError):
+                        continue
+                    cur = org_by_ep.get(ep_no)
+                    rec_at = str(rec.get("event_time")
+                                 or rec.get("created_at") or "")
+                    if cur is None or rec_at >= str(
+                            cur.get("event_time") or cur.get("created_at") or ""):
+                        org_by_ep[ep_no] = rec
+            except Exception as err:
+                logger.debug(f"MpTtdLink 整合通知整理记录查询失败: {err}")
+        dl_by_ep: Dict[int, Dict[str, Any]] = {}
+        if tmdb_id:
+            dl_by_ep = self._downloadhistory_latest(
+                int(tmdb_id), int(season or 0))
+        tmdb_dict = None
+        if tmdb_id:
+            try:
+                tmdb_dict = self._tmdb_raw_info(int(tmdb_id), kind)
+            except Exception as err:
+                logger.debug(f"MpTtdLink 整合通知 TMDB 查询失败: {err}")
+        return {
+            "sid": sid, "link": link, "subscribe": subscribe,
+            "title": title, "cand_by_ep": cand_by_ep,
+            "org_by_ep": org_by_ep, "dl_by_ep": dl_by_ep,
+            "tmdb_dict": tmdb_dict if isinstance(tmdb_dict, dict) else None,
+        }
+
+    @staticmethod
+    def _integrated_quality_text(info: Dict[str, Any],
+                                 cand: Dict[str, Any],
+                                 org_rec: Dict[str, Any]) -> str:
+        """质量行：候选优先，其次整理文件名/入库路径解析。"""
+        if cand:
+            text = MpTtdLink._fmt_quality(cand)
+            if text and text != "—":
+                if cand.get("high_bitrate") and "HQ" not in text:
+                    text = text + " HQ"
+                return text
+        for name in ((org_rec or {}).get("file_name"),
+                     str(info.get("path") or "").rsplit("/", 1)[-1]):
+            if not name:
+                continue
+            parsed = MpTtdLink._parse_title_quality(name)
+            pieces = []
+            if parsed.get("quality"):
+                pieces.append(str(parsed["quality"]))
+            if parsed.get("rank"):
+                pieces.append("%dp" % int(parsed["rank"]))
+            if parsed.get("dolby_vision"):
+                pieces.append("DV")
+            dyn = int(parsed.get("dyn_tier") or 0)
+            if dyn >= 5:
+                pieces.append("HDR10+")
+            elif dyn >= 4:
+                pieces.append("HDR Vivid")
+            elif dyn >= 3:
+                pieces.append("HDR10")
+            elif dyn >= 2:
+                pieces.append("HDR")
+            if parsed.get("high_bitrate"):
+                pieces.append("HQ")
+            if pieces:
+                return " ".join(pieces)
+        return ""
+
+    @staticmethod
+    def _integrated_size_text(info: Dict[str, Any], cand: Dict[str, Any],
+                              org_rec: Dict[str, Any]) -> str:
+        if cand and str(cand.get("size") or "").strip():
+            return str(cand["size"]).strip()
+        if info.get("size_bytes"):
+            return MpTtdLink._fmt_size(info["size_bytes"])
+        for name in ((org_rec or {}).get("file_name"),
+                     str(info.get("path") or "").rsplit("/", 1)[-1]):
+            size = MpTtdLink._size_from_title(name)
+            if size:
+                return MpTtdLink._fmt_size(size)
+        return ""
+
+    @staticmethod
+    def _integrated_size_line(new_size: str, ep_count: int,
+                              old_size: str = "",
+                              old_ep_count: int = 1) -> str:
+        """大小行口径标注：多集写合计+单集平均；洗版对比同口径
+        （集数不同时比单集平均，绝不拿合计比单集误导）。"""
+        new_bytes = MpTtdLink._parse_size(new_size)
+        old_bytes = MpTtdLink._parse_size(old_size) if old_size else 0
+        n = max(1, int(ep_count or 1))
+        on = max(1, int(old_ep_count or 1))
+        if old_bytes and new_bytes and old_size != new_size:
+            if n == on:
+                scope = "合计 %d 集" % n if n > 1 else "单集"
+                return "💾 大小（%s）：%s → %s" % (scope, old_size, new_size)
+            return ("💾 大小（单集平均）：%s → %s（新版合计 %d 集 %s）"
+                    % (MpTtdLink._fmt_size(old_bytes // on),
+                       MpTtdLink._fmt_size(new_bytes // n), n, new_size))
+        if n > 1 and new_bytes:
+            return ("💾 大小（合计 %d 集）：%s（单集平均 %s）"
+                    % (n, new_size, MpTtdLink._fmt_size(new_bytes // n)))
+        return "💾 大小：%s" % new_size
+
+    @staticmethod
+    def _integrated_group_text(info: Dict[str, Any], cand: Dict[str, Any],
+                               dl: Dict[str, Any]) -> str:
+        group = str((cand or {}).get("release_group") or "").strip()
+        if group:
+            return group
+        for name in (str(info.get("path") or "").rsplit("/", 1)[-1],
+                     str((dl or {}).get("torrent_name") or "")):
+            m = re.search(r"-([A-Za-z][A-Za-z0-9]{1,20})(?:\.[A-Za-z0-9]{2,5})?$",
+                          str(name or "").strip())
+            if m and m.group(1).lower() not in (
+                    "dl", "rip", "265", "264", "bit", "fps"):
+                return m.group(1)
+        return ""
+
+    @staticmethod
+    def _integrated_source_label(info: Dict[str, Any], cand: Dict[str, Any],
+                                 org_rec: Dict[str, Any],
+                                 dl: Dict[str, Any], sid: Any) -> str:
+        path_kind = info.get("path_kind")
+        if path_kind == "midnight":
+            return "午夜转移"
+        if path_kind == "mp_local":
+            note_source = str((dl or {}).get("note_source") or "")
+            if note_source == "Manual":
+                sub = "手动下载"
+            elif note_source.startswith("Subscribe") or sid:
+                sub = "主动订阅"
+            elif note_source:
+                sub = note_source
+            else:
+                sub = "未知"
+            site = str((dl or {}).get("site") or "").strip()
+            return "MP·站点下载（%s%s）" % (
+                sub, (" · " + site) if site else "")
+        # ttd115：最初来源
+        channel = str((cand or {}).get("channel_title") or "").strip()
+        if channel:
+            return "TTD·115网盘整理（频道监控 · %s）" % channel
+        cand_source = str((cand or {}).get("cand_source") or "").strip()
+        low = cand_source.lower()
+        if low in ("hdhive", "re0"):
+            return "TTD·115网盘整理（Re0）"
+        if low in ("guanying", "seedhub"):
+            return "TTD·115网盘整理（主动订阅 · %s）" % _transfer_source_label(
+                cand_source).split("（")[-1].rstrip("）")
+        if any(k in low for k in ("offline", "magnet", "ed2k", "磁力")):
+            return "TTD·115网盘整理（磁力/ED2K离线）"
+        if "manual" in low or "手动" in cand_source:
+            return "TTD·115网盘整理（手动链接/手动触发）"
+        if cand_source:
+            return "TTD·115网盘整理（%s）" % cand_source
+        source_path = str((org_rec or {}).get("source_path")
+                          or (org_rec or {}).get("original_source_path") or "")
+        if "频道" in source_path or "监控转存" in source_path:
+            return "TTD·115网盘整理（频道监控）"
+        if "链接转存" in source_path:
+            return "TTD·115网盘整理（手动链接）"
+        if "自动转存" in source_path:
+            return "TTD·115网盘整理（主动订阅）"
+        return "TTD·115网盘整理（未知）"
+
+    def _integrated_send_batch(self, items: List[Dict[str, Any]]) -> None:
+        """一批同剧同季同来源事件：判定逐集发/跳/洗版，合并一条通知。"""
+        ctx = self._integrated_enrich(items)
+        first = items[0]
+        kind = first.get("kind") or "tv"
+        title = ctx["title"] or first.get("title") or "未命名媒体"
+        with self._integrated_lock:
+            ledger = self._integrated_ledger_load()
+        send_items: List[Dict[str, Any]] = []
+        wash_items: List[Dict[str, Any]] = []
+        for info in items:
+            ep = info.get("episode")
+            cand = ctx["cand_by_ep"].get(ep) or {} if ep is not None else {}
+            org_rec = ctx["org_by_ep"].get(ep) or {} if ep is not None else {}
+            dl = ctx["dl_by_ep"].get(ep) or {} if ep is not None else {}
+            if kind == "movie" and not dl:
+                dl = ctx["dl_by_ep"].get(0) or {}
+            quality = self._integrated_quality_text(info, cand, org_rec)
+            size = self._integrated_size_text(info, cand, org_rec)
+            fingerprint = self._integrated_fingerprint(
+                info.get("path") or "", quality, size)
+            info["_quality"] = quality
+            info["_size"] = size
+            info["_group"] = self._integrated_group_text(info, cand, dl)
+            info["_source"] = self._integrated_source_label(
+                info, cand, org_rec, dl, ctx["sid"])
+            # 积分行素材：候选实际扣分（已解锁计 0，同链接去重键）；
+            # MP 本地/午夜来源 0 分；其余拿不到记 None 显示未知。
+            if cand:
+                if cand.get("is_unlocked"):
+                    info["_points"] = 0
+                elif cand.get("points_known", True) and \
+                        cand.get("points") is not None:
+                    try:
+                        info["_points"] = max(0, int(cand.get("points") or 0))
+                    except (TypeError, ValueError):
+                        info["_points"] = None
+                else:
+                    info["_points"] = None
+                info["_points_key"] = str(cand.get("item_key") or "")
+            elif str(info["_source"]).startswith(("MP·", "午夜")):
+                info["_points"] = 0
+                info["_points_key"] = ""
+            else:
+                info["_points"] = None
+                info["_points_key"] = ""
+            info["_fingerprint"] = fingerprint
+            prev = ledger["items"].get(info["key"])
+            prev_sent = isinstance(prev, dict) and bool(prev.get("sent"))
+            if prev_sent and prev.get("fingerprint") == fingerprint:
+                self._integrated_record_skip(
+                    info["key"], "重复事件（同版本已发）", info.get("path") or "")
+                continue
+            # 洗版证据：回写 wash 集 / MP upgrade / TTD replace。
+            evidence = ledger["wash_evidence"].get(info["key"]) or {}
+            is_wash = False
+            wash_reason = ""
+            if prev_sent:
+                if evidence and evidence.get("fingerprint") != fingerprint:
+                    is_wash = True
+                    wash_reason = str(evidence.get("reason") or "")
+                elif str(dl.get("submission_type") or "") == "upgrade":
+                    is_wash = True
+                elif str(org_rec.get("status") or "") == "replace" \
+                        and str(org_rec.get("source") or "") == "115网盘":
+                    is_wash = True
+            elif evidence:
+                # 回写先于 Emby 事件确认洗版（旧版在库、台账尚无快照）：
+                # 本次入库即洗版版，按洗版发，旧版对比用证据里的旧质量。
+                is_wash = True
+                wash_reason = str(evidence.get("reason") or "")
+                if isinstance(evidence.get("old"), dict):
+                    info["_old"] = evidence["old"]
+            if prev_sent and not is_wash:
+                logger.info(
+                    f"MpTtdLink 整合通知跳过同集多版本 {info['key']}（只发第一条）")
+                self._integrated_record_skip(
+                    info["key"], "同集多版本只发第一条", info.get("path") or "")
+                continue
+            if is_wash and prev_sent:
+                info["_old"] = {
+                    "quality": prev.get("quality") or "",
+                    "size": prev.get("size") or "",
+                }
+            info["_wash"] = is_wash
+            info["_wash_reason"] = wash_reason
+            (wash_items if is_wash else send_items).append(info)
+        for batch, is_wash in ((send_items, False), (wash_items, True)):
+            if batch:
+                self._integrated_notify_batch(batch, ctx, is_wash)
+
+    def _integrated_notify_batch(self, batch: List[Dict[str, Any]],
+                                 ctx: Dict[str, Any], is_wash: bool) -> None:
+        first = batch[0]
+        kind = first.get("kind") or "tv"
+        title = ctx["title"] or first.get("title") or "未命名媒体"
+        year = first.get("year")
+        title_line = "🎬《%s》%s %s" % (
+            title, ("(%s)" % year) if year else "",
+            "🔄洗版入库" if is_wash else (
+                "新入库电影" if kind == "movie" else "新入库剧集"))
+        lines = []  # 2.5.22 标题只走 title 参数，正文不再重复首行
+        at = str(first.get("at") or "").replace("T", " ")[:19]
+        if at:
+            lines.append("🕐 时间：%s" % at)
+        if kind == "tv":
+            eps_by_season: Dict[int, List[int]] = {}
+            for it in batch:
+                if it.get("season") is not None and it.get("episode") is not None:
+                    eps_by_season.setdefault(
+                        int(it["season"]), []).append(int(it["episode"]))
+            if eps_by_season:
+                ep_text = self._fmt_episode_list(eps_by_season)
+                ep_names = [str(it.get("ep_name") or "").strip()
+                            for it in batch if str(it.get("ep_name") or "").strip()]
+                if len(batch) == 1 and ep_names:
+                    ep_text += "《%s》" % ep_names[0]
+                lines.append("📺 季集：%s" % ep_text)
+        # 分类：TMDB 分类优先，其次路径里的分类目录段。
+        category = ""
+        if ctx.get("tmdb_dict"):
+            try:
+                category = self._mp_category_name(ctx["tmdb_dict"], kind) or ""
+            except Exception as err:
+                logger.debug(f"MpTtdLink 整合通知分类推导失败: {err}")
+        if not category:
+            for seg in str(first.get("path") or "").split("/"):
+                if re.match(r"^\d{2}-", seg):
+                    category = seg
+                    break
+        if category:
+            lines.append("📁 分类：%s" % category)
+        group = next((it.get("_group") for it in batch if it.get("_group")), "")
+        if group:
+            lines.append("👥 小组：%s" % group)
+        quality = next((it.get("_quality") for it in batch
+                        if it.get("_quality")), "")
+        old_quality = ""
+        old_size = ""
+        if is_wash:
+            for it in batch:
+                old = it.get("_old") or {}
+                if old.get("quality") and not old_quality:
+                    old_quality = str(old["quality"])
+                if old.get("size") and not old_size:
+                    old_size = str(old["size"])
+        if quality:
+            if is_wash and old_quality and old_quality != quality:
+                lines.append("🌟 质量：%s → %s" % (old_quality, quality))
+            else:
+                lines.append("🌟 质量：%s" % quality)
+        sizes = [it.get("_size") for it in batch if it.get("_size")]
+        size_text = ""
+        if sizes:
+            total = 0
+            parsed_all = True
+            for s in sizes:
+                n = self._parse_size(s)
+                if n:
+                    total += int(n)
+                else:
+                    parsed_all = False
+            size_text = self._fmt_size(total) if parsed_all and total \
+                else str(sizes[0])
+        if size_text:
+            # 旧版大小为台账单集快照（old_ep_count=1），新版为本批合计。
+            lines.append(self._integrated_size_line(
+                size_text, len(batch),
+                old_size if is_wash else "", 1))
+        if is_wash:
+            reasons = [str(it.get("_wash_reason") or "").strip()
+                       for it in batch if str(it.get("_wash_reason") or "").strip()]
+            if not reasons and old_quality and quality:
+                # 与记录卡同一洗版原因入口补推导，不编造维度。
+                _nd = self._parse_title_quality(quality)
+                if "HQ" in quality:
+                    _nd["high_bitrate"] = True
+                _od = self._parse_title_quality(old_quality)
+                if "HQ" in old_quality:
+                    _od["high_bitrate"] = True
+                reasons = [self._wash_reason_from_keys(_nd, _od)]
+            if reasons:
+                lines.append("🔄 洗版：%s" % "；".join(dict.fromkeys(reasons)))
+        _pts_seen = set()
+        _pts_total = 0
+        _pts_known = False
+        for it in batch:
+            if it.get("_points") is None:
+                continue
+            _pts_known = True
+            _pk = str(it.get("_points_key") or "")
+            if _pk and _pk in _pts_seen:
+                continue
+            if _pk:
+                _pts_seen.add(_pk)
+            _pts_total += int(it["_points"])
+        lines.append("🪙 积分：%d分" % _pts_total if _pts_known
+                     else "🪙 积分：未知")
+        rating = first.get("rating")
+        if rating is None and ctx.get("tmdb_dict"):
+            rating = ctx["tmdb_dict"].get("vote_average")
+        if rating:
+            try:
+                lines.append("⭐ 评分：%.1f" % float(rating))
+            except (TypeError, ValueError):
+                lines.append("⭐ 评分：%s" % rating)
+        type_text = "电影" if kind == "movie" else "电视剧"
+        genres = list(first.get("genres") or [])
+        if not genres and ctx.get("tmdb_dict"):
+            for g in ctx["tmdb_dict"].get("genres") or []:
+                if isinstance(g, dict) and g.get("name"):
+                    genres.append(str(g["name"]))
+        if genres:
+            type_text += " · " + "、".join(genres[:3])
+        lines.append("📚 类型：%s" % type_text)
+        source = next((it.get("_source") for it in batch if it.get("_source")),
+                      "未知")
+        lines.append("📡 来源：%s" % source)
+        if first.get("tmdb_id"):
+            lines.append("🎬 TMDB：%s" % first["tmdb_id"])
+        overview = str(first.get("overview") or "").strip()
+        if not overview and ctx.get("tmdb_dict"):
+            overview = str(ctx["tmdb_dict"].get("overview") or "").strip()
+        if overview:
+            lines.append("📝 剧情：%s" % self._integrated_sanitize(
+                overview, 300))
+        poster = self._notify_poster(
+            ctx.get("subscribe"), tmdb_id=first.get("tmdb_id"), kind=kind,
+            poster=(ctx.get("tmdb_dict") or {}).get("poster_path"))
+        sent = self._notify(title_line, "\n".join(lines), image=poster,
+                            category="ingest")
+        # 台账落盘：发成功记版本快照；开关关掉没发也记 skipped，
+        # 避免日后开开关把旧入库补发一遍。
+        with self._integrated_lock:
+            ledger = self._integrated_ledger_load()
+            now = datetime.now(_CST_TZ).isoformat(timespec="seconds")
+            for it in batch:
+                prev = ledger["items"].get(it["key"])
+                item = prev if isinstance(prev, dict) else {"key": it["key"]}
+                item.update({
+                    "kind": kind, "tmdb_id": it.get("tmdb_id"),
+                    "title": title, "season": it.get("season"),
+                    "episode": it.get("episode"), "path": it.get("path"),
+                    "fingerprint": it.get("_fingerprint"),
+                    "quality": it.get("_quality") or "",
+                    "size": it.get("_size") or "",
+                    "source": it.get("_source") or "",
+                    "sent": bool(sent),
+                    "wash": bool(is_wash),
+                    "last_sent_at": now,
+                })
+                if not item.get("first_sent_at"):
+                    item["first_sent_at"] = now
+                if is_wash:
+                    item["wash_count"] = int(item.get("wash_count") or 0) + 1
+                if not sent:
+                    skipped = item.get("skipped")
+                    if not isinstance(skipped, list):
+                        skipped = []
+                    skipped.append({"reason": "通知开关关闭未发",
+                                    "path": str(it.get("path") or "")[:300],
+                                    "at": now})
+                    item["skipped"] = skipped[-10:]
+                ledger["items"][it["key"]] = item
+                ledger["wash_evidence"].pop(it["key"], None)
+            self._integrated_ledger_save(ledger)
+        logger.info(
+            f"MpTtdLink 整合通知{'已发' if sent else '未发（开关）'}："
+            f"{title_line}（{len(batch)} 条，来源 {source}）")
+
+    def _integrated_note_wash_evidence(self, subscribe: Any,
+                                       eps_by_season: Dict[int, List[int]],
+                                       cand_by_ep: Dict[int, Dict[str, Any]],
+                                       wash_reasons: Dict[int, str]) -> None:
+        """回写确认洗版集 → 存证据供 Emby 事件判定；若该集已发过
+        新入库且洗版版还没发，直接补发洗版通知（Emby 事件先到场景）。"""
+        if not wash_reasons:
+            return
+        tmdb_id = self._tmdb_id_of(subscribe)
+        title = getattr(subscribe, "name", "") or ""
+        year = getattr(subscribe, "year", None)
+        sid = getattr(subscribe, "id", None)
+        direct: List[Dict[str, Any]] = []
+        with self._integrated_lock:
+            ledger = self._integrated_ledger_load()
+            now = datetime.now(_CST_TZ).isoformat(timespec="seconds")
+            for season, eps in (eps_by_season or {}).items():
+                for ep in eps or []:
+                    if int(ep) not in (wash_reasons or {}):
+                        continue
+                    key = self._integrated_key("tv", tmdb_id, title,
+                                               season, ep)
+                    cand = cand_by_ep.get(int(ep)) or {}
+                    quality = self._fmt_quality(cand)
+                    if cand.get("high_bitrate") and "HQ" not in quality:
+                        quality = (quality + " HQ").strip()
+                    size = str(cand.get("size") or "")
+                    fingerprint = self._integrated_fingerprint(
+                        "wash:%s" % cand.get("item_key"), quality, size)
+                    prev = ledger["items"].get(key)
+                    old = {}
+                    if isinstance(prev, dict) and prev.get("sent"):
+                        old = {"quality": prev.get("quality") or "",
+                               "size": prev.get("size") or ""}
+                    ledger["wash_evidence"][key] = {
+                        "at": now, "reason": wash_reasons.get(int(ep)) or "",
+                        "fingerprint": fingerprint, "old": old,
+                    }
+                    if isinstance(prev, dict) and prev.get("sent") \
+                            and not prev.get("wash") \
+                            and prev.get("fingerprint") != fingerprint:
+                        direct.append({
+                            "kind": "tv", "title": title, "year": year,
+                            "season": int(season), "episode": int(ep),
+                            "ep_name": "", "tmdb_id": tmdb_id,
+                            "path": prev.get("path") or "",
+                            "path_kind": "ttd115", "key": key,
+                            "overview": "", "rating": None, "genres": [],
+                            "size_bytes": None, "at": now,
+                            "_quality": quality if quality != "—" else "",
+                            "_size": size,
+                            "_group": str(cand.get("release_group") or ""),
+                            "_source": self._integrated_source_label(
+                                {"path_kind": "ttd115"}, cand, {}, {}, sid),
+                            "_fingerprint": fingerprint,
+                            "_old": old,
+                            "_wash_reason": wash_reasons.get(int(ep)) or "",
+                        })
+            self._integrated_ledger_save(ledger)
+        if direct:
+            ctx = {"title": title, "subscribe": subscribe,
+                   "tmdb_dict": None}
+            if tmdb_id:
+                try:
+                    ctx["tmdb_dict"] = self._tmdb_raw_info(int(tmdb_id), "tv")
+                except Exception as err:
+                    logger.debug(f"MpTtdLink 整合通知洗版 TMDB 查询失败: {err}")
+            self._integrated_notify_batch(direct, ctx, True)
+
+    # ---- 2.5.22 下载通知 / 转存通知 / 海报 / 同 hash 纠正 ----
+
+    @staticmethod
+    def _hash_stale_map(entries: List[Dict[str, Any]]) -> Dict[int, str]:
+        """同 hash 旧提交判定：entries 为 [{hash, date, id, eps:set}]，
+        返回 {下标: 下一次同 hash 且集数重叠的提交时间}。只有最新一次
+        提交认领 qB/整理证据；集数不重叠的追加下载（同一种子追加新集）
+        不算过期，两条都认领同一 qB 任务。电影/整包 eps 为空集时按
+        重叠处理（同 hash 同片只认最新）。"""
+        by_hash: Dict[str, List[int]] = {}
+        for idx, entry in enumerate(entries or []):
+            h = str((entry or {}).get("hash") or "").strip().lower()
+            if h:
+                by_hash.setdefault(h, []).append(idx)
+        out: Dict[int, str] = {}
+        for idxs in by_hash.values():
+            if len(idxs) < 2:
+                continue
+            def _sort_key(i: int):
+                entry = entries[i] or {}
+                try:
+                    rid = int(entry.get("id") or 0)
+                except (TypeError, ValueError):
+                    rid = 0
+                return (str(entry.get("date") or ""), rid, i)
+            ordered = sorted(idxs, key=_sort_key)
+            for pos, idx in enumerate(ordered):
+                eps = (entries[idx] or {}).get("eps") or set()
+                for later in ordered[pos + 1:]:
+                    later_eps = (entries[later] or {}).get("eps") or set()
+                    if not eps or not later_eps or (eps & later_eps):
+                        out[idx] = str((entries[later] or {}).get("date") or "")
+                        break
+        return out
+
+    @staticmethod
+    def _pick_window_time(times: List[Tuple[str, str]], start: str,
+                          end: str) -> Tuple[str, str]:
+        """在 [(时间, 理由)] 里取落在 [start, end) 的最新一条；end 空为
+        无上界。无命中返回 ("", "")。时间均为同格式字符串可直接比较。"""
+        best: Tuple[str, str] = ("", "")
+        for t, reason in times or []:
+            t = str(t or "")
+            if not t or t < str(start or ""):
+                continue
+            if end and t >= str(end):
+                continue
+            if t > best[0]:
+                best = (t, str(reason or ""))
+        return best
+
+    def _integrated_test_poster(self) -> str:
+        """测试通知海报：取任一联动订阅的真实海报（订阅 poster 优先），
+        拿不到返回空串无图发送，绝不编造图片地址。"""
+        try:
+            links = self._load_links()
+        except Exception as err:
+            logger.debug(f"MpTtdLink 测试通知海报读 links 失败: {err}")
+            return ""
+        for k in (links or {}):
+            try:
+                subscribe = self._get_subscribe(int(k))
+            except (TypeError, ValueError):
+                continue
+            if subscribe is None:
+                continue
+            poster = self._notify_poster(subscribe)
+            if poster:
+                return poster
+        return ""
+
+    @staticmethod
+    def _integrated_title_quality(name: Any, desc: Any = "") -> str:
+        """种子名/文件名 → 质量行文本（片源 分辨率 动态范围 HQ），
+        高码标记读副标题（2.5.19 口径：高码常只在副标题）。"""
+        parsed = MpTtdLink._parse_title_quality(name)
+        pieces = []
+        if parsed.get("quality"):
+            pieces.append(str(parsed["quality"]))
+        if parsed.get("rank"):
+            pieces.append("%dp" % int(parsed["rank"]))
+        if parsed.get("dolby_vision"):
+            pieces.append("DV")
+        dyn = int(parsed.get("dyn_tier") or 0)
+        if dyn >= 5:
+            pieces.append("HDR10+")
+        elif dyn >= 4:
+            pieces.append("HDR Vivid")
+        elif dyn >= 3:
+            pieces.append("HDR10")
+        elif dyn >= 2:
+            pieces.append("HDR")
+        if parsed.get("high_bitrate") or MpTtdLink._high_bitrate(desc):
+            pieces.append("HQ")
+        return " ".join(pieces)
+
+    @staticmethod
+    def _integrated_promo_text(download_factor: Any, upload_factor: Any,
+                               volume_factor: Any = "") -> str:
+        """促销文本：volume_factor 原文优先，否则按下载/上传倍率推导
+        （与候选表 _mp_collect_resources 同口径）。"""
+        raw = str(volume_factor or "").strip()
+        if raw:
+            return raw
+        try:
+            dl = float(download_factor) if download_factor is not None else 1.0
+        except (TypeError, ValueError):
+            dl = 1.0
+        try:
+            ul = float(upload_factor) if upload_factor is not None else 1.0
+        except (TypeError, ValueError):
+            ul = 1.0
+        if dl == 0 and ul == 2:
+            return "2X免费"
+        if dl == 0:
+            return "免费"
+        if dl == 0.5 and ul == 2:
+            return "2X 50%"
+        if dl == 0.5:
+            return "50%"
+        if ul == 2:
+            return "2X"
+        if dl < 1 or ul > 1:
+            return "%g↓ %g↑" % (dl, ul)
+        return ""
+
+    @staticmethod
+    def _integrated_download_info(data: Any) -> Optional[Dict[str, Any]]:
+        """DownloadAdded event_data → 归一化 dict（哥哥 MP 自定义模板
+        全字段来源：context.media_info / torrent_info / meta_info）。
+        解析不出标题返回 None。"""
+        if data is None:
+            return None
+        context = _ev_get(data, "context")
+        media = _ev_get(context, "media_info") if context is not None else None
+        torrent = _ev_get(context, "torrent_info") if context is not None else None
+        meta = _ev_get(context, "meta_info") if context is not None else None
+        title = str(_ev_get(media, "title") or _ev_get(media, "name")
+                    or _ev_get(meta, "name") or _ev_get(meta, "cn_name")
+                    or "").strip()
+        if not title:
+            return None
+        type_text = str(_ev_get(media, "type") or _ev_get(meta, "type")
+                        or "").strip()
+        if type_text in ("电影", "Movie", "MOV", "movie"):
+            kind = "movie"
+        elif type_text in ("电视剧", "TV", "tv", "剧集"):
+            kind = "tv"
+        else:
+            kind = "tv" if (_ev_get(data, "episodes")
+                            or _ev_get(meta, "begin_episode")) else "movie"
+        tmdb_id = _ev_get(media, "tmdb_id")
+        if not tmdb_id:
+            media_source = str(_ev_get(media, "media_source") or "")
+            media_id = _ev_get(media, "media_id")
+            if media_id and ("tmdb" in media_source.lower()
+                             or media_source == ""):
+                try:
+                    tmdb_id = int(media_id)
+                except (TypeError, ValueError):
+                    tmdb_id = None
+        try:
+            tmdb_id = int(tmdb_id) if tmdb_id else None
+        except (TypeError, ValueError):
+            tmdb_id = None
+        season = _ev_get(meta, "begin_season")
+        if season is None:
+            season = _ev_get(media, "season")
+        try:
+            season = int(season) if season is not None else None
+        except (TypeError, ValueError):
+            season = None
+        episodes: List[int] = []
+        for raw_eps in (_ev_get(data, "episodes"),
+                        _ev_get(meta, "episode_list")):
+            if isinstance(raw_eps, (list, tuple, set)):
+                for ep in raw_eps:
+                    try:
+                        episodes.append(int(ep))
+                    except (TypeError, ValueError):
+                        continue
+            if episodes:
+                break
+        if not episodes:
+            begin = _ev_get(meta, "begin_episode")
+            end = _ev_get(meta, "end_episode")
+            try:
+                begin = int(begin) if begin is not None else None
+                end = int(end) if end is not None else begin
+            except (TypeError, ValueError):
+                begin = end = None
+            if begin:
+                episodes = list(range(begin, max(begin, end or begin) + 1))
+        if kind == "tv" and season is None and episodes:
+            season = 1
+        sub_dl = _ev_get(context, "subscription_download") \
+            if context is not None else None
+        if not isinstance(sub_dl, dict):
+            sub_dl = {}
+        genres = []
+        for g in (_ev_get(media, "genres") or []):
+            name = g.get("name") if isinstance(g, dict) \
+                else getattr(g, "name", g)
+            if str(name or "").strip():
+                genres.append(str(name).strip())
+        labels = _ev_get(torrent, "labels") or []
+        if not isinstance(labels, (list, tuple)):
+            labels = [labels]
+        return {
+            "title": title,
+            "year": _ev_get(media, "year") or _ev_get(meta, "year"),
+            "kind": kind,
+            "tmdb_id": tmdb_id,
+            "season": season,
+            "episodes": sorted(set(episodes)),
+            "category": str(_ev_get(media, "category")
+                            or _ev_get(media, "library_category") or "").strip(),
+            "genres": genres,
+            "rating": _ev_get(media, "vote_average"),
+            "poster_path": _ev_get(media, "poster_path") or "",
+            "hash": str(_ev_get(data, "hash") or "").strip().lower(),
+            "downloader": str(_ev_get(data, "downloader") or "").strip(),
+            "source": str(_ev_get(data, "source") or "").strip(),
+            "username": str(_ev_get(data, "username") or "").strip(),
+            "task_action": str(_ev_get(data, "task_action") or "").strip(),
+            "submission_type": str(
+                sub_dl.get("submission_type") or "").strip().lower(),
+            "has_subscription": bool(sub_dl),
+            "torrent_name": str(_ev_get(torrent, "title") or "").strip(),
+            "description": str(_ev_get(torrent, "description") or "").strip(),
+            "site": str(_ev_get(torrent, "site_name") or "").strip(),
+            "size_bytes": _ev_get(torrent, "size"),
+            "seeders": _ev_get(torrent, "seeders"),
+            "pubdate": str(_ev_get(torrent, "pubdate") or "").strip(),
+            "freedate": str(_ev_get(torrent, "freedate") or "").strip(),
+            "freedate_diff": str(
+                _ev_get(torrent, "freedate_diff") or "").strip(),
+            "download_factor": _ev_get(torrent, "downloadvolumefactor"),
+            "upload_factor": _ev_get(torrent, "uploadvolumefactor"),
+            "volume_factor": _ev_get(torrent, "volume_factor"),
+            "hit_and_run": bool(_ev_get(torrent, "hit_and_run")),
+            "labels": [str(x).strip() for x in labels if str(x).strip()],
+            "group": str(_ev_get(meta, "resource_team") or "").strip(),
+        }
+
+    @staticmethod
+    def _integrated_download_source(info: Dict[str, Any]) -> Tuple[str, bool]:
+        """下载来源行：区分主动订阅/手动/洗版。返回 (来源文本, 是否洗版)。"""
+        site = str(info.get("site") or "").strip()
+        suffix = (" · " + site) if site else ""
+        if info.get("submission_type") == "upgrade":
+            sub = "主动订阅洗版" if info.get("has_subscription") else "洗版"
+            return ("MP·站点下载（%s%s）" % (sub, suffix), True)
+        source = str(info.get("source") or "").strip()
+        if source == "Manual":
+            sub = "手动下载"
+        elif source.startswith("Subscribe") or info.get("has_subscription"):
+            sub = "主动订阅"
+        elif source:
+            sub = source
+        else:
+            sub = "未知"
+        return ("MP·站点下载（%s%s）" % (sub, suffix), False)
+
+    def _downloadhistory_rows(self, tmdb_id: int,
+                              season: int) -> List[Dict[str, Any]]:
+        """MP 下载历史全量行（同剧同季，按时间升序），供下载通知洗版
+        对比建 prior_ver。查不到返回 []。"""
+        rows: List[Dict[str, Any]] = []
+        try:
+            from app.db.oper.downloadhistory import DownloadHistoryOper
+            from app.schemas.query import DownloadHistoryFilter, QueryPageRequest
+            filt_kw = {"media_source": "themoviedb",
+                       "media_id": str(tmdb_id)}
+            if int(season or 0) > 0:
+                filt_kw["seasons"] = "S%02d" % int(season)
+            records, _total = DownloadHistoryOper().query(
+                DownloadHistoryFilter(**filt_kw),
+                QueryPageRequest(page=1, count=DOWNLOAD_HISTORY_PAGE))
+        except Exception as err:
+            logger.debug(f"MpTtdLink 整合通知下载历史行查询失败: {err}")
+            return rows
+        for rec in records or []:
+            note = getattr(rec, "note", None)
+            if isinstance(note, str) and note.strip():
+                try:
+                    note = json.loads(note)
+                except (TypeError, ValueError):
+                    note = None
+            if not isinstance(note, dict):
+                note = {}
+            sub_dl = note.get("subscription_download") or {}
+            if not isinstance(sub_dl, dict):
+                sub_dl = {}
+            rows.append({
+                "date": str(getattr(rec, "date", None) or ""),
+                "torrent_name": str(getattr(rec, "torrent_name", None) or ""),
+                "torrent_description": str(
+                    getattr(rec, "torrent_description", None) or ""),
+                "episodes": sorted(self._episodes_to_set(
+                    getattr(rec, "episodes", None))),
+                "episodes_str": str(getattr(rec, "episodes", None) or ""),
+                "hash": str(getattr(rec, "download_hash", None)
+                            or "").strip().lower(),
+                "site": str(getattr(rec, "torrent_site", None) or ""),
+                "submission_type": str(
+                    sub_dl.get("submission_type") or "").strip().lower(),
+            })
+        rows.sort(key=lambda r: r["date"])
+        return rows
+
+    def _integrated_download_notify(self, data: Any) -> None:
+        """2.5.22 下载通知：DownloadAdded 发整合通知，保留哥哥 MP
+        自定义模板全字段（有值才显示），加来源行/洗版新旧对比与
+        理由（_mp_wash_reason，读副标题高码）/积分 0 分/海报，
+        同 hash+集数去重防重复。integrated_notify 关时不发（调用方
+        已把关，这里再查一次防竞态）。"""
+        if not getattr(self, "_integrated_notify", False):
+            return
+        try:
+            info = self._integrated_download_info(data)
+            if info is None:
+                return
+            # reused = 已有任务原样复用，不是新下载（MP 原生通知同样
+            # 只对 created/appended/resumed 发），跳过防重复。
+            if info.get("task_action") == "reused":
+                return
+            source_label, is_wash = self._integrated_download_source(info)
+            dedup_key = "%s|%s|%s" % (
+                info.get("hash") or info.get("torrent_name"),
+                ",".join(str(e) for e in info.get("episodes") or []),
+                info.get("submission_type") or "")
+            with self._integrated_lock:
+                seen_data = self._load_data(INTEGRATED_DOWNLOAD_KEY, {})
+                if not isinstance(seen_data, dict):
+                    seen_data = {}
+                seen = seen_data.get("seen")
+                if not isinstance(seen, dict):
+                    seen = {}
+                if dedup_key in seen:
+                    logger.info(
+                        f"MpTtdLink 整合通知下载去重跳过《{info['title']}》"
+                        f"（同 hash+集数已发）")
+                    return
+            title = info["title"]
+            year = info.get("year")
+            kind = info.get("kind") or "tv"
+            title_line = "🎬《%s》%s %s" % (
+                title, ("(%s)" % year) if year else "",
+                "🔄洗版下载" if is_wash else "开始下载")
+            lines = ["🕐 时间：%s" % datetime.now(_CST_TZ).strftime(
+                "%Y-%m-%d %H:%M:%S")]
+            if kind == "tv" and info.get("episodes"):
+                lines.append("📺 季集：%s" % self._fmt_episode_list(
+                    {int(info.get("season") or 1): info["episodes"]}))
+            if info.get("site"):
+                lines.append("🌐 站点：%s" % info["site"])
+            if info.get("category"):
+                lines.append("📁 类别：%s" % info["category"])
+            if info.get("group"):
+                lines.append("👥 小组：%s" % info["group"])
+            quality = self._integrated_title_quality(
+                info.get("torrent_name"), info.get("description"))
+            size_text = ""
+            try:
+                size_bytes = int(float(info.get("size_bytes") or 0))
+            except (TypeError, ValueError):
+                size_bytes = 0
+            if size_bytes > 0:
+                size_text = self._fmt_size(size_bytes)
+            # 洗版新旧对比与理由：旧版取下载历史里同集最近一次先前下载
+            # （排除同 hash），理由走 _mp_wash_reason 与 MP 洗版规则一致。
+            wash_reason = ""
+            old_quality = ""
+            old_size = ""
+            if is_wash:
+                eps = info.get("episodes") or []
+                eps_str = ""
+                if eps:
+                    eps_str = ("E%02d" % eps[0] if len(eps) == 1 else
+                               "E%02d-E%02d" % (eps[0], eps[-1]))
+                prior_ver: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
+                old_row = None
+                if info.get("tmdb_id"):
+                    for row in self._downloadhistory_rows(
+                            int(info["tmdb_id"]), int(info.get("season") or 0)):
+                        if row["hash"] and row["hash"] == info.get("hash"):
+                            continue
+                        if eps and row["episodes"] and not (
+                                set(eps) & set(row["episodes"])):
+                            continue
+                        prior_ver.setdefault(
+                            (str(info["tmdb_id"]),
+                             "S%02d" % int(info.get("season") or 0),
+                             eps_str), []).append({
+                                "date": row["date"],
+                                "torrent_name": row["torrent_name"],
+                                "torrent_description":
+                                    row["torrent_description"],
+                                "size": self._size_from_title(
+                                    row["torrent_name"]) or 0,
+                                "episodes": row["episodes_str"] or eps_str,
+                                "hash": row["hash"],
+                            })
+                        old_row = row
+                now_str = datetime.now(_CST_TZ).strftime("%Y-%m-%d %H:%M:%S")
+                wash_reason = self._mp_wash_reason(
+                    info.get("torrent_name") or "", now_str, size_bytes,
+                    eps_str, info.get("tmdb_id"), title,
+                    "S%02d" % int(info.get("season") or 0), prior_ver,
+                    info.get("description") or "")
+                if old_row is not None:
+                    old_quality = self._integrated_title_quality(
+                        old_row["torrent_name"],
+                        old_row["torrent_description"])
+                    old_size_bytes = self._size_from_title(
+                        old_row["torrent_name"])
+                    if old_size_bytes:
+                        old_size = self._fmt_size(old_size_bytes)
+                if not old_quality or not old_size:
+                    # 台账版本快照兜底（真入库时记的质量/大小）。
+                    try:
+                        ledger = self._integrated_ledger_load()
+                        for ep in (eps or [0]):
+                            item = ledger["items"].get(self._integrated_key(
+                                kind, info.get("tmdb_id"), title,
+                                info.get("season"), ep))
+                            if isinstance(item, dict) and item.get("sent"):
+                                old_quality = old_quality or str(
+                                    item.get("quality") or "")
+                                old_size = old_size or str(
+                                    item.get("size") or "")
+                                break
+                    except Exception as err:
+                        logger.debug(
+                            f"MpTtdLink 整合通知下载洗版台账兜底失败: {err}")
+            if quality:
+                if is_wash and old_quality and old_quality != quality:
+                    lines.append("🌟 质量：%s → %s" % (old_quality, quality))
+                else:
+                    lines.append("🌟 质量：%s" % quality)
+            if size_text:
+                _old_n = len(self._episodes_to_set(
+                    (old_row or {}).get("episodes_str"))) if is_wash else 1
+                lines.append(self._integrated_size_line(
+                    size_text, max(1, len(info.get("episodes") or [])),
+                    old_size if is_wash else "", _old_n or 1))
+            if is_wash and wash_reason:
+                lines.append("🔄 洗版：%s" % wash_reason)
+            try:
+                seeders = int(info.get("seeders") or 0)
+            except (TypeError, ValueError):
+                seeders = 0
+            if seeders > 0:
+                lines.append("👥 做种：%d" % seeders)
+            if info.get("pubdate"):
+                lines.append("🗓️ 发布：%s" % self._integrated_sanitize(
+                    info["pubdate"], 40))
+            free_text = info.get("freedate_diff") or info.get("freedate")
+            if free_text:
+                lines.append("⏳ 免费剩余：%s" % self._integrated_sanitize(
+                    free_text, 60))
+            promo = self._integrated_promo_text(
+                info.get("download_factor"), info.get("upload_factor"),
+                info.get("volume_factor"))
+            if promo:
+                lines.append("🎁 促销：%s" % promo)
+            if info.get("hit_and_run"):
+                lines.append("⚠️ Hit&Run：是")
+            if info.get("labels"):
+                lines.append("🏷️ 标签：%s" % "、".join(info["labels"][:10]))
+            if info.get("torrent_name"):
+                lines.append("📝 名称：%s" % self._integrated_sanitize(
+                    info["torrent_name"], 200))
+            if info.get("description"):
+                lines.append("🧾 描述：%s" % self._integrated_sanitize(
+                    info["description"], 200))
+            lines.append("📡 来源：%s" % source_label)
+            lines.append("🪙 积分：0分")
+            sid, _link = self._integrated_link_for_tmdb(info.get("tmdb_id"))
+            subscribe = self._get_subscribe(sid) if sid else None
+            poster = self._notify_poster(
+                subscribe, tmdb_id=info.get("tmdb_id"), kind=kind,
+                poster=info.get("poster_path"))
+            with self._integrated_lock:
+                seen_data = self._load_data(INTEGRATED_DOWNLOAD_KEY, {})
+                if not isinstance(seen_data, dict):
+                    seen_data = {}
+                seen = seen_data.get("seen")
+                if not isinstance(seen, dict):
+                    seen = {}
+                if dedup_key in seen:
+                    return
+                sent = self._notify(title_line, "\n".join(lines),
+                                    image=poster, category="")
+                if sent:
+                    seen[dedup_key] = datetime.now(_CST_TZ).isoformat(
+                        timespec="seconds")
+                    cutoff = (datetime.now(_CST_TZ)
+                              - timedelta(days=30)).isoformat(
+                                  timespec="seconds")
+                    seen = {k: v for k, v in seen.items()
+                            if str(v) >= cutoff}
+                    if len(seen) > 2000:
+                        seen = dict(sorted(seen.items(),
+                                           key=lambda kv: str(kv[1]))[-2000:])
+                    seen_data["seen"] = seen
+                    self._save_data_safe(INTEGRATED_DOWNLOAD_KEY, seen_data)
+            logger.info(
+                f"MpTtdLink 整合通知下载{'已发' if sent else '未发（开关）'}："
+                f"{title_line}（来源 {source_label}）")
+        except Exception as err:
+            logger.warning(f"MpTtdLink 整合通知下载通知失败: {err}")
+
+    # ---- 转存通知（transfer-history + 候选增量监视） ----
+
+    def _integrated_transfer_state_load(self) -> Dict[str, Any]:
+        data = self._load_data(INTEGRATED_TRANSFER_KEY, {})
+        if not isinstance(data, dict):
+            data = {}
+        for key in ("seen", "points_seen"):
+            if not isinstance(data.get(key), dict):
+                data[key] = {}
+        return data
+
+    def _integrated_transfer_state_save(self, data: Dict[str, Any]) -> None:
+        cutoff = (datetime.now(_CST_TZ) - timedelta(days=7)).isoformat(
+            timespec="seconds")
+        for key in ("seen", "points_seen"):
+            entries = data.get(key) or {}
+            entries = {k: v for k, v in entries.items() if str(v) >= cutoff}
+            if len(entries) > 5000:
+                entries = dict(sorted(entries.items(),
+                                      key=lambda kv: str(kv[1]))[-5000:])
+            data[key] = entries
+        self._save_data_safe(INTEGRATED_TRANSFER_KEY, data)
+
+    @staticmethod
+    def _integrated_transfer_source(cand: Dict[str, Any]) -> str:
+        """转存候选来源行：区分 115 频道监控/主动转存/Re0/离线/手动。"""
+        channel = str((cand or {}).get("channel_title") or "").strip()
+        if channel:
+            return "TTD·115转存（频道监控 · %s）" % channel
+        cand_source = str((cand or {}).get("source")
+                          or (cand or {}).get("cand_source") or "").strip()
+        low = cand_source.lower()
+        if low in ("hdhive", "re0"):
+            return "TTD·115转存（Re0）"
+        if low in ("guanying", "seedhub"):
+            return "TTD·115转存（主动转存 · %s）" % _transfer_source_label(
+                cand_source).split("（")[-1].rstrip("）")
+        if any(k in low for k in ("offline", "magnet", "ed2k", "磁力")):
+            return "TTD·115转存（磁力/ED2K离线）"
+        if "manual" in low or "手动" in cand_source:
+            return "TTD·115转存（手动链接/手动触发）"
+        if cand_source:
+            return "TTD·115转存（%s）" % cand_source
+        return "TTD·115转存（未知）"
+
+    def _integrated_transfer_candidate_infos(
+            self, ttd_id: Any, meta: Dict[str, Any],
+            since_dt: Any, seen: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """单个 TTD 订阅已转存候选 → 窗口内未见的新转存 info 列表。
+        只认 decision.action=transferred 且 transfer.success=True
+        （与 _transferred_episodes 同口径）。"""
+        infos: List[Dict[str, Any]] = []
+        for item in self._ttd_candidates(ttd_id):
+            if not isinstance(item, dict):
+                continue
+            if item.get("status") != "transferred" \
+                    or not item.get("transferred_at"):
+                continue
+            cand = self._unwrap_candidate(item)
+            if not isinstance(cand, dict):
+                continue
+            decision = (cand.get("_subscription") or {}).get("decision") or {}
+            if decision.get("action") != "transferred":
+                continue
+            transfer = decision.get("transfer") or {}
+            if transfer.get("success") is not True:
+                continue
+            transferred_at = str(item.get("transferred_at") or "")
+            at_dt = self._parse_time(transferred_at)
+            if at_dt is None or (since_dt is not None and at_dt <= since_dt):
+                continue
+            item_key = str(item.get("item_key") or cand.get("item_key")
+                           or "")
+            seen_key = "cand:%s:%s:%s" % (ttd_id, item_key, transferred_at)
+            if seen_key in seen:
+                continue
+            episode = self._parse_episode_obj(cand.get("episode"))
+            season = self._resolve_episode_season(cand, episode)
+            eps: List[int] = []
+            span = self._expand_episode_range(episode)
+            if span is not None:
+                eps = list(range(span[0], span[1] + 1))
+            flags = self._candidate_flags(item)
+            points = None
+            if isinstance(flags, dict):
+                if flags.get("is_unlocked"):
+                    points = 0
+                elif flags.get("points_known", True):
+                    points = int(flags.get("points") or 0)
+            quality = self._fmt_quality({
+                "quality": cand.get("quality"),
+                "resolution": cand.get("resolution"),
+                "dolby_vision": cand.get("dolby_vision"),
+                "dyn_tier": (flags or {}).get("dyn_tier")
+                if isinstance(flags, dict) else None,
+            })
+            if quality == "—":
+                quality = self._integrated_title_quality(
+                    cand.get("source_title") or cand.get("title"))
+            elif self._cand_high_bitrate(cand) and "HQ" not in quality:
+                quality = quality + " HQ"
+            infos.append({
+                "seen_key": seen_key,
+                "at": transferred_at,
+                "at_dt": at_dt,
+                "title": meta.get("title") or "",
+                "year": meta.get("year"),
+                "kind": meta.get("kind") or "tv",
+                "tmdb_id": meta.get("tmdb_id"),
+                "subscribe": meta.get("subscribe"),
+                "season": season,
+                "episodes": eps,
+                "quality": quality,
+                "size": str(cand.get("size") or "").strip(),
+                "group": str(cand.get("release_group") or "").strip(),
+                "points": points,
+                "points_link": str(cand.get("resource_url") or item_key),
+                "source_label": self._integrated_transfer_source(cand),
+                "resource_name": str(cand.get("source_title")
+                                     or cand.get("title") or "").strip(),
+                "cand": cand,
+            })
+        return infos
+
+    def _integrated_transfer_channel_infos(
+            self, since_dt: Any,
+            seen: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], bool]:
+        """115 频道监控 transfer-history 第一页 → 新转存 info 列表。
+        返回 (infos, 拉取是否成功)。过滤/失败记录不发（TTD 自有 bot
+        管失败），只发已转存。"""
+        ok, status, body = self._ttd_request(
+            "GET", "/api/transfer-history?source="
+            + quote_plus("115网盘") + "&page=1&limit=50")
+        if not ok:
+            logger.debug(
+                f"MpTtdLink 整合通知转存监视 transfer-history 拉取失败"
+                f"（HTTP {status}），本轮跳过频道路")
+            return [], False
+        infos: List[Dict[str, Any]] = []
+        # 标题匹配联动订阅补 tmdb/海报（匹配不到不编造）。
+        title_meta: Dict[str, Dict[str, Any]] = {}
+        try:
+            for k, link in (self._load_links() or {}).items():
+                link_title = str((link or {}).get("title") or "").strip()
+                if not link_title:
+                    continue
+                try:
+                    subscribe = self._get_subscribe(int(k))
+                except (TypeError, ValueError):
+                    subscribe = None
+                title_meta[link_title] = {
+                    "tmdb_id": (link or {}).get("tmdb_id"),
+                    "subscribe": subscribe,
+                    "year": getattr(subscribe, "year", None),
+                    "kind": _media_kind(subscribe) if subscribe else "tv",
+                }
+        except Exception as err:
+            logger.debug(f"MpTtdLink 整合通知转存标题匹配失败: {err}")
+        for rec in self._as_list(body):
+            if not isinstance(rec, dict):
+                continue
+            t_status = str(rec.get("status") or "").strip()
+            if not t_status or t_status == "过滤":
+                continue
+            if any(k in t_status.lower()
+                   for k in ("失败", "错误", "fail", "err")):
+                continue
+            t_at = str(rec.get("transfer_time") or rec.get("date")
+                       or rec.get("created_at") or "").strip()
+            at_dt = self._parse_time(t_at)
+            if at_dt is None or (since_dt is not None and at_dt <= since_dt):
+                continue
+            result_text = str(rec.get("transfer_result") or "").strip()
+            seen_key = "chan:%s" % (rec.get("id") or hashlib.md5(
+                ("%s|%s" % (t_at, result_text)).encode(
+                    "utf-8", "ignore")).hexdigest()[:16])
+            if seen_key in seen:
+                continue
+            m_title = re.sub(r"^(?:\[[^\]]+\]\s*|[^\w\u4e00-\u9fff]+)+",
+                             "", result_text)
+            m_title = re.split(
+                r"[\(\[（\s]+(?:19\d\d|20\d\d|S\d{1,2}E\d)",
+                m_title, maxsplit=1)[0].strip()
+            title = m_title or "115 频道资源"
+            m_se = re.search(
+                r"\bS?(\d{1,2})?E(\d{1,4})(?:-?E(\d{1,4}))?\b",
+                result_text, re.I)
+            season = None
+            eps: List[int] = []
+            if m_se:
+                season = int(m_se.group(1) or 1)
+                begin = int(m_se.group(2))
+                end = int(m_se.group(3) or begin)
+                eps = list(range(begin, max(begin, end) + 1))
+            meta = title_meta.get(title) or {}
+            msg_url = str(rec.get("message_url") or rec.get("msg_url")
+                          or "").strip()
+            ch_match = re.search(r"(?:telegram\.me|t\.me)/([^/?#]+)",
+                                 msg_url)
+            channel = str(rec.get("channel_title") or rec.get("channel")
+                          or (ch_match.group(1) if ch_match else "")).strip()
+            group = ""
+            g_match = re.search(
+                r"-([A-Za-z][A-Za-z0-9]{1,20})(?:\.[A-Za-z0-9]{2,5})?$",
+                result_text)
+            if g_match and g_match.group(1).lower() not in (
+                    "dl", "rip", "265", "264", "bit", "fps"):
+                group = g_match.group(1)
+            size_bytes = self._size_from_title(result_text)
+            infos.append({
+                "seen_key": seen_key,
+                "at": t_at,
+                "at_dt": at_dt,
+                "title": title,
+                "year": meta.get("year"),
+                "kind": meta.get("kind") or ("tv" if eps else "movie"),
+                "tmdb_id": meta.get("tmdb_id"),
+                "subscribe": meta.get("subscribe"),
+                "season": season,
+                "episodes": eps,
+                "quality": self._integrated_title_quality(result_text),
+                "size": self._fmt_size(size_bytes) if size_bytes else "",
+                "group": group,
+                "points": 0,
+                "points_link": seen_key,
+                "source_label": "TTD·115转存（频道监控%s）" % (
+                    (" · " + channel) if channel else ""),
+                "resource_name": result_text,
+                "cand": {},
+            })
+        return infos, True
+
+    def _integrated_transfer_send_group(self, group: List[Dict[str, Any]],
+                                        state: Dict[str, Any]) -> bool:
+        """一组同剧同季同来源新转存合并发一条整合通知；积分同链接
+        只计一次（points_seen 台账）；洗版对比认台账版本快照。"""
+        first = group[0]
+        title = first.get("title") or "未命名媒体"
+        eps = sorted({ep for info in group
+                      for ep in (info.get("episodes") or [])})
+        kind = first.get("kind") or "tv"
+        if kind not in ("tv", "movie"):
+            kind = "tv" if eps else "movie"
+        quality = next((i.get("quality") for i in group if i.get("quality")),
+                       "")
+        size_text = next((i.get("size") for i in group if i.get("size")), "")
+        # 洗版判定：台账里该集已发过入库且质量不同 = 洗版转存。
+        is_wash = False
+        old_quality = ""
+        old_size = ""
+        wash_reason = ""
+        try:
+            ledger = self._integrated_ledger_load()
+            for ep in (eps or [0]):
+                item = ledger["items"].get(self._integrated_key(
+                    kind, first.get("tmdb_id"), title,
+                    first.get("season"), ep))
+                if isinstance(item, dict) and item.get("sent") \
+                        and item.get("quality") \
+                        and str(item["quality"]) != quality:
+                    is_wash = True
+                    old_quality = str(item.get("quality") or "")
+                    old_size = str(item.get("size") or "")
+                    new_d = self._parse_title_quality(
+                        first.get("resource_name") or quality)
+                    if quality and "HQ" in quality:
+                        new_d["high_bitrate"] = True
+                    new_d["size_bytes"] = self._parse_size(size_text)
+                    new_d["ep_count"] = max(1, len(eps)) if eps else 1
+                    old_d = self._parse_title_quality(old_quality)
+                    if "HQ" in old_quality:
+                        old_d["high_bitrate"] = True
+                    old_d["size_bytes"] = self._parse_size(old_size)
+                    old_d["ep_count"] = new_d["ep_count"]
+                    wash_reason = self._wash_reason_from_keys(new_d, old_d)
+                    # 与记录卡对齐：只有严格更好才算洗版；持平/更差
+                    # 只是新转存，不标洗版（未知片源走同一守卫）。
+                    if self._source_unknown(old_d):
+                        _better = self._wash_better_without_source(
+                            new_d, old_d)
+                    else:
+                        _better = self._sel_cmp(
+                            self._sel_key(new_d), self._sel_key(old_d)) > 0
+                    if not _better:
+                        is_wash = False
+                        wash_reason = ""
+                    break
+        except Exception as err:
+            logger.debug(f"MpTtdLink 整合通知转存洗版判定失败: {err}")
+        title_line = "🎬《%s》%s %s" % (
+            title, ("(%s)" % first["year"]) if first.get("year") else "",
+            "🔄洗版转存" if is_wash else (
+                "新转存电影" if kind == "movie" else "新转存剧集"))
+        lines = []
+        at = str(first.get("at") or "").replace("T", " ")[:19]
+        if at:
+            lines.append("🕐 时间：%s" % at)
+        if kind == "tv" and eps:
+            lines.append("📺 季集：%s" % self._fmt_episode_list(
+                {int(first.get("season") or 1): eps}))
+        tmdb_dict = None
+        if first.get("tmdb_id"):
+            try:
+                tmdb_dict = self._tmdb_raw_info(
+                    int(first["tmdb_id"]), kind)
+            except Exception as err:
+                logger.debug(f"MpTtdLink 整合通知转存 TMDB 查询失败: {err}")
+        category = ""
+        if tmdb_dict:
+            try:
+                category = self._mp_category_name(tmdb_dict, kind) or ""
+            except Exception as err:
+                logger.debug(f"MpTtdLink 整合通知转存分类推导失败: {err}")
+        if category:
+            lines.append("📁 类别：%s" % category)
+        group_name = next((i.get("group") for i in group if i.get("group")),
+                          "")
+        if group_name:
+            lines.append("👥 小组：%s" % group_name)
+        if quality:
+            if is_wash and old_quality and old_quality != quality:
+                lines.append("🌟 质量：%s → %s" % (old_quality, quality))
+            else:
+                lines.append("🌟 质量：%s" % quality)
+        if size_text:
+            lines.append(self._integrated_size_line(
+                size_text, max(1, len(eps)),
+                old_size if is_wash else "", 1))
+        if is_wash and wash_reason:
+            lines.append("🔄 洗版：%s" % wash_reason)
+        # 积分：同链接只计一次；未知（None）显示未知、不编造。
+        points_total = 0
+        points_known = False
+        points_deduped = False
+        points_seen = state.get("points_seen") or {}
+        for info in group:
+            if info.get("points") is None:
+                continue
+            points_known = True
+            link_key = str(info.get("points_link") or info.get("seen_key"))
+            if link_key in points_seen:
+                points_deduped = True
+                continue
+            points_seen[link_key] = datetime.now(_CST_TZ).isoformat(
+                timespec="seconds")
+            points_total += int(info["points"])
+        state["points_seen"] = points_seen
+        if points_known:
+            lines.append("🪙 积分：%d分%s" % (
+                points_total,
+                "（同链接只计一次）" if points_deduped else ""))
+        else:
+            lines.append("🪙 积分：未知")
+        rating = (tmdb_dict or {}).get("vote_average") if tmdb_dict else None
+        if rating:
+            try:
+                lines.append("⭐ 评分：%.1f" % float(rating))
+            except (TypeError, ValueError):
+                pass
+        lines.append("📡 来源：%s" % first.get("source_label"))
+        if first.get("tmdb_id"):
+            lines.append("🎬 TMDB：%s" % first["tmdb_id"])
+        poster = self._notify_poster(
+            first.get("subscribe"), tmdb_id=first.get("tmdb_id"),
+            kind=kind,
+            poster=(tmdb_dict or {}).get("poster_path") if tmdb_dict else "")
+        sent = self._notify(title_line, "\n".join(lines), image=poster,
+                            category="")
+        logger.info(
+            f"MpTtdLink 整合通知转存{'已发' if sent else '未发（开关）'}："
+            f"{title_line}（{len(group)} 条，来源 {first.get('source_label')}）")
+        return sent
+
+    def _integrated_transfer_watch_once(self, force: bool = False) -> Dict[str, Any]:
+        """2.5.22 转存监视单轮：频道监控 transfer-history + 联动订阅
+        候选（主动/Re0）+ 事件触发的未联动订阅候选，增量发整合通知。
+        首次启用只初始化水位线（不补发历史）；重启靠持久化水位线 +
+        seen 去重；停机超 24 小时只补最近 24 小时，防洪水。"""
+        if not getattr(self, "_integrated_notify", False):
+            return {"sent": 0, "skipped": "integrated_off"}
+        now_ts = time.time()
+        if not force and now_ts - float(
+                getattr(self, "_integrated_transfer_last", 0) or 0) \
+                < INTEGRATED_TRANSFER_INTERVAL:
+            return {"sent": 0, "skipped": "throttled"}
+        self._integrated_transfer_last = now_ts
+        now_dt = datetime.now(timezone.utc)
+        now_iso = datetime.now(_CST_TZ).isoformat(timespec="seconds")
+        with self._integrated_transfer_lock:
+            state = self._integrated_transfer_state_load()
+            if not state.get("initialized"):
+                state.update({
+                    "initialized": True,
+                    "wm_channel": now_iso,
+                    "wm_cand": now_iso,
+                    "wm_events": now_iso,
+                })
+                self._integrated_transfer_state_save(state)
+                logger.info(
+                    "MpTtdLink 整合通知转存监视水位线已初始化"
+                    "（历史转存不补发，之后新转存才发）")
+                return {"sent": 0, "initialized": True}
+            seen = state.get("seen") or {}
+
+            def _since(wm_key: str):
+                wm_dt = self._parse_time(state.get(wm_key))
+                floor = now_dt - timedelta(
+                    seconds=INTEGRATED_TRANSFER_MAX_LOOKBACK)
+                if wm_dt is None:
+                    return floor
+                since = wm_dt - timedelta(
+                    seconds=INTEGRATED_TRANSFER_OVERLAP)
+                return max(since, floor)
+
+            infos: List[Dict[str, Any]] = []
+            channel_infos, channel_ok = \
+                self._integrated_transfer_channel_infos(
+                    _since("wm_channel"), seen)
+            infos.extend(channel_infos)
+            # 联动订阅候选（主动转存/Re0/频道命中订阅）。
+            cand_since = _since("wm_cand")
+            linked_ttd_ids = set()
+            try:
+                links = self._load_links() or {}
+            except Exception as err:
+                logger.debug(f"MpTtdLink 整合通知转存读 links 失败: {err}")
+                links = {}
+            for k, link in links.items():
+                ttd_id = (link or {}).get("ttd_id")
+                if ttd_id is None:
+                    continue
+                linked_ttd_ids.add(str(ttd_id))
+                try:
+                    subscribe = self._get_subscribe(int(k))
+                except (TypeError, ValueError):
+                    subscribe = None
+                meta = {
+                    "title": getattr(subscribe, "name", "")
+                    or (link or {}).get("title") or "",
+                    "year": getattr(subscribe, "year", None),
+                    "kind": _media_kind(subscribe) if subscribe else "tv",
+                    "tmdb_id": (link or {}).get("tmdb_id"),
+                    "subscribe": subscribe,
+                }
+                try:
+                    infos.extend(self._integrated_transfer_candidate_infos(
+                        ttd_id, meta, cand_since, seen))
+                except Exception as err:
+                    logger.debug(
+                        f"MpTtdLink 整合通知转存候选拉取失败 ttd={ttd_id}: {err}")
+            # 事件路：未联动 TTD 订阅的新转存（事件只作触发，详情仍
+            # 走候选，保证字段与积分口径一致）。
+            try:
+                ok_ev, _st_ev, body_ev = self._ttd_request(
+                    "GET", "/api/media/subscriptions/events?limit=100",
+                    timeout=15)
+            except Exception as err:
+                ok_ev, body_ev = False, None
+                logger.debug(f"MpTtdLink 整合通知转存事件拉取异常: {err}")
+            if ok_ev:
+                wm_events_dt = self._parse_time(state.get("wm_events"))
+                trigger_ids = []
+                max_event_at = state.get("wm_events") or ""
+                for ev in self._as_list(body_ev):
+                    if not isinstance(ev, dict):
+                        continue
+                    at = str(ev.get("created_at") or "").strip()
+                    if at and at > str(max_event_at):
+                        max_event_at = at
+                    ev_dt = self._parse_time(at)
+                    if ev_dt is None or (wm_events_dt is not None
+                                         and ev_dt <= wm_events_dt):
+                        continue
+                    ev_type = str(ev.get("event_type") or "").lower()
+                    ev_st = str(ev.get("status") or "").lower()
+                    detail = ev.get("detail") \
+                        if isinstance(ev.get("detail"), dict) else {}
+                    try:
+                        transferred_count = int(
+                            detail.get("transferred_count") or 0)
+                    except (TypeError, ValueError):
+                        transferred_count = 0
+                    if not ((ev_type == "transfer_succeeded"
+                             and ev_st == "transferred")
+                            or (ev_type == "check_finished"
+                                and ev_st == "success"
+                                and transferred_count > 0)):
+                        continue
+                    sub_id = ev.get("subscription_id")
+                    if sub_id is None or str(sub_id) in linked_ttd_ids:
+                        continue
+                    if str(sub_id) not in trigger_ids:
+                        trigger_ids.append(str(sub_id))
+                if max_event_at:
+                    state["wm_events"] = max_event_at
+                if trigger_ids:
+                    ttd_subs = {}
+                    for item in (self._ttd_subscriptions_list() or []):
+                        if isinstance(item, dict) \
+                                and item.get("id") is not None:
+                            ttd_subs[str(item["id"])] = item
+                    for sub_id in trigger_ids:
+                        sub = ttd_subs.get(sub_id) or {}
+                        media_type = str(sub.get("entity_type")
+                                         or sub.get("media_type")
+                                         or "").strip().lower()
+                        meta = {
+                            "title": str(sub.get("title")
+                                         or sub.get("name") or ""),
+                            "year": sub.get("year")
+                            or sub.get("release_year"),
+                            "kind": "movie" if media_type == "movie"
+                            else "tv",
+                            "tmdb_id": sub.get("tmdb_id")
+                            or sub.get("tmdbId") or sub.get("media_id"),
+                            "subscribe": None,
+                        }
+                        try:
+                            infos.extend(
+                                self._integrated_transfer_candidate_infos(
+                                    sub_id, meta, cand_since, seen))
+                        except Exception as err:
+                            logger.debug(
+                                f"MpTtdLink 整合通知转存未联动候选拉取失败"
+                                f" ttd={sub_id}: {err}")
+            # 分组发送（同剧同季同来源合并一条），处理过即记 seen，
+            # 开关关掉未发也不在日后补发。
+            groups: Dict[tuple, List[Dict[str, Any]]] = {}
+            for info in sorted(infos, key=lambda i: i.get("at_dt")
+                               or now_dt):
+                gkey = (info.get("title"), info.get("season"),
+                        info.get("source_label"))
+                groups.setdefault(gkey, []).append(info)
+            sent_groups = 0
+            max_channel_at = state.get("wm_channel") or ""
+            max_cand_at = state.get("wm_cand") or ""
+            for group in groups.values():
+                if self._integrated_transfer_send_group(group, state):
+                    sent_groups += 1
+                for info in group:
+                    seen[info["seen_key"]] = now_iso
+                    if str(info["seen_key"]).startswith("chan:"):
+                        if str(info.get("at") or "") > str(max_channel_at):
+                            max_channel_at = str(info["at"])
+                    elif str(info.get("at") or "") > str(max_cand_at):
+                        max_cand_at = str(info["at"])
+            state["seen"] = seen
+            if channel_ok and max_channel_at:
+                state["wm_channel"] = max_channel_at
+            if max_cand_at:
+                state["wm_cand"] = max_cand_at
+            self._integrated_transfer_state_save(state)
+            return {"sent": sent_groups, "infos": len(infos)}
+
+    # ---- 未识别 / 整理失败 ----
+
+    @staticmethod
+    def _integrated_recognition(rec: Dict[str, Any]) -> Dict[str, Any]:
+        extra = rec.get("extra") if isinstance(rec, dict) else None
+        if not isinstance(extra, dict):
+            extra = {}
+            raw_extra = rec.get("extra_json") if isinstance(rec, dict) else None
+            if isinstance(raw_extra, str) and raw_extra.strip():
+                try:
+                    parsed = json.loads(raw_extra)
+                    if isinstance(parsed, dict):
+                        extra = parsed
+                except (TypeError, ValueError):
+                    pass
+            elif isinstance(raw_extra, dict):
+                extra = raw_extra
+        recognition = extra.get("recognition")
+        if not isinstance(recognition, dict):
+            recognition = {}
+        context = recognition.get("context")
+        if not isinstance(context, dict):
+            # 旧记录 recognition 本身就是 context 形态。
+            context = recognition
+        return {"extra": extra, "recognition": recognition,
+                "context": context}
+
+    @classmethod
+    def _integrated_classify_failure(cls, rec: Dict[str, Any]) -> Tuple[str, str]:
+        """整理失败/未识别分类 → (类别, 原因)。
+        auto_retry 可自动重试 / normal 正常未识别只计数 /
+        need_manual 需人工 / defer 延迟重试 / ignore 忽略。
+        media_probe_error 含签名直链，绝不进原因文本。"""
+        status = str(rec.get("status") or "").strip()
+        if status == "unknown":
+            return ("ignore", "旧 unknown 记录忽略")
+        if status not in ("failed", "unrecognized"):
+            return ("ignore", "非失败状态")
+        parts = cls._integrated_recognition(rec)
+        extra, recognition, context = (parts["extra"], parts["recognition"],
+                                       parts["context"])
+        reason_code = str(recognition.get("reason_code")
+                          or extra.get("reason_code") or "").strip()
+        ai_error = str(recognition.get("ai_error") or "").strip()
+        tmdb_attempt = recognition.get("tmdb_attempt") or {}
+        upstream = bool(isinstance(tmdb_attempt, dict)
+                        and tmdb_attempt.get("upstream_failure"))
+        if upstream or reason_code in ("upstream_failure", "ai_error") \
+                or ai_error:
+            return ("defer", "上游/AI 暂时失败，延迟重试不通知")
+        identity = str(context.get("identity_confidence") or "").strip()
+        known_tmdb = rec.get("tmdb_id") or context.get("tmdb_id")
+        keyword = str(context.get("keyword") or rec.get("title") or "").strip()
+        ep_evidence = context.get("episode_evidence") or {}
+        if not isinstance(ep_evidence, dict):
+            ep_evidence = {}
+        file_name = str(rec.get("file_name") or "")
+        if status == "failed":
+            if reason_code == "media_probe_failed":
+                if known_tmdb or keyword:
+                    return ("auto_retry",
+                            "媒体信息提取失败（身份已知），可自动重试")
+                return ("need_manual",
+                        "媒体信息提取失败且身份未知，需人工确认")
+            message = cls._integrated_sanitize(
+                rec.get("message") or rec.get("error_message") or "", 120)
+            return ("need_manual",
+                    "整理失败%s" % (("：" + message) if message else ""))
+        # unrecognized
+        if ep_evidence.get("conflict"):
+            return ("need_manual", "集号证据冲突，需人工确认集号")
+        if "variety" in reason_code:
+            return ("need_manual", "综艺期数无法对应集号，需人工确认")
+        has_episode = bool(ep_evidence.get("episode_num") is not None
+                           or re.search(r"\bS\d{1,2}E\d{1,4}\b",
+                                        file_name, re.I))
+        has_year = bool(re.search(r"(?:19|20)\d{2}", file_name))
+        standard_name = has_episode or has_year
+        if identity in ("", "none") and not has_episode and not standard_name:
+            return ("need_manual",
+                    "无集号证据且身份未知，命名无法确认，需人工处理")
+        if reason_code == "tmdb_no_match" and standard_name:
+            return ("normal",
+                    "正常未识别：命名规范但 TMDB 无匹配，只计数不逐条通知")
+        if standard_name and identity not in ("", "none"):
+            return ("normal",
+                    "正常未识别：身份与命名明确但 TMDB 无匹配，只计数")
+        if standard_name:
+            return ("normal",
+                    "正常未识别：命名规范但 TMDB 无匹配，只计数不逐条通知")
+        return ("need_manual", "未识别且命名/身份证据不足，需人工处理")
+
+    def _integrated_fail_load(self) -> Dict[str, Any]:
+        data = self._load_data(INTEGRATED_FAIL_KEY, {})
+        if not isinstance(data, dict):
+            data = {}
+        if not isinstance(data.get("items"), dict):
+            data["items"] = {}
+        return data
+
+    def _integrated_fail_save(self, data: Dict[str, Any]) -> None:
+        try:
+            items = data.get("items") or {}
+            if len(items) > INTEGRATED_FAIL_KEEP:
+                ordered = sorted(
+                    items.items(),
+                    key=lambda kv: str((kv[1] or {}).get("first_seen") or ""))
+                data["items"] = dict(ordered[-INTEGRATED_FAIL_KEEP:])
+        except Exception as err:
+            logger.debug(f"MpTtdLink 失败台账修剪失败（照常保存）: {err}")
+        self._save_data_safe(INTEGRATED_FAIL_KEY, data)
+
+    def _integrated_failure_scan(self, records: List[Dict[str, Any]]) -> None:
+        """整理监视增量新记录 → 失败分类处理（水位线外存量不进这里）。"""
+        if not getattr(self, "_integrated_notify", False):
+            return
+        normal_count = 0
+        notify_budget = INTEGRATED_FAIL_NOTIFY_PER_ROUND
+        for rec in records or []:
+            if not isinstance(rec, dict):
+                continue
+            if str(rec.get("source") or "") not in ("115网盘", "115网盘分享"):
+                continue
+            if str(rec.get("status") or "") not in ("failed", "unrecognized"):
+                continue
+            record_id = rec.get("id")
+            if record_id is None or str(record_id) == "":
+                continue
+            # 列表记录可能不带 extra/recognition：拉 detail 补分类依据，
+            # 否则 media_probe_failed 会误判需人工刷屏（每轮限量防爆）。
+            if not isinstance(rec.get("extra"), dict) \
+                    and not rec.get("extra_json"):
+                detail = self._integrated_detail(record_id)
+                if isinstance(detail, dict):
+                    merged = dict(detail)
+                    merged.update({k: v for k, v in rec.items()
+                                   if v not in (None, "")})
+                    if isinstance(detail.get("extra"), dict):
+                        merged["extra"] = detail["extra"]
+                    if detail.get("extra_json"):
+                        merged["extra_json"] = detail["extra_json"]
+                    rec = merged
+            cls_name, reason = self._integrated_classify_failure(rec)
+            if cls_name == "ignore":
+                continue
+            with self._integrated_lock:
+                data = self._integrated_fail_load()
+                entry = data["items"].get(str(record_id))
+                if isinstance(entry, dict) and entry.get("state") in (
+                        "counted", "ignored", "resolved", "notified",
+                        "processing", "submitted"):
+                    continue
+                now = datetime.now(_CST_TZ).isoformat(timespec="seconds")
+                if not isinstance(entry, dict):
+                    entry = {
+                        "record_id": record_id,
+                        "source": rec.get("source"),
+                        "status": rec.get("status"),
+                        "file_name": str(rec.get("file_name") or "")[:300],
+                        "tmdb_id": rec.get("tmdb_id"),
+                        "title": rec.get("title") or "",
+                        "attempts": 0, "first_seen": now,
+                    }
+                entry["cls"] = cls_name
+                entry["reason"] = reason
+                entry["last_seen"] = now
+                if cls_name == "normal":
+                    entry["state"] = "counted"
+                    normal_count += 1
+                elif cls_name == "defer":
+                    entry["state"] = "defer"
+                    entry["next_retry"] = (
+                        datetime.now(_CST_TZ) + timedelta(minutes=30)
+                    ).isoformat(timespec="seconds")
+                elif cls_name == "auto_retry":
+                    entry["state"] = "retry_pending"
+                    entry["next_retry"] = now
+                elif cls_name == "need_manual":
+                    if notify_budget > 0:
+                        entry["state"] = "notify_pending"
+                        notify_budget -= 1
+                    else:
+                        entry["state"] = "notify_queued"
+                data["items"][str(record_id)] = entry
+                self._integrated_fail_save(data)
+            if cls_name == "auto_retry":
+                self._start_background(
+                    self._integrated_smart_organize, str(record_id), "auto")
+            elif cls_name == "need_manual" \
+                    and entry.get("state") == "notify_pending":
+                self._integrated_notify_failure(entry)
+        if normal_count:
+            logger.info(
+                f"MpTtdLink 整合通知：本轮正常未识别 {normal_count} 条"
+                "（命名规范 TMDB 无匹配，只计数不逐条通知）")
+
+    def _integrated_failure_tick(self) -> None:
+        """每轮整理监视顺带：到期重试 + 排队失败通知限量发送。"""
+        if not getattr(self, "_integrated_notify", False):
+            return
+        now_ts = time.time()
+        if now_ts - float(getattr(self, "_integrated_tick_last", 0) or 0) < 55:
+            return
+        self._integrated_tick_last = now_ts
+        now = datetime.now(_CST_TZ).isoformat(timespec="seconds")
+        due_retry: List[str] = []
+        queued: List[Dict[str, Any]] = []
+        with self._integrated_lock:
+            data = self._integrated_fail_load()
+            changed = False
+            for rid, entry in list((data.get("items") or {}).items()):
+                if not isinstance(entry, dict):
+                    continue
+                state = entry.get("state")
+                if state in ("retry_pending", "defer") \
+                        and str(entry.get("next_retry") or "") <= now \
+                        and int(entry.get("attempts") or 0) \
+                        < INTEGRATED_RETRY_MAX:
+                    due_retry.append(str(rid))
+                elif state == "notify_queued" \
+                        and len(queued) < INTEGRATED_FAIL_NOTIFY_PER_ROUND:
+                    entry["state"] = "notify_pending"
+                    queued.append(dict(entry))
+                    changed = True
+            if changed:
+                self._integrated_fail_save(data)
+        for rid in due_retry[:10]:
+            self._start_background(
+                self._integrated_smart_organize, rid, "auto")
+        for entry in queued:
+            self._integrated_notify_failure(entry)
+
+    @staticmethod
+    def _integrated_buttons(record_id: Any) -> List[List[Dict[str, str]]]:
+        rid = str(record_id)
+        return [[
+            {"text": "智能整理",
+             "callback_data": "[PLUGIN]MpTtdLink|smart|%s" % rid},
+            {"text": "手动编辑",
+             "callback_data": "[PLUGIN]MpTtdLink|edit|%s" % rid},
+            {"text": "忽略",
+             "callback_data": "[PLUGIN]MpTtdLink|ignore|%s" % rid},
+        ]]
+
+    def _integrated_notify_failure(self, entry: Dict[str, Any]) -> None:
+        record_id = entry.get("record_id")
+        source_label = "115/分享整理" if entry.get("source") == "115网盘分享" \
+            else "115网盘整理"
+        status_label = "整理失败" if entry.get("status") == "failed" \
+            else "未识别需人工"
+        title = "⚠️ %s：%s" % (status_label,
+                               str(entry.get("file_name") or "")[:80])
+        lines = [
+            "📡 来源：TTD·%s" % source_label,
+            "❗ 原因：%s" % str(entry.get("reason") or ""),
+        ]
+        if entry.get("attempts"):
+            lines.append("🔁 已自动重试 %d 次仍失败" % int(entry["attempts"]))
+        lines.append(
+            "点「智能整理」自动识别重整；「手动编辑」回复 TMDB ID / 片名 / "
+            "新文件名（TTD 无自由改名接口，落到指定 TMDB 或搜索词生成"
+            "标准名）；「忽略」不再提醒。")
+        # 2.5.22 海报：能按 tmdb 关联到联动订阅才带（类型以订阅为准，
+        # 不猜电影/剧集），关联不到无图发送、不编造。
+        poster = ""
+        try:
+            _sid, _link = self._integrated_link_for_tmdb(entry.get("tmdb_id"))
+            _sub = self._get_subscribe(_sid) if _sid else None
+            if _sub is not None:
+                poster = self._notify_poster(
+                    _sub, tmdb_id=entry.get("tmdb_id"),
+                    kind=_media_kind(_sub))
+        except Exception as err:
+            logger.debug(f"MpTtdLink 整合通知失败海报解析失败（无图发送）: {err}")
+        sent = self._notify(title, "\n".join(lines), image=poster,
+                            category="ingest",
+                            buttons=self._integrated_buttons(record_id))
+        with self._integrated_lock:
+            data = self._integrated_fail_load()
+            cur = data["items"].get(str(record_id))
+            if isinstance(cur, dict):
+                cur["state"] = "notified" if sent else "counted"
+                cur["notified_at"] = datetime.now(_CST_TZ).isoformat(
+                    timespec="seconds")
+                data["items"][str(record_id)] = cur
+                self._integrated_fail_save(data)
+        logger.info(
+            f"MpTtdLink 整合通知失败通知{'已发' if sent else '未发（开关）'}"
+            f" record={record_id} 原因={entry.get('reason')}")
+
+    def _integrated_detail(self, record_id: Any) -> Optional[Dict[str, Any]]:
+        ok, _status, body = self._ttd_request(
+            "GET", "/api/organize-history/detail?record_id=%s" % record_id)
+        if not ok or not isinstance(body, dict):
+            return None
+        detail = body.get("detail_data") or {}
+        if isinstance(detail, dict) and isinstance(detail.get("record"), dict):
+            return detail["record"]
+        return None
+
+    def _integrated_ai_recognize(self, filename: str) -> Optional[Dict[str, Any]]:
+        ok, _status, body = self._ttd_request(
+            "POST", "/api/ai-media-parser/recognize",
+            json={"filename": filename}, timeout=60)
+        if ok and isinstance(body, dict):
+            return body
+        return None
+
+    def _integrated_reorganize(self, record_id: Any, tmdb_id: Any,
+                               media_type: str,
+                               selected_title: str) -> Tuple[bool, str, str]:
+        """调 TTD reorganize（非幂等 POST，_ttd_request 不重试）。
+        返回 (已提交, task_id, 消息)。"""
+        payload = {
+            "record_id": int(record_id) if str(record_id).isdigit()
+            else record_id,
+            "tmdb_id": int(tmdb_id) if str(tmdb_id).isdigit() else tmdb_id,
+            "media_type": "movie" if str(media_type).lower() in (
+                "movie", "mov", "电影") else "tv",
+            "selected_title": str(selected_title or ""),
+        }
+        ok, status, body = self._ttd_request(
+            "POST", "/api/organize-history/reorganize",
+            json=payload, timeout=60)
+        if not ok:
+            message = ""
+            if isinstance(body, dict):
+                message = str(body.get("error") or body.get("message") or "")
+            return (False, "", self._integrated_sanitize(
+                message or ("HTTP %s" % status), 160))
+        task_id = ""
+        if isinstance(body, dict):
+            _data = body.get("data") if isinstance(body.get("data"), dict) else {}
+            task_id = str(body.get("task_id") or body.get("id")
+                          or _data.get("task_id") or "")
+        return (True, task_id, "已提交重新整理")
+
+    def _integrated_poll_task(self, task_id: str,
+                              timeout_seconds: int = 120) -> str:
+        """轮询 reorganize-task-status：success / failed / unknown。"""
+        if not task_id:
+            return "unknown"
+        deadline = time.time() + timeout_seconds
+        while time.time() < deadline:
+            ok, _status, body = self._ttd_request(
+                "GET",
+                "/api/organize-history/reorganize-task-status?id=%s" % task_id,
+                timeout=15)
+            if ok and isinstance(body, dict):
+                data = body.get("data") if isinstance(body.get("data"), dict) \
+                    else body
+                state = str(data.get("status") or data.get("state")
+                            or "").lower()
+                if state in ("success", "succeeded", "completed", "done",
+                             "ok", "finished"):
+                    return "success"
+                if state in ("failed", "fail", "error", "cancelled",
+                             "canceled"):
+                    return "failed"
+                if data.get("success") is True and not state:
+                    return "success"
+            time.sleep(5)
+        return "unknown"
+
+    def _integrated_smart_organize(self, record_key: str,
+                                   actor: str = "auto") -> Tuple[bool, str]:
+        """智能整理：身份已知直接 reorganize，否则 AI 识别文件名后
+        reorganize。自动路径上限 3 次退避，仍失败发按钮通知；
+        手动按钮路径不计自动次数、结果回执由调用方发。"""
+        with self._integrated_lock:
+            data = self._integrated_fail_load()
+            entry = data["items"].get(str(record_key))
+            if not isinstance(entry, dict):
+                return (False, "记录不存在或已处理")
+            if entry.get("state") == "processing":
+                started = str(entry.get("processing_at") or "")
+                try:
+                    age = (datetime.now(_CST_TZ)
+                           - datetime.fromisoformat(started)).total_seconds()
+                except (TypeError, ValueError):
+                    age = 9999
+                if age < 600:
+                    return (False, "正在处理中，请勿重复点击")
+            if entry.get("state") in ("ignored", "resolved"):
+                return (False, "该记录已忽略/已解决")
+            if actor == "auto" \
+                    and int(entry.get("attempts") or 0) >= INTEGRATED_RETRY_MAX:
+                return (False, "自动重试已达上限")
+            entry["state"] = "processing"
+            entry["processing_at"] = datetime.now(_CST_TZ).isoformat(
+                timespec="seconds")
+            if actor == "auto":
+                entry["attempts"] = int(entry.get("attempts") or 0) + 1
+            data["items"][str(record_key)] = entry
+            self._integrated_fail_save(data)
+            entry = dict(entry)
+        record_id = entry.get("record_id")
+        result_ok = False
+        result_msg = ""
+        try:
+            rec = self._integrated_detail(record_id) or {}
+            parts = self._integrated_recognition(rec)
+            context = parts["context"]
+            tmdb_id = rec.get("tmdb_id") or context.get("tmdb_id") \
+                or entry.get("tmdb_id")
+            media_type = str(rec.get("media_type")
+                             or context.get("media_type") or "")
+            selected_title = str(context.get("keyword")
+                                 or rec.get("title")
+                                 or entry.get("title") or "")
+            file_name = str(rec.get("file_name")
+                            or entry.get("file_name") or "")
+            if not tmdb_id:
+                ai = self._integrated_ai_recognize(file_name)
+                if ai and ai.get("upstream_failure"):
+                    result_msg = "AI 识别上游暂时失败，延迟重试"
+                    self._integrated_smart_failed(
+                        record_key, entry, actor, defer=True)
+                    return (False, result_msg)
+                if ai and ai.get("recognized") and ai.get("tmdb_id"):
+                    tmdb_id = ai["tmdb_id"]
+                    media_type = str(ai.get("media_type") or media_type)
+                    selected_title = str(ai.get("standard_title")
+                                         or selected_title)
+                else:
+                    result_msg = "智能识别未匹配到 TMDB，请用手动编辑指定"
+                    self._integrated_smart_failed(record_key, entry, actor)
+                    return (False, result_msg)
+            if not media_type:
+                media_type = "tv" if re.search(
+                    r"\bS\d{1,2}E\d{1,4}\b", file_name, re.I) else "movie"
+            submitted, task_id, message = self._integrated_reorganize(
+                record_id, tmdb_id, media_type, selected_title)
+            if not submitted:
+                result_msg = "重新整理提交失败：%s" % message
+                self._integrated_smart_failed(record_key, entry, actor)
+                return (False, result_msg)
+            state = self._integrated_poll_task(task_id)
+            if state == "failed":
+                result_msg = "重新整理执行失败，请用手动编辑或稍后再试"
+                self._integrated_smart_failed(record_key, entry, actor)
+                return (False, result_msg)
+            result_ok = True
+            result_msg = ("智能整理成功，入库后将发入库通知"
+                          if state == "success" else
+                          "已提交重新整理，入库后将发入库通知")
+            with self._integrated_lock:
+                data = self._integrated_fail_load()
+                cur = data["items"].get(str(record_key))
+                if isinstance(cur, dict):
+                    cur["state"] = "resolved" if state == "success" \
+                        else "submitted"
+                    cur["resolved_at"] = datetime.now(_CST_TZ).isoformat(
+                        timespec="seconds")
+                    data["items"][str(record_key)] = cur
+                    self._integrated_fail_save(data)
+            logger.info(
+                f"MpTtdLink 整合通知智能整理 record={record_id} "
+                f"tmdb={tmdb_id} 结果={state}")
+            return (result_ok, result_msg)
+        except Exception as err:
+            logger.warning(
+                f"MpTtdLink 整合通知智能整理异常 record={record_id}: {err}")
+            self._integrated_smart_failed(record_key, entry, actor)
+            return (False, "智能整理异常，请查看日志")
+
+    def _integrated_smart_failed(self, record_key: str,
+                                 entry: Dict[str, Any], actor: str,
+                                 defer: bool = False) -> None:
+        """智能整理失败收尾：自动路径退避重试，达上限/手动路径转通知。"""
+        notify_entry = None
+        with self._integrated_lock:
+            data = self._integrated_fail_load()
+            cur = data["items"].get(str(record_key))
+            if not isinstance(cur, dict):
+                return
+            attempts = int(cur.get("attempts") or 0)
+            if defer and attempts < INTEGRATED_RETRY_MAX:
+                cur["state"] = "defer"
+                cur["next_retry"] = (
+                    datetime.now(_CST_TZ) + timedelta(minutes=30)
+                ).isoformat(timespec="seconds")
+            elif actor == "auto" and attempts < INTEGRATED_RETRY_MAX:
+                backoff = INTEGRATED_RETRY_BACKOFF[
+                    min(attempts, len(INTEGRATED_RETRY_BACKOFF)) - 1] \
+                    if attempts else INTEGRATED_RETRY_BACKOFF[0]
+                cur["state"] = "retry_pending"
+                cur["next_retry"] = (
+                    datetime.now(_CST_TZ) + timedelta(seconds=backoff)
+                ).isoformat(timespec="seconds")
+            elif actor == "auto":
+                cur["state"] = "notify_pending"
+                cur["reason"] = "%s；自动智能整理 %d 次仍失败" % (
+                    str(cur.get("reason") or "整理失败"), attempts)
+                notify_entry = dict(cur)
+            else:
+                cur["state"] = "notified"
+            data["items"][str(record_key)] = cur
+            self._integrated_fail_save(data)
+        if notify_entry is not None:
+            self._integrated_notify_failure(notify_entry)
+
+    # ---- TG 按钮 / 手动编辑对话 ----
+
+    def _integrated_admin_ids(self) -> set:
+        """管理员标识：MP 通知渠道配置的 Telegram chat id 集合。
+        读不到返回空集（宿主准入已把关，不因读不到误拒哥哥）。"""
+        ids = set()
+        try:
+            from app.schemas.types import SystemConfigKey
+            notifications = self.systemconfig.get(
+                SystemConfigKey.Notifications) or []
+            for item in notifications if isinstance(notifications, list) else []:
+                if not isinstance(item, dict):
+                    continue
+                config = item.get("config") or {}
+                if not isinstance(config, dict):
+                    continue
+                raw = str(config.get("TELEGRAM_CHAT_ID") or "")
+                for part in re.split(r"[,;\s]+", raw):
+                    if part.strip():
+                        ids.add(part.strip())
+        except Exception as err:
+            logger.debug(f"MpTtdLink 整合通知管理员名单读取失败: {err}")
+        return ids
+
+    def _integrated_is_admin(self, event_data: Dict[str, Any]) -> bool:
+        admin_ids = self._integrated_admin_ids()
+        if not admin_ids:
+            return True
+        candidates = {str(event_data.get(k) or "").strip()
+                      for k in ("userid", "original_chat_id", "chat_id")}
+        candidates.discard("")
+        return bool(candidates & admin_ids)
+
+    def _integrated_reply(self, event_data: Dict[str, Any], title: str,
+                          text: str, buttons: Any = None) -> None:
+        self._notify(title, text, category="",
+                     channel=event_data.get("channel"),
+                     userid=event_data.get("userid"),
+                     buttons=buttons)
+
+    @eventmanager.register(getattr(EventType, "MessageAction", "message.action"))
+    def _on_message_action(self, event: Event) -> None:
+        """失败通知按钮回调 + 手动编辑文本输入会话。"""
+        try:
+            event_data = getattr(event, "event_data", None) or {}
+            if not isinstance(event_data, dict):
+                event_data = {
+                    k: _ev_get(event_data, k)
+                    for k in ("plugin_id", "text", "userid", "channel",
+                              "source", "original_chat_id",
+                              "original_message_id", "input_text", "payload")}
+            if str(event_data.get("plugin_id") or "") != "MpTtdLink":
+                return
+            if not self._enabled \
+                    or not getattr(self, "_integrated_notify", False):
+                return
+            text = str(event_data.get("text") or "")
+            if text.startswith("plugin_input"):
+                self._integrated_handle_input(event_data, text)
+                return
+            if not self._integrated_is_admin(event_data):
+                logger.warning("MpTtdLink 整合通知按钮被非管理员点击，已拒绝")
+                self._integrated_reply(event_data, "无权限",
+                                       "该操作仅管理员可执行。")
+                return
+            parts = text.split("|")
+            action = parts[0] if parts else ""
+            record_key = parts[1] if len(parts) > 1 else ""
+            if action == "smart" and record_key:
+                self._integrated_reply(
+                    event_data, "智能整理", "已开始智能整理，完成后回执。")
+                self._start_background(
+                    self._integrated_smart_button_job, record_key,
+                    dict(event_data))
+            elif action == "ignore" and record_key:
+                with self._integrated_lock:
+                    data = self._integrated_fail_load()
+                    cur = data["items"].get(str(record_key))
+                    if isinstance(cur, dict):
+                        cur["state"] = "ignored"
+                        data["items"][str(record_key)] = cur
+                        self._integrated_fail_save(data)
+                self._integrated_reply(event_data, "已忽略",
+                                       "该记录不再提醒。")
+            elif action == "edit" and record_key:
+                self._integrated_start_edit(record_key, event_data)
+            elif action in ("pick", "confirm") and len(parts) >= 5:
+                self._start_background(
+                    self._integrated_confirm_choice, record_key,
+                    parts[2], parts[3], dict(event_data))
+            else:
+                logger.debug(f"MpTtdLink 整合通知未知按钮动作: {text[:80]}")
+        except Exception as err:
+            logger.warning(f"MpTtdLink 整合通知按钮处理失败: {err}")
+
+    def _integrated_smart_button_job(self, record_key: str,
+                                     event_data: Dict[str, Any]) -> None:
+        ok, message = self._integrated_smart_organize(record_key, "manual")
+        self._integrated_reply(
+            event_data, "智能整理" + ("完成" if ok else "未完成"), message,
+            buttons=None if ok else self._integrated_buttons(record_key))
+
+    def _integrated_start_edit(self, record_key: str,
+                               event_data: Dict[str, Any]) -> None:
+        with self._integrated_lock:
+            data = self._integrated_fail_load()
+            entry = data["items"].get(str(record_key)) or {}
+        file_name = str(entry.get("file_name") or "")
+        registered = False
+        try:
+            from app.application.messaging.plugin import \
+                plugin_input_interaction_manager
+            channel = event_data.get("channel")
+            try:
+                from app.schemas.types import NotificationChannel
+                if channel is not None and not isinstance(
+                        channel, NotificationChannel):
+                    channel = NotificationChannel(str(channel))
+            except Exception as err:
+                logger.debug(f"MpTtdLink 整合通知渠道归一失败: {err}")
+                channel = None
+            plugin_input_interaction_manager.create_or_replace(
+                user_id=str(event_data.get("userid") or ""),
+                plugin_id="MpTtdLink",
+                channel=channel,
+                source=event_data.get("source"),
+                username=None,
+                chat_id=event_data.get("original_chat_id"),
+                prompt_id=str(record_key),
+                timeout_seconds=600,
+                payload={"record_id": str(record_key),
+                         "action": "manual_edit"},
+                prompt_message_id=event_data.get("original_message_id"),
+            )
+            registered = True
+        except Exception as err:
+            logger.warning(f"MpTtdLink 整合通知登记输入会话失败: {err}")
+        if registered:
+            self._integrated_reply(
+                event_data, "手动编辑",
+                "文件：%s\n请直接回复一条：\n"
+                "1）TMDB ID（纯数字）\n"
+                "2）片名（将搜索候选供选择）\n"
+                "3）新文件名（将识别预览后确认）\n"
+                "说明：TTD 无自由改名接口，最终落到指定 TMDB / 搜索词"
+                "生成标准名重新整理。回复「取消」退出，10 分钟超时。"
+                % file_name)
+        else:
+            self._integrated_reply(
+                event_data, "手动编辑不可用",
+                "宿主文本输入会话不可用，请在 TTD 整理历史里手动处理该记录。")
+
+    def _integrated_handle_input(self, event_data: Dict[str, Any],
+                                 text: str) -> None:
+        payload = event_data.get("payload") or {}
+        if not isinstance(payload, dict):
+            payload = {}
+        record_key = str(payload.get("record_id")
+                         or event_data.get("prompt_id") or "")
+        if text.startswith("plugin_input_cancel"):
+            self._integrated_reply(event_data, "已取消",
+                                   "已退出手动编辑，可重新点「手动编辑」。")
+            return
+        if text.startswith("plugin_input_expired"):
+            self._integrated_reply(event_data, "已超时",
+                                   "手动编辑输入已超时，可重新点「手动编辑」。")
+            return
+        if not self._integrated_is_admin(event_data):
+            logger.warning("MpTtdLink 整合通知手动编辑被非管理员输入，已拒绝")
+            return
+        input_text = str(event_data.get("input_text") or "").strip()
+        if not record_key or not input_text:
+            return
+        self._start_background(
+            self._integrated_manual_input_job, record_key, input_text,
+            dict(event_data))
+
+    def _integrated_manual_input_job(self, record_key: str,
+                                     input_text: str,
+                                     event_data: Dict[str, Any]) -> None:
+        try:
+            with self._integrated_lock:
+                data = self._integrated_fail_load()
+                entry = dict(data["items"].get(str(record_key)) or {})
+            file_name = str(entry.get("file_name") or "")
+            # 1）纯数字 = TMDB ID
+            if re.fullmatch(r"\d{1,10}", input_text):
+                media_type = "tv" if re.search(
+                    r"\bS\d{1,2}E\d{1,4}\b", file_name, re.I) else "movie"
+                self._integrated_preview_choice(
+                    record_key, input_text, media_type,
+                    str(entry.get("title") or ""), event_data,
+                    "指定 TMDB ID")
+                return
+            # 2）像文件名 = 识别预览
+            if re.search(r"\.(mkv|mp4|ts|m2ts|iso|avi|rmvb|mov|wmv|flv|webm|strm)$",
+                         input_text, re.I) or re.search(
+                             r"\bS\d{1,2}E\d{1,4}\b", input_text, re.I):
+                ai = self._integrated_ai_recognize(input_text)
+                if ai and ai.get("recognized") and ai.get("tmdb_id"):
+                    self._integrated_preview_choice(
+                        record_key, str(ai["tmdb_id"]),
+                        str(ai.get("media_type") or "tv"),
+                        str(ai.get("standard_title") or ""),
+                        event_data,
+                        "识别预览：%s" % str(ai.get("standard_name") or ""))
+                    return
+                self._integrated_reply(
+                    event_data, "识别未匹配",
+                    "新文件名仍未识别到 TMDB，请改回复片名搜索或 TMDB ID。",
+                    buttons=self._integrated_buttons(record_key))
+                return
+            # 3）片名搜索候选
+            ok, _status, body = self._ttd_request(
+                "GET", "/api/tmdb-regex-rules/search-tmdb?query="
+                + quote_plus(input_text), timeout=30)
+            results = []
+            if ok and isinstance(body, dict):
+                results = [r for r in (body.get("results") or [])
+                           if isinstance(r, dict) and r.get("tmdb_id")]
+            if not results:
+                self._integrated_reply(
+                    event_data, "搜索无结果",
+                    "TMDB 未搜到《%s》，请换片名或直接回复 TMDB ID。"
+                    % input_text,
+                    buttons=self._integrated_buttons(record_key))
+                return
+            candidates = results[:5]
+            with self._integrated_lock:
+                data = self._integrated_fail_load()
+                cur = data["items"].get(str(record_key))
+                if isinstance(cur, dict):
+                    cur["candidates"] = {
+                        str(c["tmdb_id"]): {
+                            "title": str(c.get("title") or ""),
+                            "media_type": str(c.get("media_type") or "tv"),
+                            "year": str(c.get("year") or ""),
+                        } for c in candidates}
+                    data["items"][str(record_key)] = cur
+                    self._integrated_fail_save(data)
+            buttons = []
+            for cand in candidates:
+                label = "%s (%s) %s" % (
+                    str(cand.get("title") or cand.get("tmdb_id")),
+                    str(cand.get("year") or "?"),
+                    "剧集" if str(cand.get("media_type")) == "tv" else "电影")
+                buttons.append([{
+                    "text": label[:60],
+                    "callback_data": "[PLUGIN]MpTtdLink|pick|%s|%s|%s" % (
+                        record_key, cand.get("tmdb_id"),
+                        cand.get("media_type") or "tv"),
+                }])
+            self._integrated_reply(
+                event_data, "选择候选",
+                "《%s》搜索到 %d 个候选，点选后将预览确认再重新整理。"
+                % (input_text, len(candidates)), buttons=buttons)
+        except Exception as err:
+            logger.warning(f"MpTtdLink 整合通知手动编辑处理失败: {err}")
+            self._integrated_reply(event_data, "手动编辑失败",
+                                   "处理异常，请查看日志或重试。")
+
+    def _integrated_preview_choice(self, record_key: str, tmdb_id: str,
+                                   media_type: str, selected_title: str,
+                                   event_data: Dict[str, Any],
+                                   note: str) -> None:
+        media_type = "movie" if str(media_type).lower() in (
+            "movie", "mov", "电影") else "tv"
+        with self._integrated_lock:
+            data = self._integrated_fail_load()
+            cur = data["items"].get(str(record_key))
+            if isinstance(cur, dict):
+                cur["pending_choice"] = {
+                    "tmdb_id": str(tmdb_id), "media_type": media_type,
+                    "selected_title": str(selected_title or "")}
+                data["items"][str(record_key)] = cur
+                self._integrated_fail_save(data)
+                file_name = str(cur.get("file_name") or "")
+            else:
+                file_name = ""
+        buttons = [[
+            {"text": "确认整理",
+             "callback_data": "[PLUGIN]MpTtdLink|confirm|%s|%s|%s" % (
+                 record_key, tmdb_id, media_type)},
+            {"text": "取消",
+             "callback_data": "[PLUGIN]MpTtdLink|ignore|%s" % record_key},
+        ]]
+        self._integrated_reply(
+            event_data, "确认重新整理",
+            "文件：%s\n%s\nTMDB：%s（%s）%s\n确认后按此身份重新整理，"
+            "入库后将发入库通知。" % (
+                file_name, note, tmdb_id,
+                "电影" if media_type == "movie" else "剧集",
+                ("\n标题：%s" % selected_title) if selected_title else ""),
+            buttons=buttons)
+
+    def _integrated_confirm_choice(self, record_key: str, tmdb_id: str,
+                                   media_type: str,
+                                   event_data: Dict[str, Any]) -> None:
+        """候选点选先预览；确认按钮直接 reorganize 并回执。"""
+        # pick 与 confirm 共用入口：pending_choice 已存在且一致视为确认，
+        # 否则先预览（pick 路径）。
+        with self._integrated_lock:
+            data = self._integrated_fail_load()
+            cur = data["items"].get(str(record_key)) or {}
+            pending = cur.get("pending_choice") or {}
+            candidates = cur.get("candidates") or {}
+        selected_title = str(pending.get("selected_title") or "")
+        if not selected_title:
+            cand = candidates.get(str(tmdb_id)) or {}
+            selected_title = str(cand.get("title") or "")
+        is_confirm = str(pending.get("tmdb_id") or "") == str(tmdb_id)
+        if not is_confirm:
+            self._integrated_preview_choice(
+                record_key, tmdb_id, media_type, selected_title,
+                event_data, "已选择候选")
+            return
+        # 防重复点击：processing 占位
+        with self._integrated_lock:
+            data = self._integrated_fail_load()
+            cur = data["items"].get(str(record_key))
+            if not isinstance(cur, dict):
+                self._integrated_reply(event_data, "记录不存在",
+                                       "该记录已处理或不存在。")
+                return
+            if cur.get("state") == "processing":
+                self._integrated_reply(event_data, "处理中",
+                                       "正在重新整理，请勿重复点击。")
+                return
+            cur["state"] = "processing"
+            cur["processing_at"] = datetime.now(_CST_TZ).isoformat(
+                timespec="seconds")
+            cur.pop("pending_choice", None)
+            data["items"][str(record_key)] = cur
+            self._integrated_fail_save(data)
+        submitted, task_id, message = self._integrated_reorganize(
+            record_key, tmdb_id, media_type, selected_title)
+        if not submitted:
+            with self._integrated_lock:
+                data = self._integrated_fail_load()
+                cur = data["items"].get(str(record_key))
+                if isinstance(cur, dict):
+                    cur["state"] = "notified"
+                    data["items"][str(record_key)] = cur
+                    self._integrated_fail_save(data)
+            self._integrated_reply(
+                event_data, "重新整理失败",
+                "提交失败：%s" % message,
+                buttons=self._integrated_buttons(record_key))
+            return
+        state = self._integrated_poll_task(task_id)
+        with self._integrated_lock:
+            data = self._integrated_fail_load()
+            cur = data["items"].get(str(record_key))
+            if isinstance(cur, dict):
+                cur["state"] = "resolved" if state == "success" \
+                    else "submitted"
+                data["items"][str(record_key)] = cur
+                self._integrated_fail_save(data)
+        self._integrated_reply(
+            event_data, "重新整理" + ("完成" if state == "success" else "已提交"),
+            "已按 TMDB %s 重新整理%s，入库后将发入库通知。" % (
+                tmdb_id, "成功" if state == "success" else "（结果待确认）"))
+
     # ---------------- 持久化与通知 ----------------
 
     def _load_data(self, key: str, default: Any = None) -> Any:
@@ -23443,7 +26603,8 @@ class MpTtdLink(_PluginBase):
         return ""
 
     def _notify(self, title: str, text: str, image: str = "",
-                category: str = "") -> None:
+                category: str = "", buttons: Any = None,
+                channel: Any = None, userid: Any = None) -> bool:
         # v1.3.33：mtype 由 Subscribe 改为 Plugin（用户 2026-12-06 22:32 定：添加订阅后
         # 要第一时间通知；根因 H-03 已实锤：MP 按渠道 switchs 过滤消息，Telegram 频道
         # “通知”的 switchs 是 [资源下载、整理入库、媒体服务器、手动处理、插件、其它、智能体]，
@@ -23454,22 +26615,40 @@ class MpTtdLink(_PluginBase):
         # 传入供消息历史/其他渠道识别媒体海报。TTD 自有通知与 MP
         # 通知不强行合并（用户 2026-12-15 定），各自照发。
         if not self._notify_enabled:
-            return
+            return False
         # 2.5.8：分类开关关掉的类别不发送；类别为空/未知/开关缺失默认发送，
         # 不因新字段让旧调用或旧配置静默丢通知。
         switches = getattr(self, "_notify_switches", None) or {}
         if category in self.NOTIFY_CATEGORIES \
                 and switches.get(category, True) is False:
-            return
+            return False
+        # 2.5.22 标题只出现一次（哥哥实测测试通知标题重复两行）：宿主
+        # post_message 已把 title 作为标题行渲染，正文首行若与 title
+        # 完全相同则去掉，扫同类所有调用方（含旧入库通知）。
+        if title and text:
+            _lines = str(text).split("\n")
+            if _lines and _lines[0].strip() == str(title).strip():
+                text = "\n".join(_lines[1:]).lstrip("\n")
         poster = self._poster_url(image)
         if poster and not poster.startswith(("http://", "https://")):
             poster = ""
         try:
             mtype = NotificationType.Plugin if NotificationType is not None else None
+            # 2.5.20：buttons/channel/userid 透传宿主 post_message
+            # （TG 按钮与定向回复）；旧调用方不传，行为不变。
+            _kw: Dict[str, Any] = {}
+            if buttons:
+                _kw["buttons"] = buttons
+            if channel is not None:
+                _kw["channel"] = channel
+            if userid is not None:
+                _kw["userid"] = userid
             if poster:
                 self.post_message(mtype=mtype, title=title, text=text,
-                                  image=poster, poster=poster)
+                                  image=poster, poster=poster, **_kw)
             else:
-                self.post_message(mtype=mtype, title=title, text=text)
+                self.post_message(mtype=mtype, title=title, text=text, **_kw)
+            return True
         except Exception as err:
             logger.warning(f"MpTtdLink 发送通知失败: {err}")
+            return False

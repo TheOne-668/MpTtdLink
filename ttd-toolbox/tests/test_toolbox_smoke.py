@@ -17,10 +17,14 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(on_disk, toolbox.PLUGIN_MANIFEST)
 
     def test_actions(self):
-        action = next(i for i in toolbox.PLUGIN_MANIFEST["inputs"] if i["name"] == "action")
+        inputs = {i["name"]: i for i in toolbox.PLUGIN_MANIFEST["inputs"]}
         self.assertEqual(
-            [o["value"] for o in action["options"]],
-            ["reconcile", "backfill", "run_due", "re0_gate", "deeplink_guard", "sync_guard", "sync_config"],
+            [o["value"] for o in inputs["action_common"]["options"]],
+            ["backfill", "sync_config", "re0_gate"],
+        )
+        self.assertEqual(
+            [o["value"] for o in inputs["action"]["options"]],
+            ["", "reconcile", "run_due", "deeplink_guard", "sync_guard", "re0_gate"],
         )
 
     def test_no_private_identifiers(self):
@@ -98,7 +102,7 @@ class ConfigSync236Test(unittest.TestCase):
         orig = toolbox._sync_config_from_mp
         seen = {}
 
-        def fake_sync(mp_base, mp_token, data_dir):
+        def fake_sync(mp_base, mp_token, data_dir, dry_run=False):
             seen["mp_base"] = mp_base
             seen["mp_token"] = mp_token
             return {"status": "ok", "sync_at": "2026-12-18 14:00:00"}

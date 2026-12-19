@@ -3,22 +3,28 @@
  * 配置页保存回执验证（P1-19）。
  *
  * 用最小 Vue 打桩 + 联邦 import 打桩，真实加载
- * src/assets/__federation_expose_Config-96iMKgL1.js，驱动 onSave / Emby 重试，
+ * dist/assets/__federation_expose_Config-*.js（served 产物，动态定位），
+ * 驱动 onSave / Emby 重试，
  * 断言：保存后回读一致才显示“已保存”，不一致或读回失败时明确报错且不显示“已保存”。
  *
  * 运行：node tests/test_config_save_receipt.mjs
  * （本地临时布局可用 CONFIG_JS=/path/to/Config.js 覆盖待测文件路径。）
  */
-import { copyFile, mkdtemp, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const CONFIG_SRC =
-  process.env.CONFIG_JS ||
-  join(HERE, "..", "src", "assets", "__federation_expose_Config-96iMKgL1.js");
+async function resolveConfigSrc() {
+  if (process.env.CONFIG_JS) return process.env.CONFIG_JS;
+  const assets = join(HERE, "..", "dist", "assets");
+  const name = (await readdir(assets)).find((n) =>
+    /^__federation_expose_Config-.*\.js$/.test(n));
+  if (!name) throw new Error("dist/assets 下找不到 __federation_expose_Config-*.js");
+  return join(assets, name);
+}
 
 const VUE_STUB = `export function importShared(name) {
   if (name !== "vue") throw new Error("unexpected shared lib: " + name);
@@ -43,6 +49,8 @@ const VUE_STUB = `export function importShared(name) {
     createCommentVNode: (text) => ({ type: "comment", text }),
     openBlock: () => {},
     withCtx: (fn) => fn,
+    toDisplayString: (v) => (v == null ? "" : String(v)),
+    normalizeClass: (v) => v,
     resolveComponent: (name) => name,
   };
 }
@@ -84,7 +92,7 @@ async function loadComponent() {
   // 旧版 Node（无模块语法自动检测）下不声明会报 import 错。
   await writeFile(join(dir, "package.json"), JSON.stringify({ type: "module" }));
   await writeFile(join(dir, "__federation_fn_import-JrT3xvdd.js"), VUE_STUB);
-  await copyFile(CONFIG_SRC, join(dir, "Config.js"));
+  await copyFile(await resolveConfigSrc(), join(dir, "Config.js"));
   const mod = await import(pathToFileURL(join(dir, "Config.js")).href);
   return mod.default;
 }

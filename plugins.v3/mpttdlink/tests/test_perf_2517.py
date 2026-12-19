@@ -11,7 +11,7 @@
 """
 import unittest
 
-from _harness import load_plugin, new_plugin
+from _harness import load_plugin, new_plugin, package_version
 
 mod = load_plugin()
 
@@ -222,7 +222,7 @@ class ApiSnapshotTrimTest(unittest.TestCase):
         # 截头部 = 最近（两表按 at_raw 倒序），首条保留
         self.assertEqual(0, data["recent_transfers"][0]["i"])
         self.assertEqual(199, data["recent_transfers"][-1]["i"])
-        self.assertEqual("2.5.18", data["version"])
+        self.assertEqual(package_version(), data["version"])
         # 存储原量不动
         stored = self.plugin._data["display_snapshot"]
         self.assertEqual(250, len(stored["recent_transfers"]))

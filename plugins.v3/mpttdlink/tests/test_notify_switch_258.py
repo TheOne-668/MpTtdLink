@@ -3,12 +3,13 @@
 import importlib.util
 import os
 
-path = os.path.join(os.path.dirname(__file__), "__init__.py")
+path = os.path.join(os.path.dirname(__file__), "..", "__init__.py")
 spec = importlib.util.spec_from_file_location("mpttdlink258", path)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
-assert mod.MpTtdLink.plugin_version == "2.5.8"
+from _harness import package_version
+assert mod.MpTtdLink.plugin_version == package_version(), mod.MpTtdLink.plugin_version
 cats = mod.MpTtdLink.NOTIFY_CATEGORIES
 assert cats == ("linked", "link_failed", "unlinked", "ingest",
                 "auto_gapfill", "gapfill", "wash", "movie_oneshot")

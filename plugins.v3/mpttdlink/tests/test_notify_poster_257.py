@@ -5,7 +5,7 @@ import os
 import sys
 import types
 
-path = os.path.join(os.path.dirname(__file__), "__init__.py")
+path = os.path.join(os.path.dirname(__file__), "..", "__init__.py")
 spec = importlib.util.spec_from_file_location("mpttdlink257", path)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)

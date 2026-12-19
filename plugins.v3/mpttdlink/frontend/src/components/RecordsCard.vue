@@ -40,14 +40,14 @@
             </div>
             <v-chip size="x-small" variant="tonal">最新 {{ preview.length }} / 共 {{ mergedTotal }} 条</v-chip>
           </div>
+          <div v-for="r in leftItems" :key="recKey(r)">
           <RecItemCard
-            v-for="r in leftItems"
-            :key="recKey(r)"
             :rec="r"
             :movie-sids="movieSids"
             :movie-titles="movieTitles"
             :on-show="onShow"
           />
+          </div>
         </v-col>
         <v-col v-if="rightItems.length" cols="12" md="6">
           <div class="d-flex align-center justify-space-between mb-2 px-1">
@@ -55,19 +55,19 @@
               <v-icon size="small" style="color: var(--mpt-purple)">mdi-history</v-icon>
               <span style="font-size: 14px; font-weight: 700"><span class="mpt-latest-t1">最新记录（续）</span><span class="mpt-latest-t2">最新记录 2/2</span></span>
             </div>
-            <v-chip size="x-small" variant="tonal">第 {{ half + 1 }}–{{ preview.length }} 条</v-chip>
+            <v-chip size="x-small" variant="tonal">第 {{ splitIdx + 1 }}–{{ preview.length }} 条</v-chip>
           </div>
+          <div v-for="r in rightItems" :key="recKey(r)">
           <RecItemCard
-            v-for="r in rightItems"
-            :key="recKey(r)"
             :rec="r"
             :movie-sids="movieSids"
             :movie-titles="movieTitles"
             :on-show="onShow"
           />
+          </div>
         </v-col>
       </v-row>
-      <v-alert v-else type="info" variant="tonal" density="compact">暂无转存或下载记录。</v-alert>
+      <v-alert v-else type="info" variant="tonal" density="compact">暂无转存或下载记录（快照范围内无最新记录）。</v-alert>
       <div ref="recBoxRef" class="rec-table-box">
         <div class="rec-table-summary" role="button" tabindex="0" :style="showFullTable ? { 'border-bottom': '1px solid var(--mpt-w-007)' } : undefined" @click="showFullTable = !showFullTable" @keydown="onRecSummaryKeydown">
           <div class="d-flex align-center flex-wrap">
@@ -295,15 +295,17 @@ const preview = computed(() => {
   const head = base.slice(0, 20)
   if (!head.some((x) => x.is_failed)) {
     const firstFail = base.slice(20).find((x) => x.is_failed)
-    if (firstFail) head.push(firstFail)
+    // 2.5.26（哥哥定）：一列 10 个、双列共 20 个封顶；失败条占末位，
+    // 不再追加第 21 条把右列撑长、左下留大缺口。
+    if (firstFail) head.splice(19, 1, firstFail)
   }
-  // 2.4.87：不再凑偶数丢条（奇数丢 1 条、只剩 1 条时整块消失）；
-  // 左右列差 1 条可接受，右列为空时模板隐藏右列。
   return head
 })
-const half = computed(() => Math.ceil(preview.value.length / 2))
-const leftItems = computed(() => preview.value.slice(0, half.value))
-const rightItems = computed(() => preview.value.slice(half.value))
+// 2.5.26（哥哥定）：双列固定一列 10 个（共 20 个），不再按实测高度
+// 分列偏离 10/10；不足 20 条时左右按条数对半均衡，右列为空时模板隐藏。
+const splitIdx = computed(() => Math.min(10, Math.ceil(preview.value.length / 2)))
+const leftItems = computed(() => preview.value.slice(0, splitIdx.value))
+const rightItems = computed(() => preview.value.slice(splitIdx.value))
 const hint = computed(
   () => `115 网盘 ${cloudTotal.value} 条 · MP 下载 ${ptTotal.value} 条`
 )

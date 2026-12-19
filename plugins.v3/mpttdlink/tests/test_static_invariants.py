@@ -15,7 +15,7 @@ import os
 import re
 import unittest
 
-from _harness import ROOT, PLUGIN_PATH, load_plugin
+from _harness import ROOT, PLUGIN_PATH, load_plugin, package_path
 
 
 class StaticInvariantsTest(unittest.TestCase):
@@ -76,7 +76,7 @@ class StaticInvariantsTest(unittest.TestCase):
 
     def test_version_matches_package_manifest(self):
         plugin = self.module.MpTtdLink()
-        manifest = os.path.join(ROOT, "package.v3.json")
+        manifest = package_path()
         if not os.path.isfile(manifest):
             self.skipTest("工作区未放置 package.v3.json（部署前由发布脚本校验）")
         data = json.load(open(manifest, encoding="utf-8"))

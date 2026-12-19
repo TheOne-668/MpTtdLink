@@ -66,7 +66,7 @@ const valueParts = computed(() => {
   background: var(--mpt-w-0014);
   border: 1px dashed var(--mpt-w-011);
 }
-/* 2.4.82（用户 10:21）：顶部卡片数字字号统一，显式 24px 不靠 text-h5/h6 差异。 */
+/* 2.4.82（老板 10:21）：顶部卡片数字字号统一，显式 24px 不靠 text-h5/h6 差异。 */
 .kpi-num { font-size: 24px; line-height: 1.25; letter-spacing: 0; font-variant-numeric: tabular-nums; }
 .kpi-dot {
   width: 7px;
