@@ -20,12 +20,12 @@
             <v-icon size="20" style="color: var(--mpt-gold)">mdi-television-play</v-icon>
           </div>
           <div>
-            <div class="d-flex align-center ga-2">
+            <div class="d-flex flex-wrap align-center ga-2">
               <span style="font-size: 17px; font-weight: 700; color: var(--mpt-text-1); letter-spacing: 0.01em">MP-TTD联动控制台</span>
               <span v-if="pluginVersion" class="version-badge">v{{ pluginVersion }}</span>
             </div>
             <div class="d-flex flex-wrap align-center ga-2 mt-1">
-              <span style="font-size: 12px; color: var(--mpt-text-3)">MpTtdLink 插件（MP-TTD联动）× ttd-toolbox（MP-TTD联动工具箱）</span>
+              <span style="font-size: 12px; color: var(--mpt-text-3)">MpTtdLink 插件 × ttd-toolbox</span>
               <span v-if="snapshot" class="hdr-badge" :style="{ color: hdrDotColor }">
                 <span class="hdr-dot" :style="{ background: hdrDotColor }"></span>
                 {{ connVal }}

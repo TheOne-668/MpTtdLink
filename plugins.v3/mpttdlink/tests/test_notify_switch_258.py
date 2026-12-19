@@ -19,13 +19,14 @@ plugin._notify_enabled = True
 sent = []
 plugin.post_message = lambda **kw: sent.append(kw)
 
-# 缺字段（无 _notify_switches / 空 dict）默认全开：每类都发
+# 缺字段（无 _notify_switches / 空 dict）按 2.5.68 发包默认回退：
+# 入库/联动失败/新增订阅补全发，其余五类不发
 for cat in cats:
     plugin._notify("t", "x", category=cat)
-assert len(sent) == len(cats), sent
+assert len(sent) == 3, sent
 plugin._notify_switches = {}
 plugin._notify("t", "x", category="ingest")
-assert len(sent) == len(cats) + 1
+assert len(sent) == 4
 
 # 关掉一类只停该类，其余照发；带海报逻辑不变
 plugin._notify_switches = {"ingest": False, "linked": True}
@@ -49,17 +50,21 @@ for cat in cats:
     plugin._notify("t", "x", category=cat)
 assert len(sent) == n
 
-# init_plugin 配置解析：缺字段默认 True，显式 False 生效
-# （只验解析片段逻辑，不跑完整 init 的线程启动）
-config = {"notify": True, "notify_ingest": False, "notify_wash": False}
-switches = {cat: bool(config.get("notify_" + cat, True)) for cat in cats}
-assert switches["ingest"] is False and switches["wash"] is False
-assert all(switches[c] for c in cats if c not in ("ingest", "wash"))
+# init_plugin 配置解析：缺字段按 NOTIFY_DEFAULTS 回退，显式值生效
+# （只验解析片段逻辑，不跑完整 init 的线程启动；完整 init 见
+# test_notify_defaults_2568）
+config = {"notify": True, "notify_ingest": False, "notify_linked": True}
+switches = {cat: bool(config.get("notify_" + cat,
+                                 mod.MpTtdLink.NOTIFY_DEFAULTS[cat]))
+            for cat in cats}
+assert switches["ingest"] is False and switches["linked"] is True
+assert switches == {**mod.MpTtdLink.NOTIFY_DEFAULTS,
+                    "ingest": False, "linked": True}
 
-# get_form 默认模型含 8 个分类开关且全 True
+# get_form 默认模型含 8 个分类开关且与 NOTIFY_DEFAULTS 一致
 form, model = plugin.get_form()
 for cat in cats:
-    assert model["notify_" + cat] is True, cat
-assert model["notify"] is True
+    assert model["notify_" + cat] is mod.MpTtdLink.NOTIFY_DEFAULTS[cat], cat
+assert model["notify"] is True and model["integrated_notify"] is True
 
 print("ALL PASS", mod.MpTtdLink.plugin_version)

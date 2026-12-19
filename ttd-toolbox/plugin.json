@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "mp-ttd-link-toolbox",
   "name": "MP-TTD联动工具箱",
-  "version": "2.3.19",
+  "version": "2.3.20",
   "description": "ttd-toolbox（MP-TTD联动工具箱），与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对。每天自动对账 MoviePilot 与 TgtoDrive 的追剧缺集：汇报缺哪些集、今日积分与洗版；对账/补搜不自动转存；Re0 解锁 gate（解锁门控）免费/0 分直接转存，付费仅确实缺集时才解锁，并补发汇总通知。",
   "author": "TheOne-668",
   "timeout": 900,

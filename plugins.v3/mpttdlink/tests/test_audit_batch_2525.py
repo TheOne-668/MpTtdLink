@@ -58,7 +58,7 @@ class AuditBatch2525Test(unittest.TestCase):
     def test_test_samples_five(self):
         for kw in ("开始下载【测试】", "新转存剧集【测试】",
                    "新入库剧集【测试】", "洗版入库【测试】",
-                   "整理失败：测试文件"):
+                   "整理失败【测试】"):
             self.assertIn(kw, self.src)
         # 失败样例文件名只在标题出现一次（正文无文件行）
         self.assertEqual(self.src.count("📄 文件：测试文件"), 0)

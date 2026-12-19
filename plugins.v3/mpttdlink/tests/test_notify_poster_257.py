@@ -48,7 +48,7 @@ assert plugin._notify_plans_poster([]) == ""
 plugin._notify("标题", "正文", image="/p.jpg")
 assert sent[-1]["image"] == "https://image.tmdb.org/t/p/w342/p.jpg"
 assert sent[-1]["poster"] == sent[-1]["image"]
-assert sent[-1]["title"] == "标题" and sent[-1]["text"] == "正文"
+assert sent[-1]["title"] == "标题" and sent[-1]["text"] == "\n正文"  # 标题与正文间空一行
 plugin._notify("标题2", "正文2")
 assert "image" not in sent[-1] and "poster" not in sent[-1]
 # 开关关：不发送

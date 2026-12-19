@@ -74,18 +74,20 @@ class DownloadNotify2522Test(unittest.TestCase):
         plugin._integrated_download_notify(download_event())
         self.assertEqual(len(plugin.sent), 1)
         msg = plugin.sent[0]
-        self.assertIn("🔄洗版下载", msg["title"])
+        # 2.5.45/2.5.52 定稿：片名第一行、动作第二行，图标后加空格
+        self.assertEqual(msg["title"], "🔄 《你是我的眼》(2015)\n洗版下载")
         # 标题只出现一次：正文不含标题行
         self.assertNotIn(msg["title"], msg["text"])
         text = msg["text"]
-        for needle in ("S01 E1-E32", "站点：天空", "类别：国产剧",
+        for needle in ("S01 E1-E32", "站点：天空", "分类：国产剧",
                        "小组：HDSWEB", "质量：", "HQ", "大小（合计 32 集）：", "单集平均",
                        "洗版：", "高码", "做种：42", "发布：2026-12-18",
                        "免费剩余：6天", "促销：2X免费", "Hit&Run：是",
                        "标签：国语、中字", "名称：", "描述：",
-                       "来源：MP·站点下载（主动订阅洗版 · 天空）",
-                       "积分：0分"):
+                       "来源：MP·站点下载（主动订阅洗版 · 天空）"):
             self.assertIn(needle, text)
+        # 2.5.51 定稿：积分行只有 Re0 资源显示，MP 站点下载不显示
+        self.assertNotIn("积分：", text)
         # 海报带上（media poster_path）
         self.assertTrue(msg.get("image"), msg)
         self.assertIn("poster.jpg", msg["image"])
@@ -162,7 +164,7 @@ class TransferNotify2522Test(unittest.TestCase):
         msg = plugin.sent[0]
         self.assertIn("新转存剧集", msg["title"])
         self.assertNotIn(msg["title"], msg["text"])
-        self.assertIn("TTD·115转存（Re0）", msg["text"])
+        self.assertIn("TTD·115转存（主动订阅 · Re0）", msg["text"])
         self.assertIn("积分：3分", msg["text"])
         self.assertIn("S01 E1", msg["text"])
         self.assertTrue(msg.get("image"))
@@ -208,7 +210,8 @@ class TransferNotify2522Test(unittest.TestCase):
         self.assertEqual(len(plugin.sent), 1)
         text = plugin.sent[0]["text"]
         self.assertIn("频道监控 · testchannel", text)
-        self.assertIn("积分：0分", text)
+        # 2.5.51 定稿：积分行只有 Re0 资源显示，频道监控非 Re0 不显示
+        self.assertNotIn("积分：", text)
         self.assertIn("S01 E5", text)
 
 
@@ -229,7 +232,7 @@ class PosterAndTitle2522Test(unittest.TestCase):
         plugin = make_plugin()
         plugin._notify("🎬《测试》新入库", "🎬《测试》新入库\n📺 季集：S01 E1",
                        category="ingest")
-        self.assertEqual(plugin.sent[0]["text"], "📺 季集：S01 E1")
+        self.assertEqual(plugin.sent[0]["text"], "\n📺 季集：S01 E1")
 
 
 class SameHash2522Test(unittest.TestCase):

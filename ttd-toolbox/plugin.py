@@ -119,7 +119,7 @@ PLUGIN_MANIFEST = {
     "schema_version": 1,
     "id": "mp-ttd-link-toolbox",
     "name": "MP-TTD联动工具箱",
-    "version": "2.3.19",
+    "version": "2.3.20",
     "description": "ttd-toolbox（MP-TTD联动工具箱），与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对。每天自动对账 MoviePilot 与 TgtoDrive 的追剧缺集：汇报缺哪些集、今日积分与洗版；对账/补搜不自动转存；Re0 解锁 gate（解锁门控）免费/0 分直接转存，付费仅确实缺集时才解锁，并补发汇总通知。",
     "author": "TheOne-668",
     "timeout": 900,
@@ -3513,9 +3513,20 @@ def _sync_config_from_mp(mp_base, mp_token, data_dir, dry_run=False):
         print("⚠️ 配置同步失败：%s" % state["error"])
         return state
     try:
+        # 2.3.20：同步时回传三方对账今日已花，MP 今日消耗同口径显示
+        _report = None
+        try:
+            _led = _read_hdhive_ledger(data_dir)
+            if _led.get("available"):
+                _report = {"date": _led.get("date"), "total": _led.get("total", 0),
+                           "sub_total": _led.get("sub_total", 0),
+                           "gate_total": _led.get("gate_total", 0),
+                           "other_total": _led.get("other_total", 0)}
+        except Exception:
+            _report = None
         status, payload, _ = _http(
             "POST", mp_base + "/api/v1/plugin/MpTtdLink/toolbox_config",
-            token=mp_token, token_style="x-api-key", body={},
+            token=mp_token, token_style="x-api-key", body={"today_spent_report": _report},
             timeout=15, retries=1)
     except Exception as exc:
         state={"status":"error","error":"MP不可达，同步跳过：%s"%str(exc)[:160],"at":int(time.time())}

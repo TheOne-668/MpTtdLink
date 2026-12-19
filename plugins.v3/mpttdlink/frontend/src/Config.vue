@@ -38,40 +38,44 @@
     </v-row>
     <v-divider class="my-4" />
     <div class="text-subtitle-1 mb-2">通知设置</div>
-    <div class="text-caption text-medium-emphasis mb-2">总开关「发送通知」关则全部不发；总开关开时，关掉哪类就只停哪类。默认全开，与升级前一致。</div>
+    <div class="text-caption text-medium-emphasis mb-2">总开关「发送通知」关则全部不发；总开关开时，关掉哪类就只停哪类。各开关括号内为默认值，已有配置不被覆盖。</div>
     <v-row dense>
       <v-col cols="12" sm="3">
-        <v-switch v-model="config.notify_linked" label="已联动（默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <v-switch v-model="config.notify_linked" label="已联动（默认关）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12" sm="3">
         <v-switch v-model="config.notify_link_failed" label="联动失败（默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12" sm="3">
-        <v-switch v-model="config.notify_unlinked" label="已取消联动（默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <v-switch v-model="config.notify_unlinked" label="已取消联动（默认关）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12" sm="3">
         <v-switch v-model="config.notify_ingest" label="入库（含洗版入库、整理失败，默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12" sm="3">
-        <v-switch v-model="config.notify_auto_gapfill" label="自动补全（默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <v-switch v-model="config.notify_auto_gapfill" label="新增订阅补全（默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12" sm="3">
-        <v-switch v-model="config.notify_gapfill" label="一键补全（默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <v-switch v-model="config.notify_gapfill" label="一键补全汇总（默认关）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12" sm="3">
-        <v-switch v-model="config.notify_wash" label="一键洗版（默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <v-switch v-model="config.notify_wash" label="一键洗版汇总（默认关）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12" sm="3">
-        <v-switch v-model="config.notify_movie_oneshot" label="电影一次性搜索（默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <v-switch v-model="config.notify_movie_oneshot" label="电影一次性搜索（默认关）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12">
-        <v-switch v-model="config.integrated_notify" label="整合通知（下载/转存/真入库，默认关）" color="primary" hide-details density="compact" :disabled="!config.notify" />
-        <div class="text-caption text-medium-emphasis">开启后由本插件统一发整合通知，共三类：①下载（MP 开始下载，含洗版下载对比）；②转存（TTD 新转存，含 115 频道监控/主动转存/Re0）；③真入库（MP 主动订阅/手动下载本地入库、115 网盘整理实文件入库、午夜转移入库、洗版入库带旧版对比）。分享整理（另一 bot 发）与 MP 传 115 的第二份跳过，同一集多版本只发第一条。未识别/整理失败自动智能整理，仍失败发带按钮通知。需配合关闭 MediaServerMsg 新入库与 MP 整理入库通知，避免重复。关闭时保持旧行为（各通知照旧）。</div>
-        <div class="d-flex align-center ga-3 mt-2">
+        <v-switch v-model="config.integrated_notify" label="整合通知（下载/转存/真入库，默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <div class="text-caption text-medium-emphasis mt-1">开启后由本插件统一发整合通知，共三类：①下载（MP 开始下载，含洗版下载对比）；②转存（TTD 新转存，含 115 频道监控/主动转存/Re0）；③真入库（MP 主动订阅/手动下载本地入库、115 网盘整理实文件入库、午夜转移入库、洗版入库带旧版对比）。分享整理（另一 bot 发）与 MP 传 115 的第二份跳过，同一集多版本只发第一条。未识别/整理失败自动智能整理，仍失败发带按钮通知。需配合关闭 MediaServerMsg 新入库与 MP 整理入库通知，避免重复。关闭时保持旧行为（各通知照旧）。</div>
+        <div class="d-flex align-center ga-3 mt-3">
           <v-btn size="small" variant="outlined" rounded="lg" prepend-icon="mdi-bell-ring-outline" :loading="testingNotify" :disabled="!config.notify" @click="onTestIntegratedNotify">发送整合通知测试</v-btn>
           <span v-if="testNotifyMsg" class="text-caption" :class="testNotifyOk ? 'text-success' : 'text-error'">{{ testNotifyMsg }}</span>
         </div>
-        <div class="text-caption text-medium-emphasis">点一次发五条标记【测试】的样例（下载 / 转存 / 新入库 / 洗版入库 / 整理失败带按钮，均带海报）到通知渠道，先看效果再决定是否开启整合通知；不写台账、不触发整理。</div>
+        <div class="text-caption text-medium-emphasis mt-2">点一次发五条标记【测试】的样例（下载 / 转存 / 新入库 / 洗版入库 / 整理失败带按钮，均带海报）到通知渠道，先看效果再决定是否开启整合通知；不写台账、不触发整理。</div>
+      </v-col>
+      <v-col cols="12">
+        <v-switch v-model="config.emby_refresh_115" label="115整理后刷新Emby（默认开）" color="primary" hide-details density="compact" />
+        <div class="text-caption text-medium-emphasis mt-1">TTD 115网盘整理（实文件）完成后，本插件按实际落点路径通知 Emby 精准刷新该路径，Emby 立即扫入库并触发真入库通知，不用等定时扫描（TTD 本身只对分享 STRM 整理通知 Emby）。Emby 地址与 Key 直接读 MP 已配置的媒体服务器，路径自动推导，不用额外设置；MP 没配 Emby 时自动不生效、不报错。关闭后恢复等 Emby 定时扫描。</div>
       </v-col>
     </v-row>
     <v-divider class="my-4" />
@@ -211,15 +215,16 @@ const emit = defineEmits(['save', 'close'])
 const DEFAULTS = {
   enabled: false,
   notify: true,
-  notify_linked: true,
+  notify_linked: false,
   notify_link_failed: true,
-  notify_unlinked: true,
+  notify_unlinked: false,
   notify_ingest: true,
   notify_auto_gapfill: true,
-  notify_gapfill: true,
-  notify_wash: true,
-  notify_movie_oneshot: true,
-  integrated_notify: false,
+  notify_gapfill: false,
+  notify_wash: false,
+  notify_movie_oneshot: false,
+  integrated_notify: true,
+  emby_refresh_115: true,
   auto_run: true,
   start_ep_auto: true,
   start_ep_back: 3,

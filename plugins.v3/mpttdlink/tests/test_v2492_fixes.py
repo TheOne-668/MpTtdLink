@@ -241,7 +241,9 @@ class V2492FixesTest(unittest.TestCase):
             plugin._link_deleted(101, {"title": "多季剧"})
         finally:
             mod.SubscribeOper = old_op
-        self.assertEqual(ttd_deletes, [], "另一季仍在订阅，不应删共享 TTD 订阅")
+        # 2.5.33 起取消联动前有只读 GET 候选快照，只断言无删除请求
+        self.assertEqual([r for r in ttd_deletes if r[0] == "DELETE"], [],
+                         "另一季仍在订阅，不应删共享 TTD 订阅")
         self.assertEqual(ledger_unlinked, [], "另一季仍在订阅，不应把整剧账本标未联动")
         self.assertIn("_sync_whitelist", bg_calls)
         self.assertNotIn("101", plugin._data["links"])

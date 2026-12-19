@@ -46,12 +46,13 @@ def stub_ctx(plugin, cand_by_ep=None, org_by_ep=None, dl_by_ep=None, sid=7):
 
 
 class IntegratedNotify2520Test(unittest.TestCase):
-    def test_version_and_default_off(self):
+    def test_version_and_default_on(self):
+        # 2.5.68 发包默认：整合通知默认开（哥哥定）
         self.assertEqual(P.plugin_version, package_version())
-        self.assertFalse(P._integrated_notify)
+        self.assertTrue(P._integrated_notify)
         plugin = make_plugin()
         _form, model = plugin.get_form()
-        self.assertIs(model["integrated_notify"], False)
+        self.assertIs(model["integrated_notify"], True)
 
     def test_save_config_switch(self):
         plugin = make_plugin()
@@ -114,7 +115,8 @@ class IntegratedNotify2520Test(unittest.TestCase):
         self.assertIn("S01 E1《第一集》", text)
         self.assertIn("TTD·115网盘整理（频道监控 · 频道甲）", text)
         self.assertIn("TMDB：12345", text)
-        self.assertTrue(text.rstrip().endswith("📝 剧情：剧情简介"), text)
+        self.assertTrue(text.rstrip().endswith(
+            "<blockquote expandable>📝 剧情：剧情简介</blockquote>"), text)
         ledger = plugin._data[MOD.INTEGRATED_LEDGER_KEY]
         item = ledger["items"][tv_item(1)["key"]]
         self.assertTrue(item["sent"])
@@ -147,11 +149,14 @@ class IntegratedNotify2520Test(unittest.TestCase):
         plugin._integrated_send_batch([dict(other)])
         self.assertEqual(len(plugin.sent), 2)
         text = plugin.sent[-1]["text"]
-        self.assertIn("🔄洗版入库", plugin.sent[-1]["title"])
+        # 2.5.45/2.5.52 定稿：片名第一行、动作第二行，图标后加空格
+        self.assertEqual(plugin.sent[-1]["title"],
+                         "🔄 《测试剧》(2026)\n洗版入库")
         self.assertNotIn(plugin.sent[-1]["title"], text)
         self.assertIn("1080p", text)
         self.assertIn("2160p", text)
-        self.assertTrue(text.rstrip().endswith("📝 剧情：剧情简介"), text)
+        self.assertTrue(text.rstrip().endswith(
+            "<blockquote expandable>📝 剧情：剧情简介</blockquote>"), text)
 
     def test_share_skipped(self):
         plugin = make_plugin()

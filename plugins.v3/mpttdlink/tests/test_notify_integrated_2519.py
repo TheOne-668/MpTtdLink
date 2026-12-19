@@ -27,8 +27,8 @@ assert mod.MpTtdLink.plugin_version == package_version(), mod.MpTtdLink.plugin_v
 assert mod.MpTtdLink.NOTIFY_CATEGORIES == (
     "linked", "link_failed", "unlinked", "ingest",
     "auto_gapfill", "gapfill", "wash", "movie_oneshot")
-# 整合通知默认关
-assert mod.MpTtdLink._integrated_notify is False
+# 整合通知默认开（2.5.68 发包默认，哥哥定）
+assert mod.MpTtdLink._integrated_notify is True
 
 plugin = mod.MpTtdLink()
 plugin._data = {}
@@ -40,7 +40,7 @@ sent = []
 plugin.post_message = lambda **kw: sent.append(kw)
 
 form, model = plugin.get_form()
-assert model["integrated_notify"] is False
+assert model["integrated_notify"] is True
 assert model["notify_ingest"] is True
 assert "notify_download" not in model and "notify_transfer" not in model
 
