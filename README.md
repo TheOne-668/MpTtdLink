@@ -2,7 +2,7 @@
 
 **MpTtdLink 插件（MP-TTD联动）**（MoviePilot × TgtoDrive 联动，插件 ID 不变）的前端部分，与 TTD 侧 **ttd-toolbox（MP-TTD联动工具箱）** 成对使用。
 
-> 现行口径（2026-12-20）：MP 侧 **v2.6.0**、TTD 侧 **v2.4.1**、订阅助手自用版 **v1.1.0**；后端已重构为模块化包（`core/`、`db/`、`ledger/`、`wash/`、`scoring/`、`funnel/`、`gateway/`、`verifier/`、`notify/`），前端完整 Vue 源码在 `frontend/src`（Vue/Vite 工程），构建产物同步到插件根 `dist/`（served）。所有私服/路径均已通用化，支持在 `Config.vue` 中自由自定义，开箱即用。
+> 现行口径（2026-12-20）：MP 侧 **v2.6.0**、TTD 侧 **v2.4.2**、订阅助手自用版 **v1.1.0**；后端已重构为模块化包（`core/`、`db/`、`ledger/`、`wash/`、`scoring/`、`funnel/`、`gateway/`、`verifier/`、`notify/`），前端完整 Vue 源码在 `frontend/src`（Vue/Vite 工程），构建产物同步到插件根 `dist/`（served）。所有私服/路径均已通用化，支持在 `Config.vue` 中自由自定义，开箱即用。
 
 ---
 

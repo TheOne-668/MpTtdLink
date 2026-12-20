@@ -24,7 +24,7 @@ class ManifestTest(unittest.TestCase):
         )
         self.assertEqual(
             [o["value"] for o in inputs["action"]["options"]],
-            ["", "reconcile", "run_due", "deeplink_guard", "sync_guard", "re0_gate"],
+            ["", "reconcile", "run_due", "deeplink_guard", "sync_guard", "re0_gate", "share_ledger"],
         )
 
     def test_no_private_identifiers(self):

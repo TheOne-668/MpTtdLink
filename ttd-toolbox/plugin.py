@@ -125,8 +125,8 @@ PLUGIN_MANIFEST = {
     "schema_version": 1,
     "id": "mp-ttd-link-toolbox",
     "name": "MP-TTD联动工具箱",
-    "version": "2.4.1",
-    "description": "ttd-toolbox（MP-TTD联动工具箱），与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对。TTD 订阅作纯搜索发现池（默认停用自动转存）；Re0 解锁 gate（解锁门控）接入 MP 统一认领账本，暂停(S)同时阻断免费与付费，免费/0 分（含积分未知按 0 分尝试并强制 max_points=0 硬顶）经认领防重转存，付费仅确实缺集时解锁。",
+    "version": "2.4.2",
+    "description": "ttd-toolbox（MP-TTD联动工具箱），与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对。TTD 订阅作纯搜索发现池（默认停用自动转存）；Re0 解锁 gate（解锁门控）接入 MP 统一认领账本，暂停(S)同时阻断免费与付费，免费/0 分（含积分未知按 0 分尝试并强制 max_points=0 硬顶）经认领防重转存，付费仅确实缺集时解锁。v2.4.2 新增 115 分享 STRM 批次台账：触发前快照源目录清单与 115 原始返回（脱敏），日志识别每批、整理结果回填、异常备注库里是否已有，日报合并与红项报警，保留 90 天。",
     "author": "TheOne-668",
     "timeout": 900,
     "ui": {
@@ -160,7 +160,7 @@ PLUGIN_MANIFEST = {
                     ]},
                 ]},
                 {"type": "group", "label": "使用说明", "children": [
-                    {"type": "alert", "text": "ttd-toolbox（MP-TTD联动工具箱）与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对使用。\n1. 配置同步：未同步/未配置时请到 MoviePilot 的 MpTtdLink 插件（MP-TTD联动）配置页填写，配置将自动同步到此处；本页地址/令牌只读展示、修改无效。已同步时运行「同步配置」可看同步时间与连通状态；同步失效请回 MP 侧检查 MpTtdLink 插件（MP-TTD联动）配置与同步开关。\n2. 执行动作：常用页默认选「补搜缺集」，手动点运行即补搜；「同步配置」只看同步状态；「Re0 解锁」手动跑一轮 gate（解锁门控）。TTD 订阅已切为纯搜索发现池（默认停用自动转存），只对账/检查到期/自检在高级页「高级动作」里，默认不执行。\n3. 定时计划：每条计划用各自独立参数直达对应动作，修改本页表单不影响定时任务，计划不用改。\n4. 积分上限分两个：高级页「补搜新建订阅单条最高积分」只管补搜建订阅；Re0 解锁阈值跟随 TTD 设置「REO 频道积分阈值」（TTD 设置项原名，REO 为原名拼写，最高 10 分），每日总上限由 MP 统一预算实时门控。\n5. Re0 监控说明：Re0 频道由本插件 gate（解锁门控）独占监控，请不要打开 TTD 内置 Re0 监控开关（ENV_115_HDHIVE_TGMONITOR_SWITCH）。若内置开关被打开，插件看门狗会在 gate 每轮运行时自动关回并通知。\n6. gate（解锁门控）判断顺序（v2.4.1 接入 MP 统一认领账本）：\n　① 拉新帖提取链接\n　② 认剧（未订阅不认；暂停(S) 同时阻断免费与付费转存）\n　③ 判免费/付费：积分未知默认按 0 分/免费尝试，并强制服务端 max_points=0 硬顶防误扣（可在 MP 侧关闭）\n　④ 免费/0 分经 MP 统一认领账本防重后直接转存\n　⑤ 付费仅在追(R)+没资源+没下载+没转存中+最先到才解锁（待定(P)/暂停(S) 不付费）\n　⑥ 统一预算与单条上限（单条 ≤10 / 每日统一预算 / 积压保护）\n　⑦ 转存确认实扣记账与整理", "style": {"tone": "warning"}},
+                    {"type": "alert", "text": "ttd-toolbox（MP-TTD联动工具箱）与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对使用。\n1. 配置同步：未同步/未配置时请到 MoviePilot 的 MpTtdLink 插件（MP-TTD联动）配置页填写，配置将自动同步到此处；本页地址/令牌只读展示、修改无效。已同步时运行「同步配置」可看同步时间与连通状态；同步失效请回 MP 侧检查 MpTtdLink 插件（MP-TTD联动）配置与同步开关。\n2. 执行动作：常用页默认选「补搜缺集」，手动点运行即补搜；「同步配置」只看同步状态；「Re0 解锁」手动跑一轮 gate（解锁门控）。TTD 订阅已切为纯搜索发现池（默认停用自动转存），只对账/检查到期/自检在高级页「高级动作」里，默认不执行。\n3. 定时计划：每条计划用各自独立参数直达对应动作，修改本页表单不影响定时任务，计划不用改。\n4. 积分上限分两个：高级页「补搜新建订阅单条最高积分」只管补搜建订阅；Re0 解锁阈值跟随 TTD 设置「REO 频道积分阈值」（TTD 设置项原名，REO 为原名拼写，最高 10 分），每日总上限由 MP 统一预算实时门控。\n5. Re0 监控说明：Re0 频道由本插件 gate（解锁门控）独占监控，请不要打开 TTD 内置 Re0 监控开关（ENV_115_HDHIVE_TGMONITOR_SWITCH）。若内置开关被打开，插件看门狗会在 gate 每轮运行时自动关回并通知。\n6. gate（解锁门控）判断顺序（v2.4.1 接入 MP 统一认领账本）：\n　① 拉新帖提取链接\n　② 认剧（未订阅不认；暂停(S) 同时阻断免费与付费转存）\n　③ 判免费/付费：积分未知默认按 0 分/免费尝试，并强制服务端 max_points=0 硬顶防误扣（可在 MP 侧关闭）\n　④ 免费/0 分经 MP 统一认领账本防重后直接转存\n　⑤ 付费仅在追(R)+没资源+没下载+没转存中+最先到才解锁（待定(P)/暂停(S) 不付费）\n　⑥ 统一预算与单条上限（单条 ≤10 / 每日统一预算 / 积压保护）\n　⑦ 转存确认实扣记账与整理\n7. 115 分享 STRM 批次台账（v2.4.2）：高级动作「分享台账」或每 10 分钟定时计划运行；触发前快照源目录清单与 115 原始返回（脱敏、不存分享码），每批对账扫描/生成/整理，异常备注分享影视库是否已有 STRM 版，只有 115 原始提示明确违规才标违规；每日合并报告，违规且库里没有与差额对不平即时报警，台账保留 90 天。", "style": {"tone": "warning"}},
                 ]},
             ]},
         ],
@@ -177,8 +177,9 @@ PLUGIN_MANIFEST = {
                      {"label": "检查到期的订阅：只查轮到检查的", "value": "run_due"},
                      {"label": "自检：检查并修复 TTD 详情深链补丁", "value": "deeplink_guard"},
                      {"label": "自检：检查插件四处副本是否一致", "value": "sync_guard"},
-                     {"label": "Re0 解锁（定时计划用；手动请用常用页）", "value": "re0_gate"}],
-         "help": "默认不执行，用常用页的动作。选了高级动作会覆盖常用页选择，用完请改回「不执行」。定时计划用独立参数直达只对账/检查到期/Re0 解锁/深链自检，不受本下拉影响、计划不用改。"},
+                     {"label": "Re0 解锁（定时计划用；手动请用常用页）", "value": "re0_gate"},
+                     {"label": "分享台账：115 分享 STRM 批次统计（定时计划用）", "value": "share_ledger"}],
+         "help": "默认不执行，用常用页的动作。选了高级动作会覆盖常用页选择，用完请改回「不执行」。定时计划用独立参数直达只对账/检查到期/Re0 解锁/深链自检/分享台账，不受本下拉影响、计划不用改。分享台账建议建每 10 分钟计划（action=share_ledger），自动快照清单、识别批次、日报与报警。"},
         {"name": "max_items", "label": "一次最多搜几集", "type": "number", "default": 20, "min": 1, "max": 500,
          "help": "默认 20。按集计算单轮上限（1–500），超出部分留待下次继续。真实约束是整轮 900 秒超时。"},
         {"name": "tmdb_ids", "label": "只查这几部剧（可选）", "type": "text", "default": "",
@@ -1199,6 +1200,8 @@ def _read_schedules(data_dir):
             action_text = "补搜缺集" + ("（试运行）" if dry else "（正式）")
         elif action == "re0_gate":
             action_text = "Re0 解锁" + ("（试运行）" if dry else "（正式）")
+        elif action == "share_ledger":
+            action_text = "分享台账" + ("（试运行）" if dry else "（正式）")
         else:
             action_text = "只对账"
         status = str(p.get("last_status") or p.get("last_job_status") or "")
@@ -1325,6 +1328,13 @@ def _build_summary(result):
                 _as_int(result.get("gate_eps_transferred"), 0) or 0,
                 _as_int(result.get("gate_points_spent"), 0) or 0,
                 skipped, cur_s, points, bal_s)
+    elif action == "share_ledger":
+        base = "分享台账完成：今日 %d 批，异常 %d，违规且库里没有 %d，源目录快照 %s 个文件%s。" % (
+            _as_int(result.get("batches_today"), 0) or 0,
+            _as_int(result.get("anomalies_today"), 0) or 0,
+            _as_int(result.get("red_today"), 0) or 0,
+            result.get("snapshot_files") if result.get("snapshot_files") is not None else "未知",
+            points)
     elif action == "run_due":
         base = "到期检查完成：%d 个订阅里 %d 个到期，检查了 %d 条，转存 %d 条%s%s。" % (
             _as_int(result.get("ttd_subscriptions_total"), 0) or 0,
@@ -3732,6 +3742,1029 @@ def _toolbox_ui_guard():
         return False
     return True
 
+
+# ---- 115 分享 STRM 批次台账（v2.4.2，哥哥批准）----
+# 背景：TTD 本体闭源，自建分享扫描/生成 STRM/清理源都在本体内部，
+# 115 违规文件在生成 STRM 前被挡、进不了整理历史、日志无 115 原始返回。
+# 本台账在工具箱侧补齐：①定时快照源目录清单（含 115 原始返回的脱敏版）
+# ②解析 TTD 日志识别每次分享批次（定时/重启/手动）③整理结果回填同一批次
+# ④异常逐条备注分享影视库是否已有 STRM 版 ⑤每日合并报告 + 红项/差额报警
+# ⑥保留 90 天。边界：快照是分享前的清单，手动触发若在快照间隔内完成、
+# 或 115 原始返回没有明确违规提示，只能标未解释，绝不猜违规。
+# 隐私：115 Cookie 只经 TTD OpenAPI 在内存中使用，不落盘不进日志；
+# 原始返回落库前去掉 pickcode/uid 等凭据类字段；不保存分享码/提取码。
+SHARE_LEDGER_DB = "share_ledger.sqlite3"
+SHARE_LEDGER_RETENTION_DAYS = 90
+SHARE_LEDGER_SNAPSHOT_STALE_SEC = 3600
+SHARE_LEDGER_FINALIZE_TIMEOUT_SEC = 6 * 3600
+SHARE_LEDGER_VIOLATION_KEYWORDS = ("违规", "侵权", "版权投诉", "涉嫌违规", "违反相关规定")
+_SHARE_LEDGER_RAW_DROP = frozenset({"pc", "pick_code", "pickcode", "fuuid", "uid", "fl"})
+
+
+def _sl_ts(text):
+    """'YYYY-MM-DD HH:MM:SS' -> epoch 秒（本地时区）；解析失败返回 None。"""
+    try:
+        return time.mktime(time.strptime(str(text)[:19], "%Y-%m-%d %H:%M:%S"))
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def _sl_fmt(ts):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)) if ts else ""
+
+
+def _sl_sanitize_raw(item):
+    """115 原始返回脱敏：去掉 pickcode/uid 等凭据类字段，其余原样保留。"""
+    out = {}
+    if isinstance(item, dict):
+        for k, v in item.items():
+            if str(k).lower() in _SHARE_LEDGER_RAW_DROP:
+                continue
+            out[str(k)] = v if isinstance(v, (str, int, float, bool)) or v is None else str(v)[:500]
+    return out
+
+
+def _sl_violation_evidence(raw):
+    """只有 115 原始提示明确写违规/侵权才返回证据文本；其余一律空（不猜）。"""
+    if not isinstance(raw, dict):
+        return ""
+    for key in ("check_msg", "error", "msg", "message", "e"):
+        val = raw.get(key)
+        if isinstance(val, str) and val.strip():
+            for kw in SHARE_LEDGER_VIOLATION_KEYWORDS:
+                if kw in val:
+                    return val.strip()[:300]
+    return ""
+
+
+def _sl_norm_title(text):
+    s = str(text or "").lower()
+    return re.sub(r"[\s\-_·.。:：,，、/\\|()（）\[\]{}'\"“”‘’]+", "", s)
+
+
+def _sl_parse_identity(rel_path, name):
+    """从相对路径/文件名解析 TMDB/年份/季集/片名（解析不到就留空，不猜）。"""
+    rel = str(rel_path or "")
+    nm = str(name or "")
+    tmdb = None
+    m = re.search(r"\{tmdb[-=](\d+)\}", rel) or re.search(r"\{tmdb[-=](\d+)\}", nm)
+    if m:
+        tmdb = _as_int(m.group(1))
+    season = episode = None
+    m = re.search(r"[Ss](\d{1,2})[Ee](\d{1,4})", nm) or re.search(r"[Ss](\d{1,2})[Ee](\d{1,4})", rel)
+    if m:
+        season, episode = int(m.group(1)), int(m.group(2))
+    else:
+        m = re.search(r"第\s*(\d{1,4})\s*集", nm)
+        if m:
+            episode = int(m.group(1))
+            ms = re.search(r"[Ss]eason\s*(\d{1,2})", rel, re.I)
+            season = int(ms.group(1)) if ms else 1
+    year = None
+    m = re.search(r"\((19\d{2}|20\d{2})\)", rel) or re.search(r"[.\s(](19\d{2}|20\d{2})[.\s)]", nm)
+    if m:
+        year = int(m.group(1))
+    title = ""
+    parts = [p for p in rel.split("/") if p]
+    for part in reversed(parts[:-1]):
+        if re.fullmatch(r"[Ss]eason\s*\d+", part) or re.fullmatch(r"\d{4}", part):
+            continue
+        title = re.sub(r"\s*\{tmdb[-=]\d+\}\s*$", "", part)
+        title = re.sub(r"\s*\((?:19|20)\d{2}\)\s*$", "", title).strip()
+        break
+    if not title:
+        stem = re.sub(r"\.[A-Za-z0-9]{2,5}$", "", nm)
+        stem = re.split(r"[.\s](?:19|20)\d{2}[.\s]|[.\s][Ss]\d{1,2}[Ee]\d+", stem)[0]
+        title = stem.strip(".-_")
+    return {"tmdb_id": tmdb, "year": year, "season": season,
+            "episode": episode, "title": title}
+
+
+def _sl_kind(name, media_exts, subs_exts):
+    ext = str(name or "").rsplit(".", 1)[-1].lower() if "." in str(name or "") else ""
+    if ext in media_exts:
+        return "video"
+    if ext in subs_exts:
+        return "subtitle"
+    return "other"
+
+
+_SL_LOG_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\.\d+)? - (\S+) - (\w+) - (.*)$")
+
+
+def _sl_parse_log_lines(lines):
+    """解析 [115自建分享STRM] 日志行 -> 批次列表（纯函数，供测试）。
+
+    触发分类：logger=server 为手动（网页触发）；带「定时扫描结果/异常」
+    为定时；其余 __mp_main__ 中断批次标 scheduled_or_restart，不猜是升级。
+    """
+    batches = []
+    cur = None
+
+    def _close(status=None):
+        nonlocal cur
+        if cur is None:
+            return
+        if status:
+            cur["status"] = status
+        if cur["status"] == "running":
+            cur["status"] = "interrupted"
+        cur["batch_id"] = "%s-%s-%s" % (
+            cur["started_at"].replace("-", "").replace(":", "").replace(" ", "-"),
+            cur["logger"], cur.get("scan_files") if cur.get("scan_files") is not None
+            else (cur.get("first_level") or 0))
+        batches.append(cur)
+        cur = None
+
+    def _start(ts, logger, first_level=None):
+        nonlocal cur
+        if cur is not None:
+            _close()
+        cur = {
+            "batch_id": "", "started_at": ts, "finished_at": "",
+            "logger": logger,
+            "trigger": "manual" if logger == "server" else "scheduled_or_restart",
+            "status": "running", "first_level": first_level,
+            "folder_id": "", "root_name": "", "scan_client": "",
+            "scan_files": None, "unique_files": None,
+            "transfer_errors": None, "retries": None,
+            "video_generated": None, "subtitle_generated": None,
+            "skipped_video": None, "skipped_subtitle": None,
+            "cleaned_first_level": None, "delete_requests": None,
+            "log_result": "", "error": "", "conflict_detail": [],
+            "raw_lines": [],
+        }
+
+    for line in lines:
+        if "115自建分享STRM" not in line:
+            continue
+        m = _SL_LOG_RE.match(line.strip())
+        if not m:
+            continue
+        ts = "%s %s" % (m.group(1), m.group(2))
+        logger, msg = m.group(3), m.group(5)
+        mm = re.search(r"已记录监控文件夹第一层项目\s*(\d+)\s*个", msg)
+        if mm:
+            _start(ts, logger, int(mm.group(1)))
+            cur["raw_lines"].append(line.strip()[:400])
+            continue
+        mm = re.search(r"开始全量扫描：监控文件夹ID=(\d+)，原始目录名='([^']*)'，扫描端=(\S+)", msg)
+        if mm:
+            if cur is None:
+                _start(ts, logger)
+            cur["folder_id"], cur["root_name"], cur["scan_client"] = mm.groups()
+            cur["raw_lines"].append(line.strip()[:400])
+            continue
+        if cur is None:
+            continue
+        cur["raw_lines"] = (cur["raw_lines"] + [line.strip()[:400]])[-40:]
+        mm = re.search(r"全量扫描读取完成：.*文件记录数=(\d+).*传输错误数=(\d+)，重试数=(\d+)", msg)
+        if mm:
+            cur["scan_files"] = int(mm.group(1))
+            cur["transfer_errors"] = int(mm.group(2))
+            cur["retries"] = int(mm.group(3))
+            continue
+        mm = re.search(r"全量扫描校验通过：.*唯一文件数=(\d+)", msg)
+        if mm:
+            cur["unique_files"] = int(mm.group(1))
+            continue
+        if "全量扫描冲突" in msg or "本地路径冲突" in msg or "冲突文件详情" in msg:
+            cur["status"] = "conflict"
+            cur["conflict_detail"].append(msg[:400])
+            continue
+        mm = re.search(
+            r"完成：视频\s*(\d+)，字幕\s*(\d+)，跳过视频\s*(\d+)，跳过字幕\s*(\d+)，"
+            r"已清理本轮第一层项目\s*(\d+)\s*个，删除请求\s*(\d+)\s*次", msg)
+        if mm:
+            (cur["video_generated"], cur["subtitle_generated"],
+             cur["skipped_video"], cur["skipped_subtitle"],
+             cur["cleaned_first_level"], cur["delete_requests"]) = (
+                int(x) for x in mm.groups())
+            cur["finished_at"] = ts
+            if cur["status"] == "running":
+                cur["status"] = "completed"
+            continue
+        mm = re.search(r"定时扫描结果：(\S+)", msg)
+        if mm:
+            cur["log_result"] = mm.group(1)
+            cur["trigger"] = "scheduled"
+            if not cur["finished_at"]:
+                cur["finished_at"] = ts
+            _close()
+            continue
+        mm = re.search(r"定时扫描异常[:：]\s*(.+)$", msg)
+        if mm:
+            cur["error"] = mm.group(1).strip()[:300]
+            cur["trigger"] = "scheduled"
+            cur["finished_at"] = ts
+            _close("conflict" if cur["status"] == "conflict" else "failed")
+            continue
+        if "等待" in msg and "下一次扫描" in msg:
+            if not cur["finished_at"]:
+                cur["finished_at"] = ts
+            if cur.get("first_level") == 0 and cur.get("scan_files") is None:
+                _close("empty")
+            elif cur["status"] == "completed":
+                _close("completed")
+            elif cur["status"] in ("conflict", "failed"):
+                _close(cur["status"])
+            else:
+                _close("interrupted")
+            continue
+    if cur is not None:
+        _close()
+    return batches
+
+
+def _sl_db(data_dir):
+    path = Path(data_dir) / SHARE_LEDGER_DB
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(path), timeout=15)
+    con.row_factory = sqlite3.Row
+    con.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS sl_meta (key TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE IF NOT EXISTS sl_batches (
+            batch_id TEXT PRIMARY KEY, started_at TEXT, finished_at TEXT,
+            trigger TEXT, logger TEXT, status TEXT, first_level INTEGER,
+            folder_id TEXT, root_name TEXT, scan_files INTEGER,
+            unique_files INTEGER, video_generated INTEGER,
+            subtitle_generated INTEGER, skipped_video INTEGER,
+            skipped_subtitle INTEGER, cleaned_first_level INTEGER,
+            delete_requests INTEGER, log_result TEXT, error TEXT,
+            snapshot_at TEXT, snapshot_files INTEGER, snapshot_confidence TEXT,
+            organize_total INTEGER, organize_counts TEXT,
+            anomaly_count INTEGER, red_count INTEGER, diffs TEXT,
+            finalized INTEGER DEFAULT 0, reconciled_at TEXT,
+            alarm_sent TEXT, reported_at TEXT, raw_log TEXT);
+        CREATE TABLE IF NOT EXISTS sl_items (
+            batch_id TEXT, fid TEXT, rel_path TEXT, name TEXT, size INTEGER,
+            sha1 TEXT, kind TEXT, tmdb_id INTEGER, title TEXT, year INTEGER,
+            season INTEGER, episode INTEGER, raw_json TEXT,
+            violation INTEGER DEFAULT 0, violation_evidence TEXT,
+            outcome TEXT, organize_status TEXT, organize_message TEXT,
+            library_has INTEGER, library_match TEXT, library_confidence TEXT,
+            PRIMARY KEY (batch_id, fid, rel_path));
+        CREATE TABLE IF NOT EXISTS sl_snapshot_items (
+            fid TEXT, rel_path TEXT, name TEXT, size INTEGER, sha1 TEXT,
+            kind TEXT, tmdb_id INTEGER, title TEXT, year INTEGER,
+            season INTEGER, episode INTEGER, raw_json TEXT,
+            violation INTEGER DEFAULT 0, violation_evidence TEXT,
+            PRIMARY KEY (fid, rel_path));
+        CREATE TABLE IF NOT EXISTS sl_reports (
+            report_date TEXT PRIMARY KEY, sent_at TEXT, batch_ids TEXT);
+        """)
+    con.commit()
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return con
+
+
+def _sl_meta_get(con, key, default=""):
+    row = con.execute("SELECT value FROM sl_meta WHERE key=?", (key,)).fetchone()
+    return row[0] if row else default
+
+
+def _sl_meta_set(con, key, value):
+    con.execute("INSERT INTO sl_meta(key,value) VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, str(value)))
+
+
+def _sl_115_cookie(ttd_base, ttd_token):
+    """经 TTD OpenAPI 取 115 Cookie（只在内存用，绝不落盘/进日志）。"""
+    status, payload, _ = _http("POST", ttd_base.rstrip("/") + "/api/115/openapi-cookie",
+                               token=ttd_token, body={}, retries=1)
+    cookie = ""
+    if isinstance(payload, dict):
+        cookie = str(payload.get("cookie") or "")
+    if status != 200 or not cookie:
+        raise RuntimeError("115 Cookie 不可用（HTTP %s）" % status)
+    return cookie
+
+
+def _sl_115_list(cookie, cid):
+    """列 115 目录一层（分页拉全）。返回原始 items 列表。"""
+    items = []
+    offset = 0
+    while True:
+        q = urllib.parse.urlencode({
+            "aid": 1, "cid": cid, "o": "user_ptime", "asc": 0,
+            "offset": offset, "show_dir": 1, "limit": 500,
+            "natsort": 1, "format": "json"})
+        req = urllib.request.Request(
+            "https://webapi.115.com/files?" + q,
+            headers={"Cookie": cookie, "User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+        if not isinstance(data, dict) or not data.get("state"):
+            err = str((data or {}).get("error") or "未知错误")[:160]
+            raise RuntimeError("115 目录读取失败：%s" % _redact_text(err))
+        page = data.get("data") or []
+        items.extend(page)
+        total = _as_int(data.get("count"), len(items)) or len(items)
+        offset += len(page)
+        if not page or offset >= total:
+            return items
+
+
+def _sl_is_dir(item):
+    return str(item.get("fc")) == "0" or (not item.get("fid") and bool(item.get("cid")))
+
+
+def _sl_snapshot_items(cookie, folder_id, media_exts, subs_exts, top_items=None):
+    """递归快照源目录全部文件清单（含脱敏原始返回）。"""
+    out = []
+    queue = [(str(folder_id), "", top_items)]
+    seen_dirs = 0
+    while queue:
+        cid, prefix, prefetched = queue.pop(0)
+        seen_dirs += 1
+        if seen_dirs > 600:
+            raise RuntimeError("源目录子目录过多（>600），快照中止防失控")
+        items = prefetched if prefetched is not None else _sl_115_list(cookie, cid)
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            name = str(it.get("n") or it.get("name") or "")
+            rel = (prefix + "/" + name) if prefix else name
+            if _sl_is_dir(it):
+                if it.get("cid"):
+                    queue.append((str(it["cid"]), rel, None))
+                continue
+            raw = _sl_sanitize_raw(it)
+            ident = _sl_parse_identity(rel, name)
+            evidence = _sl_violation_evidence(raw)
+            out.append({
+                "fid": str(it.get("fid") or ""), "rel_path": rel, "name": name,
+                "size": _as_int(it.get("s"), 0) or 0,
+                "sha1": str(it.get("sha") or ""),
+                "kind": _sl_kind(name, media_exts, subs_exts),
+                "tmdb_id": ident["tmdb_id"], "title": ident["title"],
+                "year": ident["year"], "season": ident["season"],
+                "episode": ident["episode"],
+                "raw_json": json.dumps(raw, ensure_ascii=False),
+                "violation": 1 if evidence else 0,
+                "violation_evidence": evidence,
+            })
+            if len(out) > 30000:
+                raise RuntimeError("源目录文件过多（>30000），快照中止防失控")
+    return out
+
+
+def _sl_top_signature(top_items):
+    parts = []
+    for it in top_items or []:
+        if isinstance(it, dict):
+            parts.append("%s:%s:%s" % (it.get("cid") or it.get("fid") or "",
+                                       it.get("tu") or "", it.get("count") or ""))
+    return "|".join(sorted(parts))
+
+
+def _sl_organize_records(data_dir, start_ts, end_ts):
+    """读整理历史中分享整理记录（只读），窗口 [start, end]。"""
+    root = _toolbox_root(data_dir)
+    candidates = []
+    if root is not None:
+        candidates += [root.parent / "organize" / "organize_history.db",
+                       root / "organize" / "organize_history.db"]
+    candidates.append(Path("/app/db/organize/organize_history.db"))
+    db_path = next((p for p in candidates if p.exists()), None)
+    if db_path is None:
+        return None, "整理库不存在"
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True, timeout=10)
+        try:
+            rows = con.execute(
+                "SELECT id,status,event_time,file_name,title,year,season_num,"
+                "episode_num,tmdb_id,message,error_message "
+                "FROM organize_history_records "
+                "WHERE source='115网盘分享' AND event_time>=? AND event_time<=? "
+                "ORDER BY id", (_sl_fmt(start_ts), _sl_fmt(end_ts))).fetchall()
+        finally:
+            con.close()
+    except Exception as e:
+        return None, "整理库读取失败：%s" % e
+    keys = ("id", "status", "event_time", "file_name", "title", "year",
+            "season_num", "episode_num", "tmdb_id", "message", "error_message")
+    return [dict(zip(keys, r)) for r in rows], ""
+
+
+def _sl_library_index(data_dir):
+    """分享影视库 STRM 索引：只看文件名/路径，不读 STRM 内容（不碰分享码）。"""
+    roots = []
+    env_root = os.environ.get("SHARE_LEDGER_LIBRARY_DIR", "").strip()
+    if env_root:
+        roots.append(Path(env_root))
+    roots.append(Path("/app/strm/115网盘/分享影视库"))
+    root = _toolbox_root(data_dir)
+    if root is not None:
+        roots.append(root.parent.parent / "strm" / "115网盘" / "分享影视库")
+    lib_root = next((p for p in roots if p.is_dir()), None)
+    index = {"available": False, "root": "", "count": 0,
+             "tmdb_ep": set(), "tmdb_any": set(),
+             "title_ep": set(), "title_any": set()}
+    if lib_root is None:
+        return index
+    count = 0
+    for dirpath, _dirs, files in os.walk(lib_root):
+        for fn in files:
+            if not fn.lower().endswith(".strm"):
+                continue
+            count += 1
+            rel = os.path.relpath(os.path.join(dirpath, fn), lib_root)
+            ident = _sl_parse_identity(rel, fn)
+            if ident["tmdb_id"]:
+                index["tmdb_any"].add(ident["tmdb_id"])
+                if ident["episode"] is not None:
+                    index["tmdb_ep"].add(
+                        (ident["tmdb_id"], ident["season"], ident["episode"]))
+            tkey = (_sl_norm_title(ident["title"]), ident["year"])
+            if tkey[0]:
+                index["title_any"].add(tkey)
+                if ident["episode"] is not None:
+                    index["title_ep"].add(
+                        tkey + (ident["season"], ident["episode"]))
+    index.update({"available": True, "root": str(lib_root), "count": count})
+    return index
+
+
+def _sl_library_check(item, index):
+    """异常条目库里是否已有 STRM 版：TMDB+季集高置信，片名年份集数低置信。"""
+    if not index.get("available"):
+        return None, "分享影视库不可读，未能核对", "unknown"
+    tmdb = item.get("tmdb_id")
+    season, episode = item.get("season"), item.get("episode")
+    if tmdb:
+        if episode is not None:
+            if (tmdb, season, episode) in index["tmdb_ep"]:
+                return 1, "TMDB %s S%sE%s 已有 STRM" % (tmdb, season, episode), "high"
+            return 0, "TMDB %s S%sE%s 库里没有" % (tmdb, season, episode), "high"
+        if tmdb in index["tmdb_any"]:
+            return 1, "TMDB %s 已有 STRM" % tmdb, "high"
+        return 0, "TMDB %s 库里没有" % tmdb, "high"
+    tkey = (_sl_norm_title(item.get("title")), item.get("year"))
+    if tkey[0]:
+        if episode is not None:
+            if tkey + (season, episode) in index["title_ep"]:
+                return 1, "片名+年份+集数匹配已有 STRM（低置信）", "low"
+            return 0, "片名+年份+集数未匹配（低置信）", "low"
+        if tkey in index["title_any"]:
+            return 1, "片名+年份匹配已有 STRM（低置信）", "low"
+        return 0, "片名+年份未匹配（低置信）", "low"
+    return None, "无 TMDB 且片名解析失败，未能核对", "unknown"
+
+
+def _sl_stem(name):
+    return _sl_norm_title(re.sub(r"\.[A-Za-z0-9]{2,5}$", "", str(name or "")))
+
+
+def _sl_reconcile(batch, items, organize_records, library_index, now_ts):
+    """批次对账（纯函数）：差额方程 + 逐条结果 + 异常/红项。"""
+    generated = (batch.get("video_generated") or 0) + (batch.get("subtitle_generated") or 0)
+    skipped = (batch.get("skipped_video") or 0) + (batch.get("skipped_subtitle") or 0)
+    scan = batch.get("scan_files")
+    records = organize_records or []
+    counts = {}
+    for r in records:
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    diffs = []
+    anomaly_expected = None
+    if scan is not None and batch.get("status") == "completed":
+        anomaly_expected = scan - generated - skipped
+        if anomaly_expected < 0:
+            diffs.append("扫描 %d < 生成 %d + 跳过 %d，差额 %d 对不平"
+                         % (scan, generated, skipped, anomaly_expected))
+    if batch.get("snapshot_files") is not None and scan is not None \
+            and batch["snapshot_files"] != scan:
+        diffs.append("快照清单 %d ≠ 扫描文件数 %d（快照与触发之间有增删）"
+                     % (batch["snapshot_files"], scan))
+    by_stem = {}
+    for r in records:
+        by_stem.setdefault(_sl_stem(r.get("file_name")), []).append(r)
+    by_ep = {}
+    for r in records:
+        if r.get("tmdb_id"):
+            by_ep.setdefault((str(r["tmdb_id"]), r.get("season_num"),
+                              r.get("episode_num")), []).append(r)
+    used = set()
+    anomalies = []
+    item_updates = []
+    for it in items:
+        rec = None
+        for cand in by_stem.get(_sl_stem(it.get("name")), []):
+            if cand["id"] not in used:
+                rec = cand
+                break
+        if rec is None and it.get("tmdb_id"):
+            cands = [c for c in by_ep.get(
+                (str(it["tmdb_id"]), it.get("season"), it.get("episode")), [])
+                if c["id"] not in used]
+            if len(cands) == 1:
+                rec = cands[0]
+        upd = dict(it)
+        if rec is not None:
+            used.add(rec["id"])
+            upd["outcome"] = "organized"
+            upd["organize_status"] = rec["status"]
+            upd["organize_message"] = str(
+                rec.get("message") or rec.get("error_message") or "")[:300]
+            if not upd.get("tmdb_id") and rec.get("tmdb_id"):
+                upd["tmdb_id"] = _as_int(rec["tmdb_id"])
+        elif batch.get("status") == "completed" \
+                and it.get("kind") in ("video", "subtitle"):
+            upd["outcome"] = "anomaly_missing"
+            upd["organize_status"] = ""
+            upd["organize_message"] = "源已随本批清理（逐个记名于本台账）"
+            has, match, conf = _sl_library_check(upd, library_index)
+            upd["library_has"] = has
+            upd["library_match"] = match
+            upd["library_confidence"] = conf
+            anomalies.append(upd)
+        else:
+            upd["outcome"] = "unknown"
+            upd["organize_status"] = ""
+            upd["organize_message"] = ""
+        item_updates.append(upd)
+    if items and batch.get("status") == "completed" \
+            and anomaly_expected is not None \
+            and len(anomalies) != max(anomaly_expected, 0):
+        diffs.append("异常条目 %d ≠ 扫描差额 %d（清单匹配可能不全）"
+                     % (len(anomalies), anomaly_expected))
+    finished_ts = _sl_ts(batch.get("finished_at")) \
+        or _sl_ts(batch.get("started_at")) or now_ts
+    finalized = False
+    if batch.get("status") in ("empty", "conflict", "failed", "interrupted"):
+        finalized = True
+    elif batch.get("status") == "completed":
+        if generated == 0 or len(records) >= generated \
+                or now_ts - finished_ts >= SHARE_LEDGER_FINALIZE_TIMEOUT_SEC:
+            finalized = True
+        if finalized and len(records) != generated:
+            diffs.append("整理记录 %d ≠ 生成 STRM %d，差额 %d 对不平"
+                         % (len(records), generated, len(records) - generated))
+    red = [a for a in anomalies
+           if a.get("violation") and a.get("library_has") == 0]
+    return {
+        "generated": generated, "skipped": skipped,
+        "anomaly_expected": anomaly_expected,
+        "organize_total": len(records), "organize_counts": counts,
+        "anomalies": anomalies, "item_updates": item_updates,
+        "diffs": diffs, "finalized": finalized, "red_count": len(red),
+    }
+
+
+_SL_TRIGGER_TEXT = {"manual": "手动", "scheduled": "定时",
+                    "scheduled_or_restart": "定时/重启"}
+_SL_STATUS_TEXT = {"completed": "完成", "empty": "空批", "conflict": "冲突中止",
+                   "failed": "失败", "interrupted": "中断", "running": "进行中"}
+
+
+def _sl_batch_line(batch, detail):
+    head = "批次 %s（%s·%s）" % (
+        str(batch.get("started_at") or "")[5:16],
+        _SL_TRIGGER_TEXT.get(batch.get("trigger"), batch.get("trigger") or "?"),
+        _SL_STATUS_TEXT.get(batch.get("status"), batch.get("status") or "?"))
+    if batch.get("status") == "empty":
+        return head + "：源目录为空，无文件"
+    parts = []
+    if batch.get("scan_files") is not None:
+        parts.append("扫描 %d" % batch["scan_files"])
+    if batch.get("video_generated") is not None:
+        parts.append("生成视频 %d/字幕 %d" % (batch["video_generated"],
+                                            batch.get("subtitle_generated") or 0))
+    if (batch.get("skipped_video") or 0) + (batch.get("skipped_subtitle") or 0):
+        parts.append("跳过 %d" % ((batch.get("skipped_video") or 0)
+                                 + (batch.get("skipped_subtitle") or 0)))
+    if batch.get("cleaned_first_level") is not None:
+        parts.append("已清理源第一层 %d 个" % batch["cleaned_first_level"])
+    if detail:
+        counts = detail.get("organize_counts") or {}
+        if counts:
+            parts.append("整理 " + "/".join(
+                "%s %d" % (k, counts[k]) for k in sorted(counts)))
+        if detail.get("anomalies"):
+            parts.append("异常 %d" % len(detail["anomalies"]))
+    if batch.get("snapshot_confidence"):
+        parts.append("清单%s" % batch["snapshot_confidence"])
+    else:
+        parts.append("无触发前清单")
+    if batch.get("error"):
+        parts.append("错误 %s" % batch["error"])
+    return head + "：" + "，".join(parts)
+
+
+def _sl_anomaly_line(a):
+    if a.get("violation") and a.get("library_has") == 0:
+        tag = "🔴 违规且库里没有（待哥哥决定补实体库、不再做分享）"
+    elif a.get("violation"):
+        tag = "🟠 违规（库里已有）"
+    else:
+        tag = "🟡 未解释异常"
+    line = "%s %s" % (tag, a.get("rel_path") or a.get("name") or "?")
+    if a.get("violation_evidence"):
+        line += "｜115 原始提示：%s" % a["violation_evidence"]
+    line += "｜%s" % (a.get("library_match") or "库内未核对")
+    return line
+
+
+def _sl_render_daily_report(report_date, entries, pending):
+    """entries: [(batch, detail)] 已定稿批次；pending: 未定稿批次列表。"""
+    total_scan = sum(b.get("scan_files") or 0 for b, _ in entries)
+    total_gen = sum((b.get("video_generated") or 0)
+                    + (b.get("subtitle_generated") or 0) for b, _ in entries)
+    total_anomaly = sum(len(d.get("anomalies") or []) for _, d in entries if d)
+    total_red = sum((d or {}).get("red_count") or 0 for _, d in entries)
+    all_diffs = [x for _, d in entries if d for x in (d.get("diffs") or [])]
+    icon = "🔴" if total_red else ("🟡" if (total_anomaly or all_diffs) else "🟢")
+    lines = ["%s 115 分享 STRM 批次台账日报（%s）" % (icon, report_date),
+             "合并 %d 批：扫描 %d，生成 STRM %d，异常 %d，违规且库里没有 %d"
+             % (len(entries), total_scan, total_gen, total_anomaly, total_red)]
+    if not entries:
+        lines.append("今日无分享批次（源目录未触发或 TTD 未运行，请留意）。")
+    for batch, detail in entries:
+        lines.append(_sl_batch_line(batch, detail))
+        for diff in (detail or {}).get("diffs") or []:
+            lines.append("⚠️ 差额对不平：%s" % diff)
+        anomalies = (detail or {}).get("anomalies") or []
+        for a in anomalies[:50]:
+            lines.append(_sl_anomaly_line(a))
+        if len(anomalies) > 50:
+            lines.append("…异常共 %d 条，其余见台账数据库" % len(anomalies))
+    for batch in pending:
+        lines.append("⏳ 未定稿（整理未收尾，下期日报补报）：%s"
+                     % _sl_batch_line(batch, None))
+    lines.append("口径：只有 115 原始提示明确违规才标违规，其余异常标未解释不猜；"
+                 "台账保留 90 天。")
+    return "\n".join(lines)
+
+
+def _sl_render_alarm(batch, detail):
+    lines = ["🔴 115 分享 STRM 批次报警（%s）"
+             % str(batch.get("started_at") or "")[:16],
+             _sl_batch_line(batch, detail)]
+    for diff in (detail or {}).get("diffs") or []:
+        lines.append("⚠️ 差额对不平：%s" % diff)
+    for a in ((detail or {}).get("anomalies") or [])[:50]:
+        if a.get("violation") or (detail or {}).get("diffs"):
+            lines.append(_sl_anomaly_line(a))
+    return "\n".join(lines)
+
+
+def _sl_read_log_lines(data_dir):
+    roots = [Path("/app/db/log")]
+    root = _toolbox_root(data_dir)
+    if root is not None:
+        roots.append(root.parent / "log")
+    log_root = next((p for p in roots if p.is_dir()), None)
+    if log_root is None:
+        return [], "TTD 日志目录不存在"
+    files = [log_root / "log.log"]
+    for i in range(1, 5):
+        day = time.strftime("%Y-%m-%d", time.localtime(time.time() - i * 86400))
+        files.append(log_root / ("log.log." + day))
+    lines = []
+    for f in reversed(files):
+        if not f.exists():
+            continue
+        try:
+            with open(f, encoding="utf-8", errors="ignore") as fh:
+                lines.extend(ln.rstrip("\n") for ln in fh
+                             if "115自建分享STRM" in ln)
+        except OSError:
+            continue
+    return lines, ""
+
+
+def _share_ledger(ttd_base, ttd_token, dry_run, data_dir, params=None):
+    """115 分享 STRM 批次台账一轮：快照清单 -> 识别批次 -> 对账 -> 报告/报警。"""
+    params = params or {}
+    now_ts = time.time()
+    today = time.strftime("%Y-%m-%d", time.localtime(now_ts))
+    result = {"action": "share_ledger", "dry_run": dry_run, "notes": [],
+              "failures": [], "batches_today": 0, "anomalies_today": 0,
+              "red_today": 0, "snapshot_files": None, "reports_sent": [],
+              "alarms_sent": 0}
+    env_map = _read_user_env_map()
+    folder_id = str(env_map.get(
+        "ENV_115_SHARE_STRM_SELF_TRANSFER_FOLDER_ID") or "").strip()
+    enabled = str(env_map.get("ENV_115_SHARE_STRM_SELF_ENABLE") or "").strip() \
+        in ("1", "true", "True")
+    media_exts = {x.strip().lower() for x in str(
+        env_map.get("ENV_115_SHARE_STRM_SELF_MEDIA_EXTS")
+        or "mp4,mkv,avi,mov,ts,iso").split(",") if x.strip()}
+    subs_exts = {x.strip().lower() for x in str(
+        env_map.get("ENV_115_SHARE_STRM_SELF_SUBS_EXTS")
+        or "ass,srt,ssa,sub,vtt").split(",") if x.strip()}
+    if not enabled or not folder_id:
+        result["notes"].append("115 自建分享 STRM 未启用或未配置源目录，台账本轮跳过。")
+        return result
+    log_lines, log_err = _sl_read_log_lines(data_dir)
+    parsed = _sl_parse_log_lines(log_lines)
+    if log_err:
+        result["failures"].append(log_err)
+    if dry_run:
+        try:
+            cookie = _sl_115_cookie(ttd_base, ttd_token)
+            top = _sl_115_list(cookie, folder_id)
+            items = _sl_snapshot_items(cookie, folder_id, media_exts, subs_exts, top)
+            result["snapshot_files"] = len(items)
+            result["notes"].append(
+                "试运行：源目录当前清单 %d 个文件（未落库）。" % len(items))
+        except Exception as e:
+            result["failures"].append("试运行快照失败：%s" % _redact_text(e))
+        result["notes"].append(
+            "试运行：日志识别批次 %d 批（未落库、未发报告）。" % len(parsed))
+        for b in parsed[-5:]:
+            result["notes"].append(_sl_batch_line(b, None))
+        return result
+    con = _sl_db(data_dir)
+    try:
+        installed_at = _sl_meta_get(con, "installed_at")
+        if not installed_at:
+            installed_at = _sl_fmt(now_ts)
+            _sl_meta_set(con, "installed_at", installed_at)
+            con.commit()
+        cutoff = _sl_fmt(now_ts - SHARE_LEDGER_RETENTION_DAYS * 86400)
+        old_ids = [r[0] for r in con.execute(
+            "SELECT batch_id FROM sl_batches WHERE started_at<?", (cutoff,))]
+        for bid in old_ids:
+            con.execute("DELETE FROM sl_items WHERE batch_id=?", (bid,))
+        con.execute("DELETE FROM sl_batches WHERE started_at<?", (cutoff,))
+        con.execute("DELETE FROM sl_reports WHERE report_date<?", (cutoff[:10],))
+        con.commit()
+        snapshot_at = _sl_meta_get(con, "snapshot_at")
+        snapshot_age = now_ts - (_sl_ts(snapshot_at) or 0)
+        try:
+            cookie = _sl_115_cookie(ttd_base, ttd_token)
+            top = _sl_115_list(cookie, folder_id)
+            signature = _sl_top_signature(top)
+            if signature != _sl_meta_get(con, "snapshot_signature") \
+                    or snapshot_age >= SHARE_LEDGER_SNAPSHOT_STALE_SEC \
+                    or _sl_meta_get(con, "snapshot_folder_id") != folder_id:
+                items = _sl_snapshot_items(
+                    cookie, folder_id, media_exts, subs_exts, top)
+                con.execute("DELETE FROM sl_snapshot_items")
+                con.executemany(
+                    "INSERT OR REPLACE INTO sl_snapshot_items "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    [(i["fid"], i["rel_path"], i["name"], i["size"], i["sha1"],
+                      i["kind"], i["tmdb_id"], i["title"], i["year"],
+                      i["season"], i["episode"], i["raw_json"],
+                      i["violation"], i["violation_evidence"]) for i in items])
+                _sl_meta_set(con, "snapshot_at", _sl_fmt(now_ts))
+                _sl_meta_set(con, "snapshot_signature", signature)
+                _sl_meta_set(con, "snapshot_folder_id", folder_id)
+                _sl_meta_set(con, "snapshot_count", len(items))
+                con.commit()
+                result["snapshot_files"] = len(items)
+                result["notes"].append(
+                    "已快照源目录清单 %d 个文件（含 115 原始返回脱敏版）。" % len(items))
+            else:
+                result["snapshot_files"] = _as_int(
+                    _sl_meta_get(con, "snapshot_count"), 0)
+                result["notes"].append(
+                    "源目录清单未变化，沿用 %s 的快照（%s 个文件）。"
+                    % (snapshot_at, result["snapshot_files"]))
+        except Exception as e:
+            result["failures"].append(
+                "源目录快照失败（批次仍按日志/整理对账）：%s" % _redact_text(e))
+        for b in parsed:
+            con.execute(
+                "INSERT INTO sl_batches (batch_id,started_at,finished_at,trigger,"
+                "logger,status,first_level,folder_id,root_name,scan_files,"
+                "unique_files,video_generated,subtitle_generated,skipped_video,"
+                "skipped_subtitle,cleaned_first_level,delete_requests,log_result,"
+                "error,raw_log) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(batch_id) DO UPDATE SET "
+                "finished_at=excluded.finished_at,trigger=excluded.trigger,"
+                "status=excluded.status,scan_files=excluded.scan_files,"
+                "unique_files=excluded.unique_files,"
+                "video_generated=excluded.video_generated,"
+                "subtitle_generated=excluded.subtitle_generated,"
+                "skipped_video=excluded.skipped_video,"
+                "skipped_subtitle=excluded.skipped_subtitle,"
+                "cleaned_first_level=excluded.cleaned_first_level,"
+                "delete_requests=excluded.delete_requests,"
+                "log_result=excluded.log_result,error=excluded.error,"
+                "raw_log=excluded.raw_log",
+                (b["batch_id"], b["started_at"], b["finished_at"], b["trigger"],
+                 b["logger"], b["status"], b["first_level"], b["folder_id"],
+                 b["root_name"], b["scan_files"], b["unique_files"],
+                 b["video_generated"], b["subtitle_generated"],
+                 b["skipped_video"], b["skipped_subtitle"],
+                 b["cleaned_first_level"], b["delete_requests"],
+                 b["log_result"], b["error"],
+                 json.dumps({"lines": b["raw_lines"],
+                             "conflict_detail": b["conflict_detail"]},
+                            ensure_ascii=False)))
+        con.commit()
+        rows = [dict(r) for r in con.execute(
+            "SELECT * FROM sl_batches ORDER BY started_at")]
+        snap_at = _sl_meta_get(con, "snapshot_at")
+        snap_ts = _sl_ts(snap_at) or 0
+        snap_count = _as_int(_sl_meta_get(con, "snapshot_count"), None)
+        for idx, batch in enumerate(rows):
+            if batch.get("snapshot_at") or not snap_ts:
+                continue
+            start_ts = _sl_ts(batch["started_at"]) or 0
+            prev_finish = _sl_ts(rows[idx - 1]["finished_at"]) if idx > 0 else 0
+            if prev_finish and snap_ts <= prev_finish:
+                continue
+            if snap_ts <= start_ts + 180:
+                age = start_ts - snap_ts
+                if batch.get("scan_files") is not None \
+                        and snap_count == batch["scan_files"]:
+                    conf = "高置信" if age <= 1800 else "中置信"
+                elif batch.get("scan_files") is None:
+                    conf = "中置信"
+                else:
+                    conf = "低置信"
+                con.execute(
+                    "INSERT OR IGNORE INTO sl_items (batch_id,fid,rel_path,name,"
+                    "size,sha1,kind,tmdb_id,title,year,season,episode,raw_json,"
+                    "violation,violation_evidence) SELECT ?,fid,rel_path,name,"
+                    "size,sha1,kind,tmdb_id,title,year,season,episode,raw_json,"
+                    "violation,violation_evidence FROM sl_snapshot_items",
+                    (batch["batch_id"],))
+                con.execute(
+                    "UPDATE sl_batches SET snapshot_at=?,snapshot_files=?,"
+                    "snapshot_confidence=? WHERE batch_id=?",
+                    (snap_at, snap_count, conf, batch["batch_id"]))
+                batch["snapshot_at"] = snap_at
+                batch["snapshot_files"] = snap_count
+                batch["snapshot_confidence"] = conf
+        con.commit()
+        library_index = None
+        details = {}
+        for idx, batch in enumerate(rows):
+            if batch.get("finalized") and batch.get("reported_at"):
+                continue
+            start_ts = _sl_ts(batch["started_at"]) or now_ts
+            finish_ts = _sl_ts(batch["finished_at"]) or start_ts
+            # 整理窗口到下一非空批次为止：空批不截断上一批的整理回填
+            next_start = None
+            for later in rows[idx + 1:]:
+                if later.get("status") != "empty":
+                    next_start = _sl_ts(later["started_at"])
+                    break
+            win_end = min(next_start or (finish_ts + 12 * 3600),
+                          finish_ts + 12 * 3600)
+            if batch.get("status") == "completed":
+                records, org_err = _sl_organize_records(
+                    data_dir, finish_ts - 300, win_end)
+                if records is None:
+                    result["failures"].append(org_err)
+                    records = []
+            else:
+                records = []
+            items = [dict(r) for r in con.execute(
+                "SELECT * FROM sl_items WHERE batch_id=?", (batch["batch_id"],))]
+            detail = _sl_reconcile(batch, items, records,
+                                   {"available": False}, now_ts)
+            if detail["anomalies"]:
+                if library_index is None:
+                    library_index = _sl_library_index(data_dir)
+                detail = _sl_reconcile(batch, items, records, library_index, now_ts)
+            details[batch["batch_id"]] = detail
+            for upd in detail["item_updates"]:
+                con.execute(
+                    "UPDATE sl_items SET outcome=?,organize_status=?,"
+                    "organize_message=?,tmdb_id=?,library_has=?,library_match=?,"
+                    "library_confidence=? WHERE batch_id=? AND fid=? AND rel_path=?",
+                    (upd.get("outcome"), upd.get("organize_status"),
+                     upd.get("organize_message"), upd.get("tmdb_id"),
+                     upd.get("library_has"), upd.get("library_match"),
+                     upd.get("library_confidence"), batch["batch_id"],
+                     upd.get("fid"), upd.get("rel_path")))
+            con.execute(
+                "UPDATE sl_batches SET organize_total=?,organize_counts=?,"
+                "anomaly_count=?,red_count=?,diffs=?,finalized=?,reconciled_at=? "
+                "WHERE batch_id=?",
+                (detail["organize_total"],
+                 json.dumps(detail["organize_counts"], ensure_ascii=False),
+                 len(detail["anomalies"]), detail["red_count"],
+                 json.dumps(detail["diffs"], ensure_ascii=False),
+                 1 if detail["finalized"] else 0, _sl_fmt(now_ts),
+                 batch["batch_id"]))
+            batch["finalized"] = 1 if detail["finalized"] else 0
+            batch["anomaly_count"] = len(detail["anomalies"])
+            batch["red_count"] = detail["red_count"]
+        con.commit()
+        rows = [dict(r) for r in con.execute(
+            "SELECT * FROM sl_batches ORDER BY started_at")]
+        today_rows = [b for b in rows if str(b["started_at"])[:10] == today]
+        result["batches_today"] = len(today_rows)
+        result["anomalies_today"] = sum(
+            b.get("anomaly_count") or 0 for b in today_rows)
+        result["red_today"] = sum(b.get("red_count") or 0 for b in today_rows)
+
+        def _detail_for(batch):
+            if batch["batch_id"] in details:
+                return details[batch["batch_id"]]
+            items = [dict(r) for r in con.execute(
+                "SELECT * FROM sl_items WHERE batch_id=? "
+                "AND outcome='anomaly_missing'", (batch["batch_id"],))]
+            return {"anomalies": items,
+                    "red_count": batch.get("red_count") or 0,
+                    "diffs": json.loads(batch.get("diffs") or "[]"),
+                    "organize_counts": json.loads(
+                        batch.get("organize_counts") or "{}")}
+
+        last_fail = _as_int(_sl_meta_get(con, "tg_last_fail_ts"), 0) or 0
+        tg_throttled = 0 < now_ts - last_fail < 3600
+        for batch in rows:
+            if not batch.get("finalized") or batch.get("alarm_sent"):
+                continue
+            if str(batch["started_at"])[:10] < today:
+                con.execute(
+                    "UPDATE sl_batches SET alarm_sent='historical' "
+                    "WHERE batch_id=?", (batch["batch_id"],))
+                continue
+            detail = _detail_for(batch)
+            if not (detail.get("red_count") or detail.get("diffs")):
+                continue
+            if tg_throttled:
+                result["notes"].append(
+                    "报警待发（Telegram 上次发送失败，1 小时内不重试轰炸）。")
+                continue
+            ok, err = _re0_send_telegram(_sl_render_alarm(batch, detail))
+            if ok:
+                con.execute(
+                    "UPDATE sl_batches SET alarm_sent=? WHERE batch_id=?",
+                    (_sl_fmt(now_ts), batch["batch_id"]))
+                result["alarms_sent"] += 1
+            else:
+                _sl_meta_set(con, "tg_last_fail_ts", int(now_ts))
+                tg_throttled = True
+                result["failures"].append("批次报警发送失败：%s" % err)
+        con.commit()
+        now_min = time.localtime(now_ts).tm_hour * 60 \
+            + time.localtime(now_ts).tm_min
+        report_dates = []
+        unreported_dates = sorted({
+            str(b["started_at"])[:10] for b in rows
+            if not b.get("reported_at")
+            and str(b["started_at"])[:10] >= installed_at[:10]})
+        for d in unreported_dates:
+            if d < today or (d == today and now_min >= 23 * 60 + 50):
+                report_dates.append(d)
+        if not report_dates and now_min >= 23 * 60 + 50 \
+                and today >= installed_at[:10] \
+                and not con.execute(
+                    "SELECT 1 FROM sl_reports WHERE report_date=?",
+                    (today,)).fetchone():
+            report_dates.append(today)
+        for report_date in report_dates:
+            day_rows = [b for b in rows
+                        if str(b["started_at"])[:10] == report_date
+                        and not b.get("reported_at")]
+            entries = [(b, _detail_for(b)) for b in day_rows if b.get("finalized")]
+            pending = [b for b in day_rows if not b.get("finalized")]
+            if con.execute("SELECT 1 FROM sl_reports WHERE report_date=?",
+                           (report_date,)).fetchone() and not entries:
+                continue
+            if tg_throttled:
+                result["notes"].append(
+                    "%s 日报待发（Telegram 发送失败节流中）。" % report_date)
+                continue
+            ok, err = _re0_send_telegram(
+                _sl_render_daily_report(report_date, entries, pending))
+            if ok:
+                for b, _d in entries:
+                    con.execute(
+                        "UPDATE sl_batches SET reported_at=? WHERE batch_id=?",
+                        (_sl_fmt(now_ts), b["batch_id"]))
+                con.execute(
+                    "INSERT INTO sl_reports(report_date,sent_at,batch_ids) "
+                    "VALUES(?,?,?) ON CONFLICT(report_date) DO UPDATE SET "
+                    "sent_at=excluded.sent_at,batch_ids=excluded.batch_ids",
+                    (report_date, _sl_fmt(now_ts),
+                     json.dumps([b["batch_id"] for b, _ in entries])))
+                result["reports_sent"].append(report_date)
+            else:
+                _sl_meta_set(con, "tg_last_fail_ts", int(now_ts))
+                tg_throttled = True
+                result["failures"].append("%s 日报发送失败：%s" % (report_date, err))
+        con.commit()
+        for b in today_rows[-5:]:
+            result["notes"].append(_sl_batch_line(b, _detail_for(b)))
+        result["notes"].append(
+            "台账：今日 %d 批，异常 %d，违规且库里没有 %d；保留 %d 天。"
+            % (result["batches_today"], result["anomalies_today"],
+               result["red_today"], SHARE_LEDGER_RETENTION_DAYS))
+        try:
+            _atomic_write_json(Path(data_dir) / "last-run-share_ledger.json",
+                               dict(result, run_at_local=_sl_fmt(now_ts)))
+        except OSError:
+            pass
+        return result
+    finally:
+        con.close()
+
 # ---- 2.3.6 配置同步：MP 为唯一配置源，本工具箱只读拉取 ----
 def _sync_config_from_mp(mp_base, mp_token, data_dir, dry_run=False):
     """从 MpTtdLink 拉取同步配置：地址只读展示，令牌只存私有凭据文件
@@ -3956,6 +4989,10 @@ def run(params, context):
     if action == "run_due":
         with _file_lock(data_dir / ".run_due.lock"):
             return _run_due(ttd_base, ttd_token, dry_run, data_dir)
+    # 115 分享 STRM 批次台账：只需 TTD 令牌 + 本地日志/整理库，不需要 MP 令牌
+    if action == "share_ledger":
+        with _file_lock(data_dir / ".share_ledger.lock"):
+            return _share_ledger(ttd_base, ttd_token, dry_run, data_dir, params)
     if not mp_token:
         raise ValueError("缺少 MoviePilot API Token：请在表单填写，或设环境变量 "
                          "MP_API_TOKEN，或写入 data_dir/credentials.json")
