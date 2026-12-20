@@ -284,8 +284,32 @@
                     </td>
                     <td class="qc-td-note"><span>超限不解锁<v-tooltip activator="parent" location="top" :open-delay="120" :max-width="320"><div style="padding: 2px; font-size: 10px; line-height: 1.7">单条资源所需积分超过阈值时不解锁；阈值在 TTD 侧维护。</div></v-tooltip></span></td>
                   </tr>
+                  <tr>
+                    <td class="qc-td-name" style="width: 116px; padding: 0 8px 0 20px">分享STRM台账</td>
+                    <td class="qc-td-opts" style="padding: 0 6px">
+                      <v-btn size="x-small" variant="outlined" :class="shareLedgerOpen ? 'qc-pill qc-pill--on' : 'qc-pill'" :loading="shareLedgerLoading" @click="toggleShareLedger">{{ shareLedgerOpen ? '隐藏失败台账' : '显示失败台账' }}</v-btn>
+                      <span v-if="shareLedger" class="text-caption ml-2" :style="{ color: shareLedger.red ? 'var(--mpt-red)' : 'var(--mpt-text-3)', fontWeight: shareLedger.red ? '700' : '400' }">真失败 {{ shareLedger.total || 0 }} · 红项 {{ shareLedger.red || 0 }}</span>
+                    </td>
+                    <td class="qc-td-note"><span>只显真失败<v-tooltip activator="parent" location="top" :open-delay="120" :max-width="320"><div style="padding: 2px; font-size: 10px; line-height: 1.7">ttd-toolbox share_ledger 台账：只显示违规/失效/未解释/未识别/提取失败，删新留旧不算失败；备注库里是否已有 STRM 版，违规且库里没有标红。</div></v-tooltip></span></td>
+                  </tr>
                 </tbody>
               </v-table>
+              <div v-if="shareLedgerOpen" class="mt-2" style="max-height: 320px; overflow-y: auto">
+                <div v-if="shareLedger && shareLedger.pending" class="text-caption text-medium-emphasis pa-2">台账尚未回传，等工具箱下轮同步（约 5 分钟）后刷新。</div>
+                <div v-else-if="shareLedger && !(shareLedger.items || []).length" class="text-caption text-medium-emphasis pa-2">暂无真失败（删新留旧/洗版替换/清理性删除不计）。{{ shareLedger.at ? '台账时间 ' + shareLedger.at : '' }}</div>
+                <div v-for="(it, idx) in (shareLedger && shareLedger.items) || []" :key="idx" class="pa-2 mb-1 rounded" :style="{ background: it.red ? 'rgba(255,60,60,0.10)' : 'var(--mpt-w-0025)', border: '1px solid ' + (it.red ? 'rgba(255,60,60,0.45)' : 'var(--mpt-w-007)') }">
+                  <div style="display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap">
+                    <span :style="{ color: it.red ? 'var(--mpt-red)' : 'var(--mpt-gold)', fontWeight: '700', fontSize: '12px' }">{{ it.red ? '🔴 ' : '' }}{{ it.category }}</span>
+                    <span style="font-size: 12.5px; font-weight: 600">{{ it.title || it.name || it.rel_path }}</span>
+                    <span v-if="it.season && it.episode" class="text-caption text-medium-emphasis">S{{ String(it.season).padStart(2, '0') }}E{{ it.episode }}</span>
+                    <span class="text-caption" :style="{ color: it.library_has === 1 ? 'var(--mpt-green)' : (it.library_has === 0 ? 'var(--mpt-red)' : 'var(--mpt-text-3)') }">{{ it.library_has === 1 ? '库里已有STRM版' : (it.library_has === 0 ? '库里没有STRM版' : '库内未核对') }}</span>
+                    <span class="text-caption text-medium-emphasis">{{ it.batch_at }}</span>
+                  </div>
+                  <div class="text-caption text-medium-emphasis" style="word-break: break-all">{{ it.rel_path || it.name }}</div>
+                  <div v-if="it.message" class="text-caption" style="word-break: break-all">{{ it.message }}</div>
+                  <div v-if="it.library_match" class="text-caption text-medium-emphasis" style="word-break: break-all">{{ it.library_match }}</div>
+                </div>
+              </div>
               <div class="qc-note">网盘账号与 Re0 积分阈值在 TTD 侧维护；更多自定义参数（路径映射 / 夜间静默 / CD2 等）请在插件配置页调整。</div>
             </v-card-text>
           </v-card>
@@ -685,6 +709,22 @@ export default defineComponent({
         showNotice(e instanceof Error ? e.message : '保存失败', false)
       } finally {
         qcSavingKey.value = ''
+      }
+    }
+    // 2.6.20 分享 STRM 失败台账切换（快捷配置内展开，只显真失败）
+    const shareLedgerOpen = ref(false)
+    const shareLedgerLoading = ref(false)
+    const shareLedger = ref(null)
+    async function toggleShareLedger() {
+      shareLedgerOpen.value = !shareLedgerOpen.value
+      if (!shareLedgerOpen.value) return
+      shareLedgerLoading.value = true
+      try {
+        shareLedger.value = await mptApi.get('/share_ledger_failures')
+      } catch (e) {
+        showNotice(e instanceof Error ? e.message : '台账读取失败', false)
+      } finally {
+        shareLedgerLoading.value = false
       }
     }
     function toggleProvider(p) {
@@ -1404,7 +1444,7 @@ export default defineComponent({
       progressLoaded, notice, selectedSid, selectedShow,
       rulesOpen, onRulesToggle, gapfillConfirmPending, washConfirmPending, doCancelWashConfirm, gapfillCardRef, washCardRef, busy, candidatesExpanded, toggleCandidates,
       showNotice, showActionStart, pollSnapshotUntilFresh,
-      quickCfg, qcSavingKey, qcProviders, saveQuickCfg, toggleProvider,
+      quickCfg, qcSavingKey, qcProviders, saveQuickCfg, toggleProvider, shareLedgerOpen, shareLedgerLoading, shareLedger, toggleShareLedger,
       doReconcile, doConfirmTransferred, doWash, doTestConnection, doGapfillCollect, doCancelGapfill, doRefreshSnapshot,
       goDetail, goOverview, onProtectChange,
       actRangeEps, actHaveEps, actMissEps, actPct, missSub,

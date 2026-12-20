@@ -921,7 +921,7 @@ class MpTtdLink(_PluginBase):
     # 插件图标
     plugin_icon = "mpttdlink.png"
     # 插件版本
-    plugin_version = "2.6.19"
+    plugin_version = "2.6.20"
     # 插件作者
     plugin_author = "TheOne-668"
     # 作者主页
@@ -5046,6 +5046,13 @@ class MpTtdLink(_PluginBase):
                 "summary": "TTD 工具箱只读拉取同步配置（MP 为唯一配置源）",
             },
             {
+                "path": "/share_ledger_failures",
+                "endpoint": self.api_share_ledger_failures,
+                "methods": ["GET"],
+                "auth": "bear",
+                "summary": "分享 STRM 失败台账真失败列表（快捷配置切换显示）",
+            },
+            {
                 "path": "/snapshot",
                 "endpoint": self.api_snapshot,
                 "methods": ["GET"],
@@ -5925,6 +5932,45 @@ class MpTtdLink(_PluginBase):
             "ledger": self._ledger_status_summary(),
         }
 
+
+    @staticmethod
+    def _filter_share_ledger_failures(report):
+        """分享 STRM 台账真失败过滤（哥哥定，MP 侧二次把关）：
+        只留违规/失效/未解释/未识别/提取失败/整理失败；删新留旧
+        （保留现有版本删除新文件）不算失败直接剔除；违规且库里
+        没有 STRM 版标红（red=True）。"""
+        if not isinstance(report, dict):
+            return None
+        items = []
+        for it in report.get("items") or []:
+            if not isinstance(it, dict):
+                continue
+            msg = str(it.get("message") or "")
+            cat = str(it.get("category") or "").strip()
+            if any(k in msg for k in ("保留现有版本", "删除新文件")):
+                continue
+            if cat not in ("违规", "失效", "未解释", "未识别",
+                           "提取失败", "整理失败"):
+                continue
+            row = dict(it)
+            row["red"] = bool(cat == "违规" and it.get("library_has") == 0)
+            items.append(row)
+        return {"at": str(report.get("at") or ""), "total": len(items),
+                "red": sum(1 for i in items if i["red"]),
+                "items": items[:200],
+                "last_batch": report.get("last_batch")}
+
+    def api_share_ledger_failures(self, payload: Dict[str, Any] = None):
+        """快捷配置「分享STRM失败台账」列表：工具箱同步回传的真失败
+        台账（违规/失效/未解释/未识别/提取失败，删新留旧不算失败，
+        备注库里是否已有 STRM 版，违规且库里没有标红）。"""
+        rep = self._load_data("share_ledger_report", None)
+        if not isinstance(rep, dict):
+            return self._api_resp(True, "台账尚未回传（等工具箱下轮同步）",
+                                  {"at": "", "total": 0, "red": 0,
+                                   "items": [], "pending": True})
+        return self._api_resp(True, "", rep)
+
     def api_toolbox_config(self, payload: Dict[str, Any] = None) -> Dict[str, Any]:
         """2.5.17 配置同步（哥哥定）：MP（本插件配置页）为唯一配置源，
         TTD 侧工具箱只读拉取、不能修改。地址按工具箱所在网络命名空间
@@ -5957,6 +6003,15 @@ class MpTtdLink(_PluginBase):
                 })
         except Exception as err:
             logger.debug(f"MpTtdLink 工具箱今日已花回传保存失败: {err}")
+        # 2.6.20 分享 STRM 失败台账回传（快捷配置切换按钮显示）
+        try:
+            _sl = (payload or {}).get("share_ledger_report") if isinstance(payload, dict) else None
+            _sl_filtered = self._filter_share_ledger_failures(_sl)
+            if _sl_filtered is not None:
+                _sl_filtered["received_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                self._save_data_safe("share_ledger_report", _sl_filtered)
+        except Exception as err:
+            logger.debug(f"MpTtdLink 分享台账回传保存失败: {err}")
         self._toolbox_sync_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         # 资源类型统一口径（哥哥定）：MP allowed_providers 多选为唯一源
         # （115/123/光鸭/磁力，未配置网盘置灰不可选但接口保留）；

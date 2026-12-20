@@ -125,8 +125,8 @@ PLUGIN_MANIFEST = {
     "schema_version": 1,
     "id": "mp-ttd-link-toolbox",
     "name": "MP-TTD联动工具箱",
-    "version": "2.4.2",
-    "description": "ttd-toolbox（MP-TTD联动工具箱），与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对。TTD 订阅作纯搜索发现池（默认停用自动转存）；Re0 解锁 gate（解锁门控）接入 MP 统一认领账本，暂停(S)同时阻断免费与付费，免费/0 分（含积分未知按 0 分尝试并强制 max_points=0 硬顶）经认领防重转存，付费仅确实缺集时解锁。v2.4.2 新增 115 分享 STRM 批次台账：触发前快照源目录清单与 115 原始返回（脱敏），日志识别每批、整理结果回填、异常备注库里是否已有，日报合并与红项报警，保留 90 天。",
+    "version": "2.4.3",
+    "description": "ttd-toolbox（MP-TTD联动工具箱），与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对。TTD 订阅作纯搜索发现池（默认停用自动转存）；Re0 解锁 gate（解锁门控）接入 MP 统一认领账本，暂停(S)同时阻断免费与付费，免费/0 分（含积分未知按 0 分尝试并强制 max_points=0 硬顶）经认领防重转存，付费仅确实缺集时解锁。v2.4.2 新增 115 分享 STRM 批次台账：触发前快照源目录清单与 115 原始返回（脱敏），日志识别每批、整理结果回填、异常备注库里是否已有，日报合并与红项报警，保留 90 天。 v2.4.3 分享 STRM 真失败台账回传 MpTtdLink 快捷配置显示（违规且库里没有标红，删新留旧不算失败）。",
     "author": "TheOne-668",
     "timeout": 900,
     "ui": {
@@ -4765,6 +4765,82 @@ def _share_ledger(ttd_base, ttd_token, dry_run, data_dir, params=None):
     finally:
         con.close()
 
+
+def _sl_failure_category(row):
+    """分享 STRM 真失败分类（哥哥定）：只认违规/失效/未解释/未识别/
+    提取失败/整理失败；删新留旧（保留现有版本删除新文件）、洗版替换、
+    清理性删除、成功、忽略都不算失败。返回 (category, is_red)，
+    非真失败返回 ("", False)。违规且库里没有 STRM 版标红。"""
+    msg = " ".join(str(row.get(k) or "") for k in
+                   ("organize_message", "violation_evidence"))
+    status = str(row.get("organize_status") or "").strip().lower()
+    outcome = str(row.get("outcome") or "").strip().lower()
+    if any(k in msg for k in ("保留现有版本", "删除新文件")):
+        return "", False  # 删新留旧不算失败
+    if status in ("success", "replace", "ignored"):
+        return "", False
+    if status == "deleted":
+        return "", False  # 清理性删除/删新留旧均不算失败
+    library_has = row.get("library_has")
+    if row.get("violation"):
+        return "违规", library_has == 0
+    if status == "unrecognized" or "未识别" in msg:
+        return "未识别", False
+    if any(k in msg for k in ("提取失败", "媒体信息提取", "extract")):
+        return "提取失败", False
+    if any(k in msg for k in ("失效", "已过期", "不存在", "分享已取消")):
+        return "失效", False
+    if outcome == "anomaly_missing":
+        return "未解释", False
+    if status in ("failed", "error") or "fail" in status or "err" in status:
+        return "整理失败", False
+    return "", False
+
+
+def _sl_failure_report(data_dir, limit=200):
+    """读 share_ledger 台账生成真失败列表（只读，供同步回传 MP 显示）。
+    台账不存在/读失败返回 None（不编造空列表冒充无失败）。"""
+    db_path = Path(data_dir) / SHARE_LEDGER_DB
+    if not db_path.exists():
+        return None
+    con = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True, timeout=10)
+    con.row_factory = sqlite3.Row
+    try:
+        rows = con.execute(
+            "SELECT i.*, b.started_at AS batch_at, b.trigger AS batch_trigger "
+            "FROM sl_items i LEFT JOIN sl_batches b ON b.batch_id=i.batch_id "
+            "ORDER BY b.started_at DESC, i.rel_path").fetchall()
+        batches = con.execute(
+            "SELECT started_at,status,scan_files,video_generated,"
+            "anomaly_count,red_count FROM sl_batches "
+            "ORDER BY started_at DESC LIMIT 1").fetchone()
+    finally:
+        con.close()
+    items = []
+    for r in rows:
+        d = dict(r)
+        cat, red = _sl_failure_category(d)
+        if not cat:
+            continue
+        items.append({
+            "category": cat, "red": bool(red),
+            "title": d.get("title") or "", "name": d.get("name") or "",
+            "rel_path": d.get("rel_path") or "",
+            "season": d.get("season"), "episode": d.get("episode"),
+            "tmdb_id": d.get("tmdb_id"), "year": d.get("year"),
+            "batch_at": d.get("batch_at") or "",
+            "message": str(d.get("organize_message")
+                           or d.get("violation_evidence") or "")[:300],
+            "library_has": d.get("library_has"),
+            "library_match": d.get("library_match") or "",
+        })
+        if len(items) >= limit:
+            break
+    return {"at": _sl_fmt(time.time()), "total": len(items),
+            "red": sum(1 for i in items if i["red"]), "items": items,
+            "last_batch": dict(batches) if batches else None}
+
+
 # ---- 2.3.6 配置同步：MP 为唯一配置源，本工具箱只读拉取 ----
 def _sync_config_from_mp(mp_base, mp_token, data_dir, dry_run=False):
     """从 MpTtdLink 拉取同步配置：地址只读展示，令牌只存私有凭据文件
@@ -4794,9 +4870,15 @@ def _sync_config_from_mp(mp_base, mp_token, data_dir, dry_run=False):
                            "other_total": _led.get("other_total", 0)}
         except Exception:
             _report = None
+        # 2.4.3 分享 STRM 失败台账回传 MP 快捷配置显示（真失败 only）
+        try:
+            _sl_report = _sl_failure_report(data_dir)
+        except Exception:
+            _sl_report = None
         status, payload, _ = _http(
             "POST", mp_base + "/api/v1/plugin/MpTtdLink/toolbox_config",
-            token=mp_token, token_style="x-api-key", body={"today_spent_report": _report},
+            token=mp_token, token_style="x-api-key", body={"today_spent_report": _report,
+                           "share_ledger_report": _sl_report},
             timeout=15, retries=1)
     except Exception as exc:
         state={"status":"error","error":"MP不可达，同步跳过：%s"%str(exc)[:160],"at":int(time.time())}
