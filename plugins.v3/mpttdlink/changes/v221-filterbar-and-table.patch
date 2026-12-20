@@ -1,0 +1,191 @@
+--- src/assets/AppPage.vue_vue_type_style_index_0_lang-v221.js.orig	2026-12-08 09:38:51
++++ src/assets/AppPage.vue_vue_type_style_index_0_lang-v221.js	2026-12-08 09:45:08
+@@ -1037,7 +1037,7 @@
+   class: "d-flex align-center justify-center",
+   style: { "width": "100%", "padding": "2px 0 6px" }
+ };
+-const {computed: computed$3,ref: ref$3,watch: watch$1} = await importShared('vue');
++const {computed: computed$3,ref: ref$3,watch: watch$1,onMounted: onMounted$3,onUnmounted: onUnmounted$3,nextTick: nextTick$3} = await importShared('vue');
+ 
+ const {defineComponent,h} = await importShared('vue');
+ const _sfc_main$3 = /* @__PURE__ */ _defineComponent$3({
+@@ -1213,6 +1213,39 @@
+     const filterStatus = ref$3("all");
+     const filterChannel = ref$3("all");
+     const filterChannelSub = ref$3("all");
++    const filterBarRef = ref$3(null);
++    const statusLabelRef = ref$3(null);
++    const channelLabelRef = ref$3(null);
++    const subRowPad = ref$3(14);
++    function measureSubRowPad() {
++      try {
++        const bar = filterBarRef.value;
++        if (!bar) return;
++        const target = filterChannel.value === "MP-PT" ? statusLabelRef.value : channelLabelRef.value;
++        if (!target) return;
++        const barRect = bar.getBoundingClientRect();
++        const tRect = target.getBoundingClientRect();
++        const pad = Math.round(tRect.left - barRect.left);
++        if (Number.isFinite(pad) && pad >= 0) subRowPad.value = pad;
++      } catch (e) {
++      }
++    }
++    function remeasureSubRowPad() {
++      nextTick$3(() => {
++        measureSubRowPad();
++        nextTick$3(measureSubRowPad);
++      });
++    }
++    onMounted$3(() => {
++      remeasureSubRowPad();
++      window.addEventListener("resize", remeasureSubRowPad);
++    });
++    onUnmounted$3(() => {
++      window.removeEventListener("resize", remeasureSubRowPad);
++    });
++    watch$1([filterChannel, () => channelSubOptions.value.length, showFullTable], () => {
++      remeasureSubRowPad();
++    });
+     const filterPoints = ref$3("all");
+     const filterToday = ref$3(false);
+     const chipPreset = ref$3("");
+@@ -1232,8 +1265,7 @@
+       keywordInput.value = "";
+     }
+     function applyChipFilter(preset) {
+-      resetFilter();
+-      showFullTable.value = true;
++      resetFilter();      showFullTable.value = true;
+       if (preset === "failed") {
+         filterStatus.value = "失败";
+       } else if (preset === "pt_today") {
+@@ -1601,8 +1633,17 @@
+                   })
+                 ], 4),
+                 showFullTable.value ? (_openBlock$3(), _createElementBlock$3(_Fragment$3, { key: 3 }, [
+-                  _createElementVNode$3("div", _hoisted_6$3, [
+-                    _cache[16] || (_cache[16] = _createElementVNode$3("span", { class: "text-caption text-medium-emphasis" }, "状态：", -1)),
++                  _createElementVNode$3("div", {
++                    ref_key: "filterBarRef",
++                    ref: filterBarRef,
++                    class: "d-flex flex-wrap align-center ga-1",
++                    style: { "width": "100%", "padding": "8px 14px 4px" }
++                  }, [
++                    _createElementVNode$3("span", {
++                      ref_key: "statusLabelRef",
++                      ref: statusLabelRef,
++                      class: "text-caption text-medium-emphasis"
++                    }, "状态："),
+                     (_openBlock$3(), _createElementBlock$3(_Fragment$3, null, _renderList$3(statusOptions, (o) => {
+                       return _createVNode$3(_component_v_btn, {
+                         key: o.value,
+@@ -1617,7 +1658,11 @@
+                         _: 2
+                       }, 1032, ["variant", "color", "onClick"]);
+                     }), 64)),
+-                    _cache[17] || (_cache[17] = _createElementVNode$3("span", { class: "text-caption text-medium-emphasis ml-2" }, "渠道：", -1)),
++                    _createElementVNode$3("span", {
++                      ref_key: "channelLabelRef",
++                      ref: channelLabelRef,
++                      class: "text-caption text-medium-emphasis ml-2"
++                    }, "渠道："),
+                     (_openBlock$3(), _createElementBlock$3(_Fragment$3, null, _renderList$3(channelOptions, (o) => {
+                       return _createVNode$3(_component_v_btn, {
+                         key: o.value,
+@@ -1632,23 +1677,6 @@
+                         _: 2
+                       }, 1032, ["variant", "color", "onClick"]);
+                     }), 64)),
+-                    filterChannel.value !== "all" && channelSubOptions.value.length > 1 ? (_openBlock$3(), _createElementBlock$3(_Fragment$3, { key: 0 }, [
+-                      _cache[12] || (_cache[12] = _createElementVNode$3("span", { class: "text-caption text-medium-emphasis ml-2" }, "来源：", -1)),
+-                      (_openBlock$3(true), _createElementBlock$3(_Fragment$3, null, _renderList$3(channelSubOptions.value, (o) => {
+-                        return _openBlock$3(), _createBlock$3(_component_v_btn, {
+-                          key: o.value,
+-                          size: "small",
+-                          variant: filterChannelSub.value === o.value ? "tonal" : "text",
+-                          color: filterChannelSub.value === o.value ? "primary" : void 0,
+-                          onClick: ($event) => filterChannelSub.value = o.value
+-                        }, {
+-                          default: _withCtx$3(() => [
+-                            _createTextVNode$3(_toDisplayString$3(o.label), 1)
+-                          ]),
+-                          _: 2
+-                        }, 1032, ["variant", "color", "onClick"]);
+-                      }), 128))
+-                    ], 64)) : _createCommentVNode$3("", true),
+                     _createVNode$3(_component_v_btn, {
+                       size: "small",
+                       variant: filterPoints.value === "paid" ? "tonal" : "text",
+@@ -1696,6 +1724,27 @@
+                       _: 1
+                     })
+                   ]),
++                  filterChannel.value !== "all" && channelSubOptions.value.length > 1 ? (_openBlock$3(), _createElementBlock$3("div", {
++                    key: 4,
++                    class: "d-flex flex-wrap align-center ga-1",
++                    style: _normalizeStyle$2({ "width": "100%", "padding": "0 14px 10px", "padding-left": subRowPad.value + "px" })
++                  }, [
++                    _cache[12] || (_cache[12] = _createElementVNode$3("span", { class: "text-caption text-medium-emphasis" }, "来源：", -1)),
++                    (_openBlock$3(true), _createElementBlock$3(_Fragment$3, null, _renderList$3(channelSubOptions.value, (o) => {
++                      return _openBlock$3(), _createBlock$3(_component_v_btn, {
++                        key: o.value,
++                        size: "small",
++                        variant: filterChannelSub.value === o.value ? "tonal" : "text",
++                        color: filterChannelSub.value === o.value ? "primary" : void 0,
++                        onClick: ($event) => filterChannelSub.value = o.value
++                      }, {
++                        default: _withCtx$3(() => [
++                          _createTextVNode$3(_toDisplayString$3(o.label), 1)
++                        ]),
++                        _: 2
++                      }, 1032, ["variant", "color", "onClick"]);
++                    }), 128))
++                  ])) : _createCommentVNode$3("", true),
+                   _createElementVNode$3("div", _hoisted_9$3, [
+                     _createElementVNode$3("div", { style: { "width": "100%", "max-height": "680px", "overflow": "auto", "padding": "0 8px" } }, [
+                       displayRows.value.length ? (_openBlock$3(), _createElementBlock$3("table", _hoisted_11$3, [
+@@ -1710,7 +1759,7 @@
+                               style: { "width": "10%", "padding": "0 8px", "font-weight": "600", "font-size": "12.5px" }
+                             }, "时间"),
+                             _createElementVNode$3("th", {
+-                              class: "text-start text-no-wrap",
++                              class: "text-center text-no-wrap",
+                               style: { "width": "15%", "padding": "0 8px", "font-weight": "600", "font-size": "12.5px" }
+                             }, "剧名"),
+                             _createElementVNode$3("th", {
+@@ -1730,7 +1779,7 @@
+                               style: { "width": "8%", "padding": "0 8px", "font-weight": "600", "font-size": "12.5px" }
+                             }, "状态"),
+                             _createElementVNode$3("th", {
+-                              class: "text-start text-no-wrap",
++                              class: "text-center text-no-wrap",
+                               style: { "width": "22%", "padding": "0 8px", "font-weight": "600", "font-size": "12.5px" }
+                             }, "原因")
+                           ])
+@@ -1744,7 +1793,7 @@
+                               _createElementVNode$3("td", _hoisted_12$3, _toDisplayString$3(String(r.id || "—")), 1),
+                               _createElementVNode$3("td", _hoisted_13$3, _toDisplayString$3(r.at || "—"), 1),
+                               _createElementVNode$3("td", {
+-                                class: "text-start font-weight-medium",
++                                class: "text-center font-weight-medium",
+                                 title: String(r.title || ""),
+                                 style: { "width": "15%", "padding": "0 8px", "overflow": "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }
+                               }, "《" + _toDisplayString$3(r.title || "—") + "》", 9, _hoisted_14$3),
+@@ -1754,7 +1803,7 @@
+                                 }, _toDisplayString$3(r.source_cat || "—"), 5),
+                                 r.source_sub ? (_openBlock$3(), _createElementBlock$3("span", {
+                                   key: 0,
+-                                  style: _normalizeStyle$2({ color: _unref$2(sourceColors)(r.source_cat, r.source_sub).subColor })
++                                  style: _normalizeStyle$2(String(r.source_sub || "").includes("Re0") ? { color: "#FBBF24", fontWeight: "600" } : {})
+                                 }, "/" + _toDisplayString$3(r.source_sub), 5)) : _createCommentVNode$3("", true)
+                               ]),
+                               _createElementVNode$3("td", {
+@@ -1780,7 +1829,7 @@
+                                 style: _normalizeStyle$2({ width: "8%", padding: "0 8px", color: _unref$2(statusBadgeStyle)(_unref$2(normStatusText)(r.status), !!r.is_failed)[0] })
+                               }, _toDisplayString$3(_unref$2(normStatusText)(r.status)), 7),
+                               _createElementVNode$3("td", {
+-                                class: "text-start text-medium-emphasis",
++                                class: "text-center text-medium-emphasis",
+                                 title: String(r.reason || r.error_msg || ""),
+                                 style: { "width": "22%", "padding": "0 8px" }
+                               }, _toDisplayString$3(_unref$2(shortReason)(String(r.reason || r.error_msg || ""))), 9, _hoisted_21$3)

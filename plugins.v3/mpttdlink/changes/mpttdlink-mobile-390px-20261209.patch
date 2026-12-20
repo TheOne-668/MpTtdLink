@@ -1,0 +1,156 @@
+988a989
+>                     class: "unlinked-table",
+1549c1550
+<               style: `width: 100%; height: 96px; min-height: 96px; display: flex; flex-direction: column; justify-content: center; background: ${cardBg}; border: ${cardBd}; border-left: ${cardBl};`
+---
+>               style: `width: 100%; min-height: 96px; display: flex; flex-direction: column; justify-content: center; background: ${cardBg}; border: ${cardBd}; border-left: ${cardBl};`
+1590c1591
+<                   h("div", { class: "d-flex align-center justify-space-between text-caption mt-1 ga-2" }, [
+---
+>                   h("div", { class: "d-flex flex-wrap align-center justify-space-between text-caption mt-1 ga-2" }, [
+1595c1596
+<                         class: "d-flex align-center ga-1",
+---
+>                         class: "d-flex flex-wrap align-center ga-1",
+1735c1736,1739
+<                           _cache[10] || (_cache[10] = _createElementVNode$3("span", { style: { "font-size": "14px", "font-weight": "700" } }, "最新记录（续）", -1))
+---
+>                           _cache[10] || (_cache[10] = _createElementVNode$3("span", { style: { "font-size": "14px", "font-weight": "700" } }, [
+>                             _createElementVNode$3("span", { class: "mpt-latest-t1" }, "最新记录（续）", -1),
+>                             _createElementVNode$3("span", { class: "mpt-latest-t2" }, "最新记录 2/2", -1)
+>                           ], -1))
+1929c1933
+<                       displayRows.value.length ? (_openBlock$3(), _createVNode$3(_component_v_table, { density: "compact", class: "rec-table" }, { default: _withCtx$3(() => [
+---
+>                       displayRows.value.length ? (_openBlock$3(), _createVNode$3(_component_v_table, { density: "compact", class: "rec-table rec-table-main" }, { default: _withCtx$3(() => [
+2011c2015
+<                                 class: "text-center text-medium-emphasis",
+---
+>                                 class: "text-center text-medium-emphasis rec-reason-td",
+2014c2018,2021
+<                               }, _toDisplayString$3(_unref$2(shortReason)(String(r.reason || r.error_msg || ""))), 9, _hoisted_21$3)
+---
+>                               }, [
+>                                 _createElementVNode$3("span", { class: "rec-reason-short" }, _toDisplayString$3(_unref$2(shortReason)(String(r.reason || r.error_msg || ""))), 1),
+>                                 _createElementVNode$3("span", { class: "rec-reason-full" }, _toDisplayString$3(String(r.reason || r.error_msg || "")), 1)
+>                               ])
+2761c2768
+<                               cols: "12",
+---
+>                               cols: "6",
+2777c2784
+<                               cols: "12",
+---
+>                               cols: "6",
+2792c2799
+<                               cols: "12",
+---
+>                               cols: "6",
+2807c2814
+<                               cols: "12",
+---
+>                               cols: "6",
+3076c3083
+<                             class: "text-medium-emphasis",
+---
+>                             class: "text-medium-emphasis rec-reason-td",
+3079c3086,3089
+<                           }, _toDisplayString$2(_unref$1(shortReason)(String(r.reason || r.error_msg || ""))), 9, _hoisted_33)
+---
+>                           }, [
+>                             _createElementVNode$2("span", { class: "rec-reason-short" }, _toDisplayString$2(_unref$1(shortReason)(String(r.reason || r.error_msg || ""))), 1),
+>                             _createElementVNode$2("span", { class: "rec-reason-full" }, _toDisplayString$2(String(r.reason || r.error_msg || "")), 1)
+>                           ])
+4256a4267
+>                     class: "gapfill-summary",
+5569c5580
+<                     cols: "12",
+---
+>                     cols: "6",
+5585c5596
+<                     cols: "12",
+---
+>                     cols: "6",
+5599c5610
+<                     cols: "12",
+---
+>                     cols: "6",
+5614c5625
+<                     cols: "12",
+---
+>                     cols: "6",
+5633c5644
+<                     cols: "12",
+---
+>                     cols: "6",
+5649c5660
+<                     cols: "12",
+---
+>                     cols: "6",
+5665c5676
+<                     cols: "12",
+---
+>                     cols: "6",
+5682c5693
+<                     cols: "12",
+---
+>                     cols: "6",
+800a801,858
+> 
+> /* ---- 窄屏双标签默认态（桌面）：原因只显示短版，「最新记录（续）」不变 ---- */
+> .rec-reason-full { display: none; }
+> .mpt-latest-t2 { display: none; }
+> 
+> /* ===== 390px 窄屏优化（2026-12-09，收尾任务 3/3）=====
+>    只在 <=480px 生效，桌面端零变化。不动业务口径、不动布局结构，只做：
+>    表格横向滚动 + 关键列保底宽度、次要列隐藏、触点放大、行高自适应。 */
+> @media (max-width: 480px) {
+>   /* --- 卡片留白收窄，给表格多留一点宽度 --- */
+>   .plugin-card > .v-card-text { padding: 12px 14px !important; }
+>   .site-header { padding: 12px 16px; gap: 10px; }
+>   .gapfill-header[data-v-95330a85] { padding: 12px 14px !important; }
+> 
+>   /* --- 触点尺寸：small 提到 36px、x-small 提到 32px（HIG 方向） --- */
+>   .mpttd-page .v-btn--size-small { min-height: 36px; }
+>   .mpttd-page .v-btn--size-x-small { min-height: 32px; height: auto !important; }
+>   .poster-mini-btn { min-height: 32px; padding-top: 8px; padding-bottom: 8px; }
+>   .gapfill-table td button:not(.v-btn) { display: inline-flex; align-items: center; min-height: 32px; padding: 4px 10px !important; }
+>   .qc-pill { min-height: 36px; }
+>   .qc-vtable .qc-pill { min-height: 36px; }
+> 
+>   /* --- 海报角标提到 11px（HIG 正文下限） --- */
+>   .poster-badge-tl, .poster-badge-tr { font-size: 11px; }
+> 
+>   /* --- 转存记录总表：表定宽 640px 横向滚动，时间列定宽 96px（MM-DD HH:mm 不截断） --- */
+>   .rec-table table { min-width: 640px; }
+>   .rec-table th:nth-child(2) { width: 96px !important; }
+>   /* --- 总表另：隐藏 ID 列，表放宽到 680px，原因列至少 160px（全文约 4 行读完） --- */
+>   .rec-table-main table { min-width: 680px; }
+>   .rec-table-main th:nth-child(1), .rec-table-main td:nth-child(1) { display: none; }
+>   .rec-table-main th:nth-child(8) { min-width: 160px; }
+> 
+>   /* --- 候选表（fixed 布局）：表定宽 600px 横向滚动，96px 选择按钮不再被夹 --- */
+>   .gapfill-table table { min-width: 600px; }
+>   /* --- 候选表汇总：改 2 列堆叠 --- */
+>   .gapfill-summary { grid-template-columns: 1fr 1fr !important; gap: 4px 12px; }
+>   .gapfill-summary > div { font-size: 13px !important; }
+> 
+>   /* --- 未联动清单：表定宽 600px 横向滚动 --- */
+>   .unlinked-table { overflow-x: auto; }
+>   .unlinked-table table { min-width: 600px; }
+> 
+>   /* --- 后台任务表：实测自然宽度已够用（476px，周期/操作列均完整），不设 min-width 避免多滚 --- */
+> 
+>   /* --- 快捷配置表：隐藏说明列，可选项药丸允许换行 --- */
+>   .qc-vtable th:nth-child(3), .qc-vtable td:nth-child(3) { display: none; }
+>   .qc-vtable .qc-td-opts { white-space: normal; }
+> 
+>   /* --- 原因全文：窄屏显示完整原因（短版隐藏），左对齐换行 --- */
+>   .rec-reason-short { display: none; }
+>   .rec-reason-full { display: inline; white-space: pre-line; overflow-wrap: break-word; }
+>   .rec-table td.rec-reason-td { text-align: left; }
+> 
+>   /* --- 「最新记录（续）」窄屏改「最新记录 2/2」 --- */
+>   .mpt-latest-t1 { display: none; }
+>   .mpt-latest-t2 { display: inline; }
+> }

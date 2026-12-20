@@ -1,0 +1,79 @@
+--- /tmp/mpttdlink-orig-2265.py	2026-12-08 12:48:30.511334158 +0000
++++ __init__.py	2026-12-08 12:48:06.160334780 +0000
+@@ -505,7 +505,7 @@
+     # 插件图标
+     plugin_icon = "mpttdlink.png"
+     # 插件版本
+-    plugin_version = "2.2.65"
++    plugin_version = "2.2.66"
+     # 插件作者
+     plugin_author = "Hana-local"
+     # 作者主页
+@@ -5220,24 +5220,6 @@
+             return "洗版成功：文件大小优先（新文件更大）"
+         return "洗版成功：新版替换旧版"
+ 
+-    @staticmethod
+-    def _mark_mp_wash(records):
+-        """MP 下载按自动/手动分流（用户 2026-12-08 19:17 定）：
+-        订阅自动下载（dl_auto=True）标洗版入库；手动下载标手动入库。
+-        只改已入库的成功记录；失败/已下载未入库的不动。"""
+-        for r in records or []:
+-            if not isinstance(r, dict):
+-                continue
+-            if r.get("is_failed"):
+-                continue
+-            if str(r.get("status") or "") != "已入库":
+-                continue
+-            if r.get("dl_auto"):
+-                r["status"] = "洗版入库"
+-            else:
+-                r["status"] = "手动入库"
+-        return records
+-
+     def _build_display_snapshot(self) -> Dict[str, Any]:
+         """聚合五块显示数据，写进 plugindata display_snapshot。只读聚合。
+ 
+@@ -5701,10 +5683,8 @@
+ 
+         recent_dl = self._collect_recent_downloads(snap["shows"], today)
+         snap["recent_downloads"] = recent_dl
+-        # 洗版判定（用户 2026-12-08 19:17 定）：
+-        # 网盘/TTD 只按 replace 事件（org_status_map 已标），不再用“同集多条成功记录”推断；
+-        # MP 下载按自动/手动分流：订阅自动下载标洗版入库，手动下载标手动入库。
+-        self._mark_mp_wash(snap["recent_downloads"])
++        # 洗版判定：网盘/TTD 只按 replace 事件（org_status_map 已标），
++        # 不再用“同集多条成功记录”推断；MP 下载不另标洗版/手动（2026-12-08 20:44 用户要求恢复 2.2.65 的 MP 侧标注，洗版逻辑后续由 Claude 解决）。
+         totals["today_pt_count"] = sum(
+             1 for r in recent_dl
+             if (str(r.get("at_raw") or "")[:10] == today or self._cst_date(r.get("at_raw")) == today)
+@@ -6371,21 +6351,6 @@
+             date_raw = str(getattr(x, "date", None) or "").strip()
+             at_disp = self._fmt_local_or_iso(date_raw)
+             downloader = str(getattr(x, "downloader", None) or "").strip() or "MP"
+-            # 自动/手动判定（用户 2026-12-08 19:17 定：MP 自动下载标洗版，手动下载标手动入库）。
+-            # DownloadHistory.note 是 JSON：订阅自动下载含 source "Subscribe|..." 与
+-            # subscription_download；手动搜索/插件补全下载没有这两项。
+-            _dl_auto = False
+-            try:
+-                _note = getattr(x, "note", None)
+-                if isinstance(_note, str) and _note.strip():
+-                    import json as _json
+-                    _note = _json.loads(_note)
+-                if isinstance(_note, dict):
+-                    _src = str(_note.get("source") or "")
+-                    if _src.startswith("Subscribe") or _note.get("subscription_download"):
+-                        _dl_auto = True
+-            except Exception:
+-                _dl_auto = False
+             tname = str(getattr(x, "torrent_name", None) or "").strip()
+             res_s, qual_s = self._extract_media_tags(tname)
+             dhash = str(getattr(x, "download_hash", None) or "").strip().lower()
+@@ -6436,7 +6401,6 @@
+                 "error_msg": fail_reason,
+                 "reason": reason,
+                 "channel": "pt",
+-                "dl_auto": _dl_auto,
+             })
+ 
+         # 补充独立失败的 TransferHistory 记录（如无对应 DownloadHistory）
