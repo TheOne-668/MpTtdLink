@@ -12,21 +12,21 @@ from _harness import package_version
 assert mod.MpTtdLink.plugin_version == package_version(), mod.MpTtdLink.plugin_version
 cats = mod.MpTtdLink.NOTIFY_CATEGORIES
 assert cats == ("linked", "link_failed", "unlinked", "ingest",
-                "auto_gapfill", "gapfill", "wash", "movie_oneshot")
+                "auto_gapfill", "gapfill", "wash", "movie_oneshot", "alert")
 
 plugin = object.__new__(mod.MpTtdLink)
 plugin._notify_enabled = True
 sent = []
 plugin.post_message = lambda **kw: sent.append(kw)
 
-# 缺字段（无 _notify_switches / 空 dict）按 2.5.68 发包默认回退：
-# 入库/联动失败/新增订阅补全发，其余五类不发
+# 缺字段（无 _notify_switches / 空 dict）按默认回退：
+# 入库/联动失败/新增订阅补全/验真告警 4 类默认发，其余五类不发
 for cat in cats:
     plugin._notify("t", "x", category=cat)
-assert len(sent) == 3, sent
+assert len(sent) == 4, sent
 plugin._notify_switches = {}
 plugin._notify("t", "x", category="ingest")
-assert len(sent) == 4
+assert len(sent) == 5
 
 # 关掉一类只停该类，其余照发；带海报逻辑不变
 plugin._notify_switches = {"ingest": False, "linked": True}

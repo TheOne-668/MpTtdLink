@@ -14,11 +14,12 @@ def res(slug, rank, points, source, pri, size_gb):
 
 class FirstSelect2553Test(unittest.TestCase):
     def test_paid_2160_beats_free_1080_once(self):
+        # v2.6.2（D-6 三层漏斗）：第 1 层免费 TTD 0 分最优秒转永远优先于第 3 层付费解锁（入库后由 MP 免费洗版）
         free = res("guanying-1080", 1080, 0, "guanying", 83, 1.77)
         paid = res("re0-2160", 2160, 1, "re0", 89, 31.68)
         out = P._gapfill_auto_select([], [free, paid], [1], "你好，李焕英", "movie", 100)
-        self.assertEqual([r["slug"] for _, r in out["selected"]], ["re0-2160"])
-        self.assertEqual(out["points"], 1)
+        self.assertEqual([r["slug"] for _, r in out["selected"]], ["guanying-1080"])
+        self.assertEqual(out["points"], 0)
         self.assertEqual(out["leftover_eps"], [])
 
     def test_same_tier_free_first(self):

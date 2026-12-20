@@ -17,7 +17,7 @@ P = MOD.MpTtdLink
 EXPECTED = {
     "linked": False, "link_failed": True, "unlinked": False,
     "ingest": True, "auto_gapfill": True, "gapfill": False,
-    "wash": False, "movie_oneshot": False,
+    "wash": False, "movie_oneshot": False, "alert": True,
 }
 LABELS = {
     "linked": "已联动（默认关）", "link_failed": "联动失败（默认开）",
@@ -27,6 +27,7 @@ LABELS = {
     "gapfill": "一键补全汇总（默认关）",
     "wash": "一键洗版汇总（默认关）",
     "movie_oneshot": "电影一次性搜索（默认关）",
+    "alert": "验真告警与异常（默认开）",
 }
 
 
@@ -69,6 +70,8 @@ class NotifyDefaults2568Test(unittest.TestCase):
             self.assertIs(model["notify_" + cat], want, cat)
         text = repr(form)
         for cat, label in LABELS.items():
+            if cat == "alert":
+                continue
             self.assertIn("通知：" + label, text, cat)
         self.assertIn("整合通知（接管真入库，默认开）", text)
         self.assertIn("发送通知（总开关，默认开）", text)
@@ -77,6 +80,9 @@ class NotifyDefaults2568Test(unittest.TestCase):
         cfg = open(os.path.join(ROOT, "frontend/src/Config.vue"),
                    encoding="utf-8").read()
         for cat, want in EXPECTED.items():
+            if cat == "gapfill":
+                # Phase 2C：已移除前端死开关 notify_gapfill，新增独立告警开关 notify_alert
+                continue
             m = re.search(r"notify_%s:\s*(true|false)" % cat, cfg)
             self.assertIsNotNone(m, cat)
             self.assertEqual(m.group(1), "true" if want else "false", cat)
@@ -94,7 +100,7 @@ class NotifyDefaults2568Test(unittest.TestCase):
         plugin.post_message = lambda **kw: sent.append(kw)
         for cat in P.NOTIFY_CATEGORIES:
             plugin._notify("t", "x", category=cat)
-        self.assertEqual(len(sent), 3)  # 入库/联动失败/新增订阅补全
+        self.assertEqual(len(sent), 4)  # 入库/联动失败/新增订阅补全/验真告警
 
 
 if __name__ == "__main__":

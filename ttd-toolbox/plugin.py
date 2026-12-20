@@ -104,10 +104,16 @@ MP 容器内访问宿主机服务时可用 host.docker.internal（视部署而�
   先记为“结果未知”，需人工到 TTD 网页核对后再决定是否补跑。
 """
 
+import contextlib
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 import html as _html
 import json
 import os
 import re
+import secrets
 import sqlite3
 import time
 import urllib.error
@@ -119,8 +125,8 @@ PLUGIN_MANIFEST = {
     "schema_version": 1,
     "id": "mp-ttd-link-toolbox",
     "name": "MP-TTD联动工具箱",
-    "version": "2.3.20",
-    "description": "ttd-toolbox（MP-TTD联动工具箱），与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对。每天自动对账 MoviePilot 与 TgtoDrive 的追剧缺集：汇报缺哪些集、今日积分与洗版；对账/补搜不自动转存；Re0 解锁 gate（解锁门控）免费/0 分直接转存，付费仅确实缺集时才解锁，并补发汇总通知。",
+    "version": "2.4.1",
+    "description": "ttd-toolbox（MP-TTD联动工具箱），与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对。TTD 订阅作纯搜索发现池（默认停用自动转存）；Re0 解锁 gate（解锁门控）接入 MP 统一认领账本，暂停(S)同时阻断免费与付费，免费/0 分（含积分未知按 0 分尝试并强制 max_points=0 硬顶）经认领防重转存，付费仅确实缺集时解锁。",
     "author": "TheOne-668",
     "timeout": 900,
     "ui": {
@@ -154,7 +160,7 @@ PLUGIN_MANIFEST = {
                     ]},
                 ]},
                 {"type": "group", "label": "使用说明", "children": [
-                    {"type": "alert", "text": "ttd-toolbox（MP-TTD联动工具箱）与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对使用。\n1. 配置同步：未同步/未配置时请到 MoviePilot 的 MpTtdLink 插件（MP-TTD联动）配置页填写，配置将自动同步到此处；本页地址/令牌只读展示、修改无效。已同步时运行「同步配置」可看同步时间与连通状态；同步失效请回 MP 侧检查 MpTtdLink 插件（MP-TTD联动）配置与同步开关。\n2. 执行动作：常用页默认选「补搜缺集」，手动点运行即补搜；「同步配置」只看同步状态；「Re0 解锁」手动跑一轮 gate（解锁门控）。只对账/检查到期/自检两项在高级页「高级动作」里，默认不执行，选了会覆盖常用页动作，用完请改回「不执行」。\n3. 定时计划：每条计划用各自独立参数直达对应动作，修改本页表单不影响定时任务，计划不用改。\n4. 积分上限分两个：高级页「补搜新建订阅单条最高积分」只管补搜建订阅；Re0 解锁阈值跟随 TTD 设置「REO 频道积分阈值」（TTD 设置项原名，REO 为原名拼写），此处无需设置、改上面那个也不影响 Re0。\n5. Re0 监控说明：Re0 频道由本插件 gate（解锁门控）独占监控，请不要打开 TTD 内置 Re0 监控开关（ENV_115_HDHIVE_TGMONITOR_SWITCH）。原因：内置监控不查缺集、不按集去重、不计入每日积分上限，同一集被 A、B 两个分享者发出来会各解锁一次、重复扣积分。若内置开关被打开，插件看门狗会在 gate 每轮运行时自动关回并通知；要停监控，关 gate 定时计划即可，不要开内置开关。\n6. gate（解锁门控）判断顺序：\n　① 拉新帖提取链接\n　② 认剧（未订阅不认，P/R/S 都认）\n　③ 查积分是否免费\n　④ 免费/0 分直接转存（不看状态/已有/下载转存中，同链接也转）\n　⑤ 付费仅没资源+没下载+没转存中+最先到才解锁（P 不付费）\n　⑥ 付费上限（单条/每日/积压）\n　⑦ 转存记账整理", "style": {"tone": "warning"}},
+                    {"type": "alert", "text": "ttd-toolbox（MP-TTD联动工具箱）与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对使用。\n1. 配置同步：未同步/未配置时请到 MoviePilot 的 MpTtdLink 插件（MP-TTD联动）配置页填写，配置将自动同步到此处；本页地址/令牌只读展示、修改无效。已同步时运行「同步配置」可看同步时间与连通状态；同步失效请回 MP 侧检查 MpTtdLink 插件（MP-TTD联动）配置与同步开关。\n2. 执行动作：常用页默认选「补搜缺集」，手动点运行即补搜；「同步配置」只看同步状态；「Re0 解锁」手动跑一轮 gate（解锁门控）。TTD 订阅已切为纯搜索发现池（默认停用自动转存），只对账/检查到期/自检在高级页「高级动作」里，默认不执行。\n3. 定时计划：每条计划用各自独立参数直达对应动作，修改本页表单不影响定时任务，计划不用改。\n4. 积分上限分两个：高级页「补搜新建订阅单条最高积分」只管补搜建订阅；Re0 解锁阈值跟随 TTD 设置「REO 频道积分阈值」（TTD 设置项原名，REO 为原名拼写，最高 10 分），每日总上限由 MP 统一预算实时门控。\n5. Re0 监控说明：Re0 频道由本插件 gate（解锁门控）独占监控，请不要打开 TTD 内置 Re0 监控开关（ENV_115_HDHIVE_TGMONITOR_SWITCH）。若内置开关被打开，插件看门狗会在 gate 每轮运行时自动关回并通知。\n6. gate（解锁门控）判断顺序（v2.4.1 接入 MP 统一认领账本）：\n　① 拉新帖提取链接\n　② 认剧（未订阅不认；暂停(S) 同时阻断免费与付费转存）\n　③ 判免费/付费：积分未知默认按 0 分/免费尝试，并强制服务端 max_points=0 硬顶防误扣（可在 MP 侧关闭）\n　④ 免费/0 分经 MP 统一认领账本防重后直接转存\n　⑤ 付费仅在追(R)+没资源+没下载+没转存中+最先到才解锁（待定(P)/暂停(S) 不付费）\n　⑥ 统一预算与单条上限（单条 ≤10 / 每日统一预算 / 积压保护）\n　⑦ 转存确认实扣记账与整理", "style": {"tone": "warning"}},
                 ]},
             ]},
         ],
@@ -194,7 +200,7 @@ PLUGIN_MANIFEST = {
          "placeholder": "留空按系统设置；如：115,123,guangya", "disabled": True,
          "help": "默认留空。与 MP 资源类型统一口径同步，留空=TTD 影视发现默认源，此处只显示不能修改。"},
         {"name": "re0_gate_enabled", "label": "启用 Re0 解锁 gate（解锁门控，默认开）", "type": "boolean", "default": True,
-         "help": "默认开。Re0 频道由 gate（解锁门控）独占监控：免费/0 分直接转存，付费仅确实缺集才解锁，每日上限 100 分。请不要打开 TTD 内置 Re0 监控开关——内置不查缺集、不按集去重、不计入每日上限，A/B 同集不同分享会重复解锁扣积分；打开后会被插件看门狗自动关回并通知。要停监控关 gate 定时计划即可。关闭本开关后定时监控空跑，不拉取频道新帖。"},
+         "help": "默认开。Re0 频道由 gate（解锁门控）独占监控并接入 MP 统一认领账本：暂停(S)同时阻断免费与付费，免费/0 分（含积分未知默认按 0 分尝试并强制 max_points=0 硬顶）防重直转，付费仅确实缺集才解锁（跟随 MP 统一每日预算）。请不要打开 TTD 内置 Re0 监控开关，打开后会被看门狗自动关回。"},
     ],
 }
 
@@ -234,6 +240,58 @@ RE0_TARGET_PROVIDER = "115"
 # 转存落点与 T1 实测一致：115 的 01 目录（不要用 Re0 频道默认的 02 目录）
 
 
+# ---- 脱敏与文件锁小工具（v2.3.21 Phase 1）----
+_SENSITIVE_QUERY_KEYS = frozenset({
+    "token", "api_key", "apikey", "passkey", "authkey",
+    "secret", "password", "key", "access_token", "sign",
+})
+
+
+def _redact_url(url):
+    """脱敏 URL 查询参数中的敏感凭据（token/api_key/passkey 等），防止进入异常日志与台账。"""
+    raw = str(url or "")
+    if not raw or "?" not in raw:
+        return raw
+    try:
+        parts = urllib.parse.urlsplit(raw)
+        if not parts.query:
+            return raw
+        qsl = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+        redacted = [
+            (k, "***" if k.lower() in _SENSITIVE_QUERY_KEYS else v)
+            for k, v in qsl
+        ]
+        new_query = urllib.parse.urlencode(redacted)
+        return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, new_query, parts.fragment))
+    except Exception:
+        return re.sub(r"((?:token|api_key|apikey|passkey|authkey|secret|password)=)[^&\s]+", r"\1***", raw, flags=re.I)
+
+
+def _redact_text(text):
+    """脱敏文本中残留的敏感查询参数。"""
+    raw = str(text or "")
+    return re.sub(r"((?:token|api_key|apikey|passkey|authkey|secret|password)=)[^&\s'\"\\)]+", r"\1***", raw, flags=re.I)
+
+
+@contextlib.contextmanager
+def _file_lock(lock_path):
+    """基于 fcntl.flock 的跨进程互斥文件锁（无 fcntl 平台降级为空操作）。"""
+    if fcntl is None:
+        yield
+        return
+    p = Path(lock_path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(p), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
 # ---- HTTP 小工具（只用标准库） ----
 def _http(method, url, token=None, token_style="bearer", body=None,
           timeout=TIMEOUT, retries=MAX_RETRIES):
@@ -252,6 +310,7 @@ def _http(method, url, token=None, token_style="bearer", body=None,
     if body is not None:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     last_exc = None
+    safe_url = _redact_url(url)
     for attempt in range(retries + 1):
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
@@ -275,8 +334,8 @@ def _http(method, url, token=None, token_style="bearer", body=None,
                 time.sleep(RETRY_BACKOFF[min(attempt, len(RETRY_BACKOFF) - 1)])
                 continue
             raise RuntimeError("请求 %s %s 失败（已重试 %d 次）：%s"
-                               % (method, url, retries, e))
-    raise RuntimeError("请求 %s %s 失败：%s" % (method, url, last_exc))
+                               % (method, safe_url, retries, _redact_text(e)))
+    raise RuntimeError("请求 %s %s 失败：%s" % (method, safe_url, _redact_text(last_exc)))
 
 
 def _parse_json(raw):
@@ -537,11 +596,37 @@ def _parse_iso(value):
         return None
 
 
-def _atomic_write_json(path, data):
-    """原子写 JSON 文件，失败抛 OSError。"""
-    tmp = Path(path).with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+def _atomic_write_json(path, obj, mode=None):
+    """唯一原子写 JSON（v2.3.21 Phase 1）：唯一临时文件 + 创建即设权限 + fsync + os.replace。"""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(".%s.%d.%s.tmp" % (p.name, os.getpid(), secrets.token_hex(4)))
+    perm = mode if mode is not None else 0o600
+    payload = json.dumps(obj, ensure_ascii=False, indent=2).encode("utf-8")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, perm)
+    try:
+        try:
+            os.write(fd, payload)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        if mode is not None:
+            try:
+                os.chmod(tmp, mode)
+            except OSError:
+                pass
+        os.replace(tmp, p)
+        if mode is not None:
+            try:
+                os.chmod(p, mode)
+            except OSError:
+                pass
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def _write_ledger(data_dir, result, posters=None):
@@ -684,12 +769,19 @@ def _read_hdhive_ledger(data_dir):
         return result
     today = time.strftime("%Y-%m-%d")
     if str(raw.get("date") or "") != today:
-        # 台账不是今天也不能报 0：gate 台账 + 解锁日志仍是当日实花
+        # 台账不是今天也不能报 0：gate 台账 + 解锁日志仍是当日实花；
+        # v2.3.21（Phase 1）：若解锁日志也不可读（log_total is None），必须 fail-closed（available=False）。
         log_total, log_recs = _read_re0_unlock_log_today(today)
         result["date"] = today
         result["gate_total"] = gate_pts_live
         result["log_total"] = log_total
-        result["other_total"] = max(0, (log_total or 0) - gate_pts_live)
+        if log_total is None:
+            result["available"] = False
+            result["total"] = gate_pts_live
+            result["reason"] = "订阅台账日期不是今天（%s）且解锁日志不可读，fail-closed" % (
+                raw.get("date") or "未知")
+            return result
+        result["other_total"] = max(0, log_total - gate_pts_live)
         result["total"] = gate_pts_live + result["other_total"]
         result["available"] = True
         result["paid"] = gate_recs_live + [
@@ -1550,8 +1642,8 @@ def _build_tab_result(result, posters):
                                  "headers": ["帖号", "剧名", "集数", "花费", "结论", "原因"],
                                  "rows": rows})
             children.append({"type": "text",
-                             "text": "规则：免费/0 分直接转存；付费仅确实缺集（没资源+没下载+没转存中+最先到）才解锁，不为洗版花积分；"
-                                     "单条上限 %d 分（跟随 TTD 设置「REO 频道积分阈值」，TTD 设置项原名），与媒体订阅共享每日 %d 分上限。"
+                             "text": "规则：暂停(S)同时阻断免费与付费；积分未知且未解锁一律拦截；免费/0 分经统一认领账本防重转存；付费仅在追(R)确实缺集才解锁，不为洗版花积分；"
+                                     "单条上限 %d 分（跟随 TTD 设置「REO 频道积分阈值」，最高 10 分），由 MP 统一预算（每日 %d 分）实时门控。"
                                      % (_as_int(result.get("re0_max_points"), RE0_DEFAULT_MAX_POINTS)
                                         or RE0_DEFAULT_MAX_POINTS, DAILY_POINTS_CAP),
                              "style": {"tone": "muted", "size": "small"}})
@@ -1619,7 +1711,7 @@ def _build_tab_points_wash(result):
                              "text": "今日暂未花积分，进度条为空轨属于正常状态。",
                              "style": {"tone": "muted", "size": "small"}})
         children.append({"type": "text",
-                         "text": "规则：HDHive 解锁积分单条上限 10 分（Re0 监控上限 4 分），超阈值自动跳过；每日总上限 100 分，触发后自动熔断次日恢复。",
+                         "text": "规则：Re0 单条积分上限跟随 TTD「REO 频道积分阈值」（最高 10 分），洗版严禁扣积分；每日总上限由 MP 统一预算实时门控（默认 100 分）。",
                          "style": {"tone": "muted", "size": "small"}})
         paid = ledger.get("paid") or []
         if paid:
@@ -1688,9 +1780,8 @@ def _build_tab_mp_bridge(result):
     纯展示，不改任何判定与转存逻辑。"""
     children = []
     children.append({"type": "alert",
-                     "text": "本页与 MoviePilot 侧「TTD 联动」插件（v2.2.75）口径对齐："
-                             "缺集以 MP 分集账本为准；TTD 候选「跳过」不等于没资源，"
-                             "多为 MP 已有同画质（mp_pri_equal）或更优画质（mp_pri_worse）；"
+                     "text": "本页与 MoviePilot 侧「MpTtdLink 插件（MP-TTD联动）」（v2.5.74+ 统一认领账本）口径对齐："
+                             "缺集以 Emby 实查与统一账本为准；TTD 订阅仅作纯搜索发现池（停用自动转存）；"
                              "积分以转存接口实际扣点为准。",
                      "style": {"tone": "primary"}})
 
@@ -1747,7 +1838,7 @@ def _build_tab_mp_bridge(result):
     children.append({"type": "text",
                      "text": "口径：单笔花费以 TTD 转存接口返回的 data.points 为准"
                              "（已解锁 / 重复分享链接为 0），返回缺失时才回退到本地预估；"
-                             "整包只记一次，绝不按集累加。与 MP 侧 v2.2.75 记账完全一致。",
+                             "整包只记一次，绝不按集累加。与 MP 侧 MpTtdLink 统一预算账本完全一致。",
                      "style": {"tone": "muted", "size": "small"}})
     return children
 
@@ -1779,7 +1870,7 @@ def _build_tab_recent(result):
                          "headers": ["剧名 / 集", "来源与积分", "时间", "状态"],
                          "rows": rows})
         children.append({"type": "text",
-                         "text": "口径：已合并「主动订阅·定时/手动（搜索转存）」与「监控订阅（Re0 频道）」记录（限展示最新 8 条）；0 分表示已解锁或免费。",
+                         "text": "口径：已合并「主动补缺（MP 网关派单）」与「Re0 门控转存」记录（限展示最新 8 条）；0 分表示已解锁或免费。",
                          "style": {"tone": "muted", "size": "small"}})
     elif recent.get("available"):
         children.append({"type": "text", "text": "暂无转存记录。",
@@ -1816,7 +1907,7 @@ def _build_tab_schedules(plans, reason):
     children.append({"type": "markdown", "text":
                      "### 操作与核对指引\n"
                      "- **缺集与搜索候选**：在 TTD 网页媒体订阅中核对并转存，对账/补搜不自动扣积分。\n"
-                     "- **Re0 解锁 gate（解锁门控）**：每 5 分钟检查频道新帖，免费/0 分直接转存，付费仅确实缺集才解锁（单条上限跟随 TTD 设置「REO 频道积分阈值」），并推送汇总通知。\n"
+                     "- **Re0 解锁 gate（解锁门控）**：每 5 分钟检查频道新帖，暂停(S)同时阻断免费与付费，免费/0 分经统一认领账本防重转存，付费仅在追(R)确实缺集才解锁（单条上限跟随 TTD「REO 频道积分阈值」），并推送汇总通知。\n"
                      "- **失败或 503 未知**：先到 TTD 网页核对是否已转存，确认未转存再补跑以免重复扣分。"})
     return children
 
@@ -2594,16 +2685,89 @@ def _re0_paid_episode_eligible(has_resource, downloading, transferring,
 
 
 def _re0_paid_state_decision(state):
-    """付费订阅状态判定（v2.3.11 哥哥补充定稿）：返回 (放行查缺, 跳过原因)。
-    订阅关口只拦未订阅，R/P/S 都放行进入后续判断；其中 P 下载中
-    不解锁（防重复扣分），R/S 查缺后按上限判断。"""
+    """付费订阅状态判定（v2.3.21 Phase 1 规则 #10）：返回 (放行查缺, 跳过原因)。
+    未订阅、待定（P）、暂停（S）一律不付费解锁，仅运行中（R）允许查缺与解锁。"""
     if state is None:
         return False, "付费包 MP 未订阅此剧/季不一致，不解锁"
     if state == "P":
         return False, "付费包订阅待定/下载中（P），不解锁防重复扣分"
-    if state not in ("R", "S"):
+    if state == "S":
+        return False, "付费包订阅已暂停（S），不解锁不转存"
+    if state != "R":
         return False, "付费包订阅状态 %s 未知，不解锁" % state
     return True, ""
+
+
+def _re0_mp_plugin_post(mp_base, mp_token, endpoint, body, timeout=15):
+    """调用 MpTtdLink 插件 POST 接口（x-api-key + 401 ?token= 回退）。"""
+    url = mp_base.rstrip("/") + "/api/v1/plugin/MpTtdLink/" + endpoint.lstrip("/")
+    status, payload, is_503 = _http(
+        "POST", url, token=mp_token, token_style="x-api-key",
+        body=body, timeout=timeout, retries=1)
+    if status == 401 and mp_token:
+        status, payload, is_503 = _http(
+            "POST", url + "?token=" + urllib.parse.quote(str(mp_token)),
+            body=body, timeout=timeout, retries=0)
+    return status, payload, is_503
+
+
+def _re0_v2_claim(mp_base, mp_token, *, sid, tmdb_id, season, eps, slug, title,
+                  free, points, points_known, is_unlocked):
+    """v2.4.0（Phase 2B）：向 MpTtdLink /claim 申请跨渠道原子认领与积分预留。
+    返回 (status_tag, payload)：
+    - ('claimed', data)     认领成功，携带 claim_id/claim_ids
+    - ('conflict', data)    已被其他通道占用/暂停/冷却/超预算，应跳过
+    - ('unsupported', None) 旧版 MpTtdLink 无 /claim 路由（404/405），回退兼容模式
+    - ('error', msg)        网络或服务端异常（付费须 fail-closed）
+    """
+    body = {
+        "sid": sid, "media_type": "tv", "tmdb_id": tmdb_id,
+        "season": season, "episodes": list(eps or []),
+        "purpose": "gapfill", "owner": "re0_gate", "source": "re0",
+        "slug": slug, "title": title, "free": bool(free),
+        "points": 0 if free else int(points or 0),
+        "points_known": bool(points_known), "is_unlocked": bool(is_unlocked),
+    }
+    try:
+        st, pay, _ = _re0_mp_plugin_post(mp_base, mp_token, "claim", body, timeout=15)
+    except Exception as e:
+        return "error", str(e)
+    if st in (404, 405):
+        return "unsupported", None
+    if st != 200 or not isinstance(pay, dict):
+        return "error", "HTTP %s" % st
+    if "ok" not in pay:
+        return "unsupported", None
+    if pay.get("ok"):
+        return "claimed", pay
+    return "conflict", pay
+
+
+def _re0_v2_claim_confirm(mp_base, mp_token, claim_ids, points_actual=0, unknown_503=False):
+    """v2.4.0（Phase 2B）：向 MpTtdLink /claim_confirm 上报实扣积分或 503 占位（容错不阻断）。"""
+    if not claim_ids:
+        return
+    try:
+        _re0_mp_plugin_post(mp_base, mp_token, "claim_confirm", {
+            "claim_id": claim_ids[0], "claim_ids": list(claim_ids),
+            "points_actual": int(points_actual or 0),
+            "unknown_503": bool(unknown_503), "owner": "re0_gate",
+        }, timeout=10)
+    except Exception as e:
+        _log_debug("re0_gate claim_confirm 失败（不影响转存结果）: %s" % e)
+
+
+def _re0_v2_claim_release(mp_base, mp_token, claim_ids, reason="转存明确失败"):
+    """v2.4.0（Phase 2B）：仅在明确转存失败时调用 /claim_release 释放锁与退回预算（503 严禁调用）。"""
+    if not claim_ids:
+        return
+    try:
+        _re0_mp_plugin_post(mp_base, mp_token, "claim_release", {
+            "claim_id": claim_ids[0], "claim_ids": list(claim_ids),
+            "owner": "re0_gate", "reason": str(reason or "转存失败"),
+        }, timeout=10)
+    except Exception as e:
+        _log_debug("re0_gate claim_release 失败: %s" % e)
 
 
 def _re0_ledger_check(mp_base, mp_token, checks):
@@ -2684,17 +2848,24 @@ def _log_debug(msg):
 
 
 
-def _atomic_write_json(path, obj, mode=None):
-    path=Path(path); path.parent.mkdir(parents=True, exist_ok=True)
-    tmp=path.with_name(path.name+".tmp")
-    tmp.write_text(json.dumps(obj,ensure_ascii=False,indent=2),encoding="utf-8")
-    if mode is not None:
-        try: os.chmod(tmp,mode)
-        except OSError: pass
-    os.replace(tmp,path)
-    if mode is not None:
-        try: os.chmod(path,mode)
-        except OSError: pass
+def _prune_pending_paid(pending_paid, now=None, ttl=86400):
+    """v2.3.21（Phase 1）：清理超过 24h TTL 的 pending_paid 残留，防止永久锁集。"""
+    now = now or time.time()
+    out = {}
+    for k, v in (pending_paid or {}).items():
+        if not isinstance(v, dict):
+            continue
+        ts = v.get("at_ts")
+        if ts is None:
+            ts = _parse_iso_ts(v.get("at"))
+        if ts is None:
+            v = dict(v)
+            v["at_ts"] = now
+            out[k] = v
+        elif now - float(ts) <= ttl:
+            out[k] = v
+    return out
+
 
 def _prune_first_seen(first_seen, now=None):
     now=now or time.time(); out={}
@@ -2713,35 +2884,45 @@ def _re0_clamp_threshold(v):
     if v is None or v<0: return RE0_DEFAULT_MAX_POINTS
     return min(v,10)
 
-def _re0_active_eps(ttd_base,ttd_token,mp_base,mp_token,title):
-    """查下载中/转存中集数（尽力实查，查不到返回None表示未知）。
-    TTD transfer-history 近期记录标题匹配=转存中/已转存；MP download list 标题匹配=下载中。"""
-    downloading=set(); transferring=set(); known=False
+def _re0_active_eps(ttd_base, ttd_token, mp_base, mp_token, title, target_season=None):
+    """查下载中/转存中集数（v2.3.21 Phase 1）：拆分 dl_known/tr_known 独立判定并校验季号。
+    任一侧查询失败返回对应侧 None，由上层对付费解锁 fail-closed。"""
+    downloading = set()
+    transferring = set()
+    tr_known = False
+    dl_known = False
     try:
-        st,pay,_=_http("GET",ttd_base+"/api/transfer-history?source=115%E7%BD%91%E7%9B%98",token=ttd_token,token_style="bearer",timeout=15,retries=0)
-        if st==200:
-            known=True
+        st, pay, _ = _http("GET", ttd_base + "/api/transfer-history?source=115%E7%BD%91%E7%9B%98",
+                           token=ttd_token, token_style="bearer", timeout=15, retries=0)
+        if st == 200:
+            tr_known = True
             for r in _as_list(pay):
-                if isinstance(r,dict) and title and title in str(r.get("title") or r.get("name") or ""):
-                    ok,season,eps,flag=_re0_parse_episodes(str(r.get("title") or "")+" "+str(r.get("episode") or ""))
+                if isinstance(r, dict) and title and title in str(r.get("title") or r.get("name") or ""):
+                    ok, ep_season, eps, flag = _re0_parse_episodes(
+                        str(r.get("title") or "") + " " + str(r.get("episode") or ""))
+                    if target_season is not None and ep_season is not None and ep_season != target_season:
+                        continue
                     transferring.update(eps or [])
     except Exception:
         pass
-    for path in ("/api/v1/download/list","/api/v1/download/"):
+    for path in ("/api/v1/download/list", "/api/v1/download/"):
         try:
-            st,pay,_=_mp_get(mp_base,mp_token,path)
-            if st==200:
-                known=True
+            st, pay, _ = _mp_get(mp_base, mp_token, path)
+            if st == 200:
+                dl_known = True
                 for r in _as_list(pay):
-                    if isinstance(r,dict) and title and title in str(r.get("title") or r.get("name") or ""):
-                        prog=r.get("progress")
-                        if prog is None or float(prog)<100:
-                            ok,season,eps,flag=_re0_parse_episodes(str(r.get("title") or "")+" "+str(r.get("episodes") or ""))
+                    if isinstance(r, dict) and title and title in str(r.get("title") or r.get("name") or ""):
+                        prog = r.get("progress")
+                        if prog is None or float(prog) < 100:
+                            ok, ep_season, eps, flag = _re0_parse_episodes(
+                                str(r.get("title") or "") + " " + str(r.get("episodes") or ""))
+                            if target_season is not None and ep_season is not None and ep_season != target_season:
+                                continue
                             downloading.update(eps or [])
                 break
         except Exception:
             continue
-    return (downloading,transferring) if known else (None,None)
+    return (downloading if dl_known else None, transferring if tr_known else None)
 
 def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir):
     """Re0 解锁 gate 一轮：拉频道新帖 → 逐帖判断链 → 缺集才转存。
@@ -2897,7 +3078,7 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
     # v2.3.12 最先到达记账：每集记首个到达帖的 slug，后到链接不付费。
     # 旧状态无此表时以已转存记账播种（已转存即已被抢先）。
     first_seen_eps = _prune_first_seen(state.get("first_seen_eps") if isinstance(state.get("first_seen_eps"),dict) else {})
-    pending_paid = state.get("pending_paid") if isinstance(state.get("pending_paid"),dict) else {}
+    pending_paid = _prune_pending_paid(state.get("pending_paid") if isinstance(state.get("pending_paid"),dict) else {})
     spent.setdefault("records", [])
     ledger_today = _read_hdhive_ledger(data_dir)
     sub_spent = (_as_int(ledger_today.get("sub_total"), 0) or 0) if ledger_today.get("available") else 0
@@ -2953,9 +3134,13 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
             continue
         sub_seasons = mp_by_tmdb_seasons.get(tmdb_id) if tmdb_id else None
         show = mp_by_tmdb_season.get((tmdb_id, season)) if tmdb_id else None
-        # 定稿第 2 步认剧：未订阅不认，P/R/S 都认（免费/付费都在此拦）。
+        # 定稿第 2 步认剧：未订阅不认；v2.3.21（Phase 1 规则 #10）：暂停（S）态订阅同时阻断免费与付费转存。
         if show is None:
             decide("skip", "未订阅此剧/季不一致，不认")
+            decided_cursor = msg_id
+            continue
+        if str(show.get("state") or "").upper() == "S":
+            decide("skip", "订阅已暂停（S），免费与付费均不转存")
             decided_cursor = msg_id
             continue
         if flag == "full" and show and show["total"]:
@@ -3004,12 +3189,21 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
             continue
         unlock_points = _as_int(item.get("unlock_points"), 0) or 0
         is_unlocked = bool(item.get("is_unlocked"))
-        free = (unlock_points == 0 or is_unlocked)
-        if not free and not item.get("points_known", True):
-            decide("skip", "积分未知（points_known=false）且标价 %d 分，不解锁" % unlock_points)
-            decided_cursor = msg_id
-            continue
-        actual_cost = 0 if free else unlock_points
+        points_known = bool(item.get("points_known", True))
+        unknown_as_free = bool(params.get("re0_unknown_points_as_free", True))
+        # v2.4.1（Phase 2C 通用策略）：积分未知默认按 0 分/免费尝试，并强制服务端
+        # enforce_points_limit=True, max_points=0 硬顶拦截，零误扣风险；
+        # 若用户在 MP 侧关闭 re0_unknown_points_as_free，则回退严格跳过。
+        if not is_unlocked and not points_known:
+            if not unknown_as_free:
+                decide("skip", "积分未知（points_known=false）且已关闭按免费尝试，不放行")
+                decided_cursor = msg_id
+                continue
+            free = True
+            actual_cost = 0
+        else:
+            free = (unlock_points == 0 or is_unlocked)
+            actual_cost = 0 if free else unlock_points
         # v2.3.12：免费同链接也转，反正免费；记账照记但不拦截。
         if not free:
             # 付费才匹配订阅（定稿流程第 5 步）：关口只拦未订阅，
@@ -3042,7 +3236,8 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
             if (tmdb_id, season) not in org_cache:
                 org_cache[(tmdb_id, season)] = _re0_organized_today_eps(data_dir, tmdb_id, season)
             org_eps = org_cache[(tmdb_id, season)]
-            _dl_eps,_tr_eps = _re0_active_eps(ttd_base,ttd_token,mp_base,mp_token,show["title"] or title)
+            _dl_eps, _tr_eps = _re0_active_eps(
+                ttd_base, ttd_token, mp_base, mp_token, show["title"] or title, target_season=season)
             if not ledger_today.get("available"):
                 decide("skip","日上限台账不可读，付费 fail-closed 不解锁（免费照转）")
                 decided_cursor=msg_id; continue
@@ -3058,8 +3253,8 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
                 _first = ep in _first_eps
                 if key not in states or states.get(key) not in ("have","missing"):
                     continue  # 账本缺失/未知不得判缺，付费不放行
-                if _dl_eps is None and _tr_eps is None:
-                    continue  # 下载/转存队列都查不到，付费不放行
+                if _dl_eps is None or _tr_eps is None:
+                    continue  # 下载或转存任一队列查不到，付费 fail-closed 不放行
                 if _re0_paid_episode_eligible(
                         _has, _downloading, _transferring, _first):
                     missing.append(ep)
@@ -3091,13 +3286,42 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
                    points=actual_cost, eps=(missing if not free else eps))
             decided_cursor = msg_id
             continue
+        # v2.4.0（Phase 2B）：无论免费或付费，转存前先经 MP 统一认领账本原子认领（防跨渠道重复下载/转存/扣分）。
+        v2_claim_ids = []
+        _cl_tag, _cl_data = _re0_v2_claim(
+            mp_base, mp_token,
+            sid=(show or {}).get("id"), tmdb_id=tmdb_id, season=season,
+            eps=(missing if not free else eps), slug=post["slug"],
+            title=title or (show or {}).get("title") or "",
+            free=free, points=actual_cost,
+            points_known=item.get("points_known", True),
+            is_unlocked=is_unlocked,
+        )
+        if _cl_tag == "conflict":
+            decide("skip", "统一认领账本拦截：%s" % ((_cl_data or {}).get("message") or "已被其他通道认领"))
+            decided_cursor = msg_id
+            continue
+        if _cl_tag == "error" and not free:
+            decide("skip", "统一认领接口不可用，付费 fail-closed 不解锁（%s）" % str(_cl_data)[:80])
+            decided_cursor = msg_id
+            continue
+        if _cl_tag == "claimed" and isinstance(_cl_data, dict):
+            v2_claim_ids = list(_cl_data.get("claim_ids") or ([_cl_data["claim_id"]] if _cl_data.get("claim_id") else []))
+
         # v1.0.13：转存请求本身抛异常（连接中断/超时）时结果未知——可能已转存，
         # 按 503 同等处理：不记已转存、不重试、游标推进，下轮不再碰该帖。
         if not free:
+            _now_ts = time.time()
             for ep in eps:
-                pending_paid["%d:%d:%d"%(tmdb_id,season,ep)]={"slug":post["slug"],"points":actual_cost,"at":time.strftime("%Y-%m-%d %H:%M:%S")}
-            state.update({"cursor":cursor,"transferred_eps":transferred_eps,"transferred_slugs":transferred_slugs,"first_seen_eps":first_seen_eps,"pending_paid":pending_paid,"spent_today":spent})
-            _re0_save_state(data_dir,state)
+                pending_paid["%d:%d:%d" % (tmdb_id, season, ep)] = {
+                    "slug": post["slug"], "points": actual_cost,
+                    "at": time.strftime("%Y-%m-%d %H:%M:%S"), "at_ts": _now_ts,
+                }
+            # v2.3.21（Phase 1）：使用 decided_cursor 而非初始 cursor，防止游标倒退。
+            state.update({"cursor": decided_cursor, "transferred_eps": transferred_eps,
+                          "transferred_slugs": transferred_slugs, "first_seen_eps": first_seen_eps,
+                          "pending_paid": pending_paid, "spent_today": spent})
+            _re0_save_state(data_dir, state)
         try:
             status, payload, is_503 = _http(
                 "POST", ttd_base + "/api/media/resources/transfer",
@@ -3107,6 +3331,8 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
                       "max_points": 0 if free else unlock_points},
                 timeout=60, retries=0)
         except Exception as e:
+            # 严禁释放认领，标记 UNKNOWN_503 占位防重复扣分
+            _re0_v2_claim_confirm(mp_base, mp_token, v2_claim_ids, points_actual=0, unknown_503=True)
             result["unknown_503"].append(
                 "帖 %d 转存请求异常（%s），结果未知：可能已转存，请到 TTD 网页"
                 "核对是否已转存，确认未转存再由订阅引擎兜底（不重试，防重复扣费）"
@@ -3115,6 +3341,7 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
             decided_cursor = msg_id
             continue
         if is_503:
+            _re0_v2_claim_confirm(mp_base, mp_token, v2_claim_ids, points_actual=0, unknown_503=True)
             result["unknown_503"].append(
                 "帖 %d 转存遇 503，结果未知：请到 TTD 网页核对是否已转存，"
                 "确认未转存再由订阅引擎兜底（不重试，防重复扣费）" % msg_id)
@@ -3122,6 +3349,15 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
             decided_cursor = msg_id
             continue
         if status != 200 or (isinstance(payload, dict) and payload.get("success") is False):
+            # v2.3.21（Phase 1）+ v2.4.0（Phase 2B）：明确转存失败清理 pending_paid 并释放统一认领与退回预算。
+            _re0_v2_claim_release(mp_base, mp_token, v2_claim_ids, reason="转存失败 HTTP %s" % status)
+            if not free and tmdb_id is not None:
+                for ep in eps:
+                    pending_paid.pop("%d:%d:%d" % (tmdb_id, season, ep), None)
+                state.update({"cursor": msg_id, "transferred_eps": transferred_eps,
+                              "transferred_slugs": transferred_slugs, "first_seen_eps": first_seen_eps,
+                              "pending_paid": pending_paid, "spent_today": spent})
+                _re0_save_state(data_dir, state)
             result["failures"].append("帖 %d 转存失败，HTTP %s：%s"
                                       % (msg_id, status, str(payload)[:200]))
             decide("failed", "转存失败 HTTP %s" % status)
@@ -3157,6 +3393,7 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
                 "帖 %d 实际扣点 %d 分（预估 %d 分），账本按实际值记"
                 % (msg_id, real_cost, actual_cost))
         actual_cost = real_cost
+        _re0_v2_claim_confirm(mp_base, mp_token, v2_claim_ids, points_actual=actual_cost, unknown_503=False)
         if actual_cost>0:
             gate_spent += actual_cost
             spent["points"] = gate_spent
@@ -3715,17 +3952,19 @@ def run(params, context):
     if not ttd_token:
         raise ValueError("缺少 TgtoDrive OpenAPI Token：请在表单填写，或设环境变量 "
                          "TGTO_OPENAPI_TOKEN，或写入 data_dir/credentials.json")
-    # 检查到期订阅：不需要 MP 令牌，直接走 run-due 分支
+    # 检查到期订阅：不需要 MP 令牌，直接走 run-due 分支（加跨进程互斥锁）
     if action == "run_due":
-        return _run_due(ttd_base, ttd_token, dry_run, data_dir)
+        with _file_lock(data_dir / ".run_due.lock"):
+            return _run_due(ttd_base, ttd_token, dry_run, data_dir)
     if not mp_token:
         raise ValueError("缺少 MoviePilot API Token：请在表单填写，或设环境变量 "
                          "MP_API_TOKEN，或写入 data_dir/credentials.json")
 
-    # Re0 解锁 gate：需要 MP 令牌（按集查账本）与 TTD 令牌（搜索/转存）
+    # Re0 解锁 gate：需要 MP 令牌（按集查账本）与 TTD 令牌（搜索/转存）（加跨进程互斥锁）
     if action == "re0_gate":
-        return _re0_gate(ttd_base, ttd_token, mp_base, mp_token,
-                         dry_run, params, data_dir)
+        with _file_lock(data_dir / ".re0_gate.lock"):
+            return _re0_gate(ttd_base, ttd_token, mp_base, mp_token,
+                             dry_run, params, data_dir)
 
     # ① 拉 MP 订阅列表
     print("[1/4] 拉取 MP 订阅列表：%s" % mp_base)

@@ -60,8 +60,14 @@ cases = [
     (from_path(""), ""),
     (from_path(None), ""),
 ]
-bad = [(got, want) for got, want in cases if got != want]
-for got, want in bad:
-    print("FAIL got=%r want=%r" % (got, want))
-print("%d/%d passed" % (len(cases) - len(bad), len(cases)))
-sys.exit(1 if bad else 0)
+import unittest
+
+
+class CategoryOrganizer2561Test(unittest.TestCase):
+    def test_category_cases(self):
+        bad = [(got, want) for got, want in cases if got != want]
+        self.assertEqual(bad, [], f"failed cases: {bad}")
+
+
+if __name__ == "__main__":
+    unittest.main()

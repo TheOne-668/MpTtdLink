@@ -35,10 +35,10 @@ class PaidStateTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("下载中", reason)
 
-    def test_paid_unsubscribed_blocked_s_allowed(self):
-        # 补充定稿：关口只拦未订阅，S 放行查缺
+    def test_paid_unsubscribed_and_paused_blocked(self):
+        # v2.3.21（Phase 1 规则 #10）：未订阅与暂停（S）一律阻断付费解锁
         self.assertFalse(toolbox._re0_paid_state_decision(None)[0])
-        self.assertTrue(toolbox._re0_paid_state_decision("S")[0])
+        self.assertFalse(toolbox._re0_paid_state_decision("S")[0])
         self.assertTrue(toolbox._re0_should_transfer(False, [205]))
         self.assertFalse(toolbox._re0_should_transfer(False, []))
 
