@@ -912,7 +912,7 @@ class MpTtdLink(_PluginBase):
     # 插件图标
     plugin_icon = "mpttdlink.png"
     # 插件版本
-    plugin_version = "2.6.17"
+    plugin_version = "2.6.18"
     # 插件作者
     plugin_author = "TheOne-668"
     # 作者主页
@@ -5983,10 +5983,13 @@ class MpTtdLink(_PluginBase):
         ep = str(r.get("emby_path") or r.get("target_path") or "").lower()
         if ep.endswith(".strm") or "分享整理" in src or "strm" in src.lower():
             return "SHARE_STRM"
+        # 2.6.18：来源优先于渠道——TTD 历史行 channel=pt 但来源是
+        # 115 网盘整理/主动订阅，不得标 LOCAL（完美世界/遮天实证）。
+        if ("115" in src or "网盘" in src or "主动订阅" in src
+                or "频道监控" in src or r.get("is_ttd_history")):
+            return "CD2_115"
         if channel == "pt" or "MP-PT" in src or "MP 整理" in src:
             return "LOCAL"
-        if "115" in src or "网盘" in src or "主动订阅" in src or "频道监控" in src:
-            return "CD2_115"
         return ""
 
     @staticmethod
@@ -7086,6 +7089,8 @@ class MpTtdLink(_PluginBase):
         )
         self._record_action_notice("确认回写", ok_flag, msg)
         self._set_task_status("writeback", "ok")
+        # 2.6.18：回写完成立即重建快照，记录表不等下一轮轮询/手动刷新。
+        self._request_snapshot_refresh("确认回写完成")
 
     def api_organize_check_now(self, payload: Dict[str, Any] = None) -> Dict[str, Any]:
         """手动触发一次整理监视（v1.3.43 后台任务模块）：立即查一次各订阅整理记录，
@@ -8517,6 +8522,8 @@ class MpTtdLink(_PluginBase):
         self._enrich_record_emby_times(snap["recent_downloads"], force=full)
         # 2.5.18：分享整理行标注最初来源并继承画质/体积（积分只计原始来源一次）
         self._annotate_share_origin(snap["recent_transfers"], snap["recent_downloads"])
+        # 2.6.18：来源/状态标签一致性收尾（主动订阅来源保留 + Emby 未验真不标已入库）
+        self._fix_record_labels(snap["recent_transfers"], snap["recent_downloads"], snap["shows"])
         # B-S9：最近下载源不可用时记在独立字段 recent_downloads_error（None=源正常），
         # 绝不写进 snap["errors"]——那会翻转 snap["ok"]，把局部源故障升级成快照失败。
         snap["recent_downloads_error"] = _recent_dl_err
@@ -8530,6 +8537,82 @@ class MpTtdLink(_PluginBase):
             and not r.get("is_failed") and not r.get("is_ttd_history")
         )
         totals["pt_failed_count"] = sum(1 for r in recent_dl if r.get("is_failed"))
+
+    def _fix_record_labels(self, transfers, downloads, shows_list) -> None:
+        """2.6.18 来源/状态一致性：
+        ① 115 网盘整理行按提交时来源快照（integrated ctx）恢复最初来源
+        （主动订阅/频道监控/手动链接+渠道），免费直转不经 TTD 订阅事件
+        也能保留主动订阅（阿甘正传/雷霆特攻队* 实证）；TTD 历史行同理。
+        ② 整理成功但 Emby 尚未实查到（无 emby_at/路径）且在 20 分钟
+        验真窗口内，状态标「待Emby验真」不标已入库；超窗口的历史记录
+        保持原状态（路径未匹配不等于未入库，不批量误翻）。"""
+        try:
+            _by_sid = {}
+            _by_title = {}
+            for b in shows_list or []:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("sid") is not None:
+                    _by_sid[str(b["sid"])] = b
+                if b.get("title"):
+                    _by_title[str(b["title"])] = b
+            _now = time.time()
+            for rec in list(transfers or []) + list(downloads or []):
+                if not isinstance(rec, dict):
+                    continue
+                if str(rec.get("source") or "") == "115 网盘整理":
+                    _show = (_by_sid.get(str(rec.get("sid")))
+                             or _by_title.get(str(rec.get("title") or "")) or {})
+                    _tmdb = _show.get("tmdb_id")
+                    _eps_s = str(rec.get("eps") or "")
+                    _m = re.search(r"S(\d{1,2})\s*E(\d{1,4})", _eps_s, re.I)
+                    _season = int(_m.group(1)) if _m else int(_show.get("season") or 1)
+                    _eps = [int(_m.group(2))] if _m else [0, 1]
+                    _cand = {}
+                    if _tmdb:
+                        _ctx = self._integrated_ctx_fallback(_tmdb, _season, _eps)
+                        for _v in (_ctx or {}).values():
+                            if isinstance(_v, dict) and _v:
+                                _cand = _v
+                                break
+                    if _cand:
+                        _origin = _origin_label(
+                            _cand, str(_cand.get("org_source_path") or ""),
+                            rec.get("sid"))
+                        _chan = _channel_label(
+                            _cand.get("cand_source"), _cand.get("channel_title"),
+                            " ".join(str(_cand.get(k) or "") for k in
+                                     ("provider", "provider_label")),
+                            _cand.get("resource_url"))
+                        if _origin in ("主动订阅", "频道监控", "手动链接"):
+                            rec["origin_source"] = (
+                                f"{_origin} · {_chan}" if _chan else _origin)
+                            rec["source"] = (
+                                f"{_origin}（{_chan}）" if _chan else _origin)
+                            rec["source_cat"] = _origin
+                    elif rec.get("is_ttd_history") and rec.get("sid"):
+                        rec["origin_source"] = "主动订阅"
+                        rec["source"] = "主动订阅"
+                        rec["source_cat"] = "主动订阅"
+                # 来源修正后阶段同步重算，避免主动订阅仍标 LOCAL
+                if str(rec.get("status") or "") in (
+                        "已入库", "最新入库", "洗版入库", "已洗版", "已整理"):
+                    _stg = self._infer_record_storage_stage(
+                        rec, channel=str(rec.get("channel") or ""))
+                    if _stg:
+                        rec["storage_stage"] = _stg
+                if str(rec.get("status") or "") in (
+                        "已入库", "最新入库", "洗版入库", "已洗版"):
+                    if (rec.get("emby_at") or rec.get("emby_preexisting")
+                            or rec.get("emby_path")):
+                        continue
+                    _dt = self._parse_time(
+                        rec.get("organize_at") or rec.get("at_raw") or "")
+                    if _dt is not None and 0 <= _now - _dt.timestamp() <= 1200:
+                        rec["status"] = "待Emby验真"
+                        rec["emby_pending"] = True
+        except Exception as err:
+            logger.debug(f"MpTtdLink 记录标签一致性收尾忽略异常: {err}")
 
     @staticmethod
     def _annotate_share_origin(transfers: List[Dict[str, Any]],
@@ -9264,7 +9347,10 @@ class MpTtdLink(_PluginBase):
                             except (TypeError, ValueError):
                                 pass
                     is_paid_transfer_ev = (not is_fail_ev and ("transfer" in ev_type or ev_st == "transferred") and _ev_pts > 0)
-                    if not is_fail_ev and not is_paid_transfer_ev:
+                    # 2.6.18：免费主动订阅转存事件同样保留作发现记录，
+                    # 否则整理行来源归一无候选、只剩「115 网盘整理」。
+                    is_transfer_ev = (not is_fail_ev and ("transfer" in ev_type or ev_st == "transferred"))
+                    if not is_fail_ev and not is_transfer_ev:
                         continue
                     at_raw = str(ev.get("created_at") or "").strip()
                     ttd_sid = ev.get("subscription_id")
@@ -9289,7 +9375,7 @@ class MpTtdLink(_PluginBase):
                         "eps": eps,
                         "at": self._fmt_local_or_iso(at_raw),
                         "at_raw": at_raw,
-                        "source": "主动订阅（Re0）",
+                        "source": "主动订阅（Re0）" if is_paid_transfer_ev else "主动订阅",
                         "resolution": _res_s,
                         "quality": _qual_s,
                         "size": "",
@@ -9302,7 +9388,7 @@ class MpTtdLink(_PluginBase):
                         "is_failed": is_fail_ev,
                         "error_msg": str(ev.get("message") or "转存失败").strip() if is_fail_ev else "",
                         "reason": (str(ev.get("message") or "转存失败").strip() if is_fail_ev
-                                   else (str(ev.get("message") or "").strip() or f"主动订阅转存（扣 {_ev_pts} 分）")),
+                                   else (str(ev.get("message") or "").strip() or (f"主动订阅转存（扣 {_ev_pts} 分）" if _ev_pts else "主动订阅转存"))),
                         "channel": "cloud",
                     })
         except Exception as err:
@@ -14565,7 +14651,7 @@ class MpTtdLink(_PluginBase):
                     - int(spent.get("total") or 0)
                 _single_season = (
                     kind != "movie"
-                    and int(plan.get("season") or getattr(sub, "season", 1) or 1) == 1
+                    and int(plan.get("season") or getattr(subscribe, "season", 1) or 1) == 1
                     and int(plan.get("total_seasons") or 0) <= 1
                 )
                 sel = self._gapfill_auto_select(
@@ -14576,7 +14662,7 @@ class MpTtdLink(_PluginBase):
                     alt_titles=alt_titles, existing_best=_existing_best,
                     re0_unknown_points_as_free=bool(getattr(self, "_re0_unknown_points_as_free", rcfg("re0_unknown_points_as_free") is not False)),
                     single_season=_single_season,
-                    expected_year=plan.get("year") or getattr(sub, "year", None),
+                    expected_year=plan.get("year") or getattr(subscribe, "year", None),
                     paid_strategy=str(getattr(self, "_paid_strategy", rcfg("paid_strategy") or "balanced")),
                     fast_hot_torrent_skip_free=bool(getattr(self, "_fast_hot_torrent_skip_free", rcfg("fast_hot_torrent_skip_free"))))
                 if sel["reasons"] and _round == 0:
@@ -21715,6 +21801,18 @@ class MpTtdLink(_PluginBase):
             confirmed[str(mp_sid)] = sid_confirmed
         by_priority: Dict[int, List[tuple]] = {}
         ready_pri: Dict[int, int] = {}
+        # 2.6.18：MP backfill 目标范围=start_episode..total_episode，
+        # 范围外历史集不送 backfill（此前整包送去被逐集 out_of_range 拒绝刷屏，
+        # 且已在 note 恒 0 误导排查）；范围外只计数跳过，完成判定仍用 ready_pri。
+        try:
+            _tgt_start = int(getattr(subscribe, "start_episode", 1) or 1)
+        except (TypeError, ValueError):
+            _tgt_start = 1
+        try:
+            _tgt_total = int(getattr(subscribe, "total_episode", 0) or 0)
+        except (TypeError, ValueError):
+            _tgt_total = 0
+        _out_of_range = 0
         for ep in sorted(ready):
             cand = ready[ep]
             # v1.3.14：优先按 MP 洗版规则组算优先级（与 MP 给 PT 种子算的 pri_order 同标尺，
@@ -21727,6 +21825,15 @@ class MpTtdLink(_PluginBase):
                 result["skipped"] += 1
                 continue
             ready_pri[ep] = int(priority)
+            if _tgt_total > 0 and not (_tgt_start <= ep <= _tgt_total):
+                _out_of_range += 1
+                result["skipped"] += 1
+                continue
+            # best_version!=1 只写基础档位 1，不借回写改洗版口径；
+            # ready_pri 仍保留实际档位供完成判定。
+            # 2.6.18：_write_pri 必须先赋值再参与去重比较（2.6.16 引入
+            # 先用后赋值，首集已确认即 UnboundLocal 整订阅回写中断）。
+            _write_pri = priority if _best_version else 1
             done = sid_confirmed.get(str(cand.get("item_key"))) or {}
             try:
                 current = int(current0.get(str(ep)) or 0)
@@ -21735,10 +21842,10 @@ class MpTtdLink(_PluginBase):
             if ep in (done.get("episodes") or []) and current >= _write_pri:
                 result["skipped"] += 1
                 continue
-            # best_version!=1 只写基础档位 1，不借回写改洗版口径；
-            # ready_pri 仍保留实际档位供完成判定。
-            _write_pri = priority if _best_version else 1
             by_priority.setdefault(_write_pri, []).append((ep, cand))
+        if _out_of_range:
+            logger.info(f"MpTtdLink 回写订阅 {mp_sid}《{title}》：{_out_of_range} 集在订阅目标范围"
+                        f"（{_tgt_start}-{_tgt_total}）外，历史集不送 backfill")
         if not by_priority:
             # 2.5.66：整理已成功集解除转存待定（不等 Emby 扫到）。
             if ready:

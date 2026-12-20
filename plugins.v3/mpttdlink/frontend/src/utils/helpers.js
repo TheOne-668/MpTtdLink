@@ -636,11 +636,14 @@ function nextAirDate(b) {
 function inferStageFromRec(rec) {
   if (!rec || typeof rec !== "object") return "";
   const explicit = String(rec.storage_stage || "").trim();
-  if (explicit) return explicit;
   const src = `${rec.source || ""} ${rec.source_cat || ""} ${rec.source_sub || ""}`;
+  // 2.6.18：后端旧阶段 LOCAL 与来源矛盾时以来源为准（主动订阅/115 不标本地）
+  if (explicit === "LOCAL" && (src.includes("115") || src.includes("网盘") || src.includes("主动订阅") || src.includes("频道监控") || rec.is_ttd_history)) return "CD2_115";
+  if (explicit) return explicit;
   if (src.includes("分享整理") || /strm/i.test(src)) return "SHARE_STRM";
+  // 2.6.18：来源优先于渠道，115/主动订阅不得因 channel=pt 标本地
+  if (src.includes("115") || src.includes("网盘") || src.includes("主动订阅") || src.includes("频道监控") || rec.is_ttd_history) return "CD2_115";
   if (rec.channel === "pt" || src.includes("MP-PT") || src.includes("MP 整理")) return "LOCAL";
-  if (src.includes("115") || src.includes("网盘") || src.includes("主动订阅") || src.includes("频道监控")) return "CD2_115";
   return "";
 }
 function normStatusText(statusText, rec = null) {
@@ -659,7 +662,7 @@ function normStatusText(statusText, rec = null) {
   // 3) 转存与整理中间态清晰分层（超过 48h 的历史转存项显示中性「已转存」）
   if (s === "已转存") return (rec && rec._historical_transfer) ? "已转存" : "转存待整理";
   if (s === "VERIFY_WARN" || s === "入库告警") return "入库告警";
-  if (s === "ORGANIZED" || s === "待验真") return "待 Emby 验真";
+  if (s === "ORGANIZED" || s === "待验真" || s === "待Emby验真") return "待 Emby 验真";
   // 4) 已入库 / 已洗版统一附加 5 阶段存储位置后缀（·本地 / ·115 / ·STRM / STRM 冲突）
   const stg = inferStageFromRec(rec);
   const stgSuffix = stg === "STRM_CONFLICT" ? "·双源" : stg === "SHARE_STRM" ? "·STRM" : stg === "CD2_115" ? "·115" : stg === "LOCAL" ? "·本地" : "";

@@ -190,17 +190,23 @@ class Phase2CVerifierNotifyAndConfigTest(unittest.TestCase):
         self.assertEqual(s["candidates"], 1295)
 
         # 默认版本与网关激活
-        self.assertEqual(p.plugin_version, "2.6.17")
+        import json as _json, os as _os
+        from _harness import ROOT as _ROOT
+        with open(_os.path.join(_ROOT, "package.v3.json"), encoding="utf-8") as _fh:
+            self.assertEqual(p.plugin_version, _json.load(_fh)["MpTtdLink"]["version"])
         self.assertEqual(p._v2_gateway_mode, "active")
 
         # 回归测试 POST /verify_refresh 空路径回退分支正确调度 _confirm_transferred_job(None)
         bg_calls = []
+        confirm_calls = []
+        p._confirm_transferred_job = lambda sid: confirm_calls.append(sid)
         p._start_background = lambda fn, *a: bg_calls.append((fn, a))
         vr = p.api_v2_verify_refresh({})
         self.assertTrue(vr["success"], vr)
         self.assertEqual(len(bg_calls), 1)
-        self.assertEqual(bg_calls[0][0], p._confirm_transferred_job)
-        self.assertEqual(bg_calls[0][1], (None,))
+        # 2.6.18：空路径回退经 _run_verify 闭包同步进度后调 _confirm_transferred_job(None)
+        bg_calls[0][0](*bg_calls[0][1])
+        self.assertEqual(confirm_calls, [None])
 
         # 回归测试分渠道保底切片：350 条 115 网盘整理排在最前，主动订阅记录绝不被挤没
         flood = [{"source": "115 网盘整理", "source_cat": "115", "status": "已入库"} for _ in range(350)]

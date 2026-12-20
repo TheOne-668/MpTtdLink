@@ -536,7 +536,8 @@ export default defineComponent({
       try {
         const snap = await mptApi.get('/snapshot', { timeoutMs: 240000 })
         if (snap && typeof snap === 'object' && snap.totals) {
-          snapshot.value = snap
+          // 2.6.18：同一份快照不重复赋值，避免定时拉取引发无谓重渲染
+          if (!snapshot.value || snapshot.value.generated_at !== snap.generated_at) snapshot.value = snap
           snapshotMissing.value = false
           snapshotLoadFailed.value = false
           return true
@@ -565,6 +566,7 @@ export default defineComponent({
       await Promise.all([loadSnapshot(), loadProgress()])
       loading.value = false
     }
+    let snapTimer = null
     let snapPollDead = false
     let snapPolling = false
     async function pollSnapshotUntilFresh() {
@@ -594,11 +596,20 @@ export default defineComponent({
       progressTimer = setInterval(() => {
         if (!document.hidden) loadProgress()
       }, 1e4)
+      // 2.6.18：页面开着也定时拉新快照（回写后记录即时更新），
+      // 只在 generated_at 变化时替换，避免无谓重渲染。
+      snapTimer = setInterval(async () => {
+        if (document.hidden || loading.value || snapPolling) return
+        const before = snapshot.value?.generated_at || ''
+        const ok = await loadSnapshot()
+        if (!ok || !snapshot.value || snapshot.value.generated_at === before) return
+      }, 15e3)
     })
     onUnmounted(() => {
       snapPollDead = true
       document.removeEventListener('visibilitychange', onVisChange)
       if (progressTimer) clearInterval(progressTimer)
+      if (snapTimer) clearInterval(snapTimer)
       if (noticeTimer) clearTimeout(noticeTimer)
       if (gapfillTimer) clearTimeout(gapfillTimer)
       if (washTimer) clearTimeout(washTimer)

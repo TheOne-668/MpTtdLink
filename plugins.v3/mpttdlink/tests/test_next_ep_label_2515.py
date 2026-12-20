@@ -32,7 +32,9 @@ class NextEpLabel2515Test(unittest.TestCase):
         with open(POSTER_VUE, encoding="utf-8") as fh:
             src = fh.read()
         self.assertIn("下集·${seasonPrefix}E${String(nextEp).padStart(2, '0')}", src)
-        self.assertIn("else if (unairedN > 0) nextText = '下集 待定'", src)
+        # 2.6.18：下集待定改为块形式（同时写 nextEpPart/nextWhenPart 分行显示），文案不变
+        self.assertIn("else if (unairedN > 0) {", src)
+        self.assertIn("nextText = '下集 待定'", src)
         # 旧文案（不带集号）不得残留
         self.assertIsNone(re.search(r"nextText = `下集 \$\{whenText", src))
         self.assertNotIn("'下集 今天'", src)
