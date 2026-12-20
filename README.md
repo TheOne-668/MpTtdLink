@@ -1,120 +1,225 @@
-# 🖤 MpTtdLink 插件（MP-TTD联动）
+# MpTtdLink 插件（MP-TTD联动）前端工程（可维护源码）
 
-![Version](https://img.shields.io/badge/version-2.5.68-d4af37) ![MoviePilot](https://img.shields.io/badge/MoviePilot-%3E%3D3.1.8-1c1c1e) ![Platform](https://img.shields.io/badge/platform-Docker-1c1c1e) ![License](https://img.shields.io/badge/license-GPL--3.0-1c1c1e)
+**MpTtdLink 插件（MP-TTD联动）**（MoviePilot × TgtoDrive 联动，插件 ID 不变）的前端部分，与 TTD 侧 **ttd-toolbox（MP-TTD联动工具箱）** 成对使用。
 
-> MpTtdLink 插件（MP-TTD联动）让 MoviePilot 订阅和 TgtoDrive 转存联动起来：订阅缺集自动补、Re0 免费直接转/付费查缺才解锁、洗版只换更好版本、下载/转存/真入库聚合通知统一发一条。当前版本 **2.5.68**，TTD 侧配对 ttd-toolbox（MP-TTD联动工具箱）**2.3.20**。
+> 现行口径（2026-12-20）：MP 侧 **v2.6.0**、TTD 侧 **v2.4.1**、订阅助手自用版 **v1.1.0**；后端已重构为模块化包（`core/`、`db/`、`ledger/`、`wash/`、`scoring/`、`funnel/`、`gateway/`、`verifier/`、`notify/`），前端完整 Vue 源码在 `frontend/src`（Vue/Vite 工程），构建产物同步到插件根 `dist/`（served）。所有私服/路径均已通用化，支持在 `Config.vue` 中自由自定义，开箱即用。
 
-MoviePilot 擅长 PT 下载订阅，TgtoDrive 擅长网盘（115 等）频道监控与转存。两边各管一摊时，同一部剧容易重复下载、缺集没人补、入库状态对不上。MpTtdLink 插件（MP-TTD联动）把两边接成一条链路：**MP 是唯一事实来源**，订阅单向同步给 TTD 白名单；MP-PT 与 TTD 网盘双渠道并行找资源，同一把选片标尺打分；谁先拿到、整理进 Emby 媒体库，就回写另一边，避免重复下载与重复扣积分。
+---
 
-## 🧩 三件套（一并安装）
+## 前端工程（Vue 源码）
 
-本插件是**三件套**配合使用，缺一不可：
+前端是完整的 **Vue 3 + Vuetify 3 + Vite + Module Federation** 工程，
+源码在 `frontend/src`，改界面改这里，不要手改构建产物：
 
-| 组件 | 装在哪 | 管什么 |
-|---|---|---|
-| MpTtdLink 插件（MP-TTD联动）2.5.68 | MoviePilot | MP↔TTD 联动、选片/洗版、入库回写、聚合通知 |
-| ttd-toolbox（MP-TTD联动工具箱）2.3.20 | TgtoDrive 工具箱 | TTD 侧对账、Re0 按缺集解锁（gate）、媒体订阅定时到期检查 |
-| 订阅助手自用版（SubscribeAssistantPlus） | MoviePilot | 订阅生命周期与洗版时限（电影顶档判定完成 3 天、未判定完成 7 天；剧集全集 3 天、分集 7 天） |
+- `frontend/src/AppPage.vue` —— 顶层容器（控制台主页）
+- `frontend/src/Page.vue` / `frontend/src/Config.vue` —— 联邦暴露的 Page / Config
+- `frontend/src/components/` —— RecordsCard（转存记录）、PosterWall（海报墙）、
+  GapfillCard（一键补全）、PlanCard、ShowDetail、WashCard、LogCard 等组件
+- `frontend/src/api/`、`frontend/src/utils/`、`frontend/src/styles/` —— 接口、工具与样式
+- `frontend/vite.config.js` / `frontend/package.json` —— 构建配置（`npm run build`）
 
-只装 MP 侧会缺 TTD 媒体订阅定时到期检查、缺集对账与 Re0 按缺集解锁；不装订阅助手自用版，洗版时限与待定（P）仲裁不完整。ttd-toolbox 按 [`ttd-toolbox/README.md`](ttd-toolbox/README.md) 导入 TgtoDrive 工具箱并建定时计划，订阅助手自用版在 MoviePilot 插件市场添加其仓库后安装。
+构建产物在 `frontend/dist/assets/`，部署时整套同步到插件根 `dist/assets/`
+（MP 实际 served 的是插件根 `dist/`，不是 `frontend/dist/`），并同步宿主与
+容器两处副本。产物文件名带内容哈希（如
+`__federation_expose_AppPage-<hash>.js` / `.css`、`remoteEntry.js`），
+改名/升版必须整套文件一起同步，部署后核对 served 的
+`remoteEntry.js` 引用的 expose JS/CSS 真实存在且三处 md5 一致。
 
-## ✨ 功能
+> 历史注记：早期版本曾无 `.vue` 源码、靠「产物即源码」手改构建产物维护，
+> 该阶段已结束；旧文档中的 v221/v222 chunk、组件别名后缀（`ref$3` 等）
+> 与 `scripts/deploy.sh` 流程均已过时，不要再按那套操作。
 
-- 🔗 **订阅联动**：MP 新增订阅自动同步到 TTD 白名单，删除/完成自动清理联动；改状态（R 进行中 / S 已暂停 / P 待定）自动同步，不用两边各改一次；电影与剧集按类型 + TMDB 分键隔离，同剧多季删单季保留共享订阅。转存提交成功订阅进 P 待定（转存待入库），整理成功即解除、失败重试/超时自动释放回缺集池
-- 🖼️ **海报墙**：联动作品海报墙一览，今日更新 / 播出日历 / 暂停·完结分组，缺集角标、入库状态一目了然
-- 🧩 **缺集补全**：按季/集核对缺口（以 Emby 在库为准），一键补全双渠道搜、各出一个集合覆盖最优方案，逐剧确认执行；新增订阅自动补全本季已播缺集，匹配从严，失败多轮降级（免费 TTD→付费 TTD→MP 兜底），补不上自动进候选表；已有版不优于库里版本不重复提交
-- 🧼 **智能洗版**：片源 → 动态范围 → 分辨率 → 高码 → 单集大小，同档积分最少、免费优先；手动一键洗版扫全库，自动扫库每月一轮静默推进，只产候选不自动执行；严格更好才换，同级不换、非高码不换库里高码版
-- 💰 **积分红线**：Re0 只在确实缺集时解锁、绝不为洗版花积分；单集上限、每日上限可配，超限当天停用并通知，次日自动恢复；免费资源同链接也转，付费只在既无资源又无下载/转存中时才解锁
-- ✅ **入库回写**：文件整理进 Emby 媒体库才算入库；立即回写 + 1 小时轮询 + 24 小时对账三层兜底，双向回写防重复下载。转存后立即触发 115 网盘整理（延迟 45 秒防抖），整理成功精准刷新 Emby（延迟 60 秒首刷、900 秒兜底重刷），源目录小广告视频自动清理
-- 📲 **聚合通知**：下载 / 转存 / 真入库 / 洗版入库 / 新增订阅 / 整理失败统一发一条，带海报、来源三层（入库方式+最初来源+渠道）、分类按整理方显示（TTD 整理显示 TTD 分类、MP 整理显示 MP 分类），积分行只有 Re0 资源显示，剧情折叠在最后一行（TG 为 HTML 折叠，AppPush/WebPush 纯文本）
+---
 
-## 🔀 联动流程图
+## 后端（Python）说明
 
-插件页面「联动规则」里的 6 张流程图，按顺序完整呈现：
+插件后端由入口 `__init__.py` 与 9 个职责清晰的子包组成（`core/`、`db/`、`ledger/`、`wash/`、`scoring/`、`funnel/`、`gateway/`、`verifier/`、`notify/`）。
+当前版本 `2.6.0`（与 `package.v3.json` 的 `version` 对碰，单测守卫）。**前端与后端分离**：
+- 改界面 → 只动 `frontend/src/`，构建同步 dist 后不用重启 MP
+- 改接口/数据 → 改 `__init__.py`，**必须重启 `moviepilot-v3` 容器**
 
-### 1. 电影添加流程
+后端本地副本：`__init__.py`（仓库根）
 
-![电影添加流程](docs/images/flow-movie.png)
+后端部署（**会重启 MP，请先确认没有人在看片**）：
 
-### 2. 电视剧添加流程
+```bash
+python3 scripts/deploy_backend.py --stage upload    # 分块上传 + md5 校验
+python3 scripts/deploy_backend.py --stage install   # 备份 + 三处同步（源码库/宿主/容器）+ 清 __pycache__
+python3 scripts/deploy_backend.py --stage restart   # 重启 moviepilot-v3
+```
 
-![电视剧添加流程](docs/images/flow-tv.png)
+---
 
-### 3. 首次订阅自动补全
+## 回归测试（2026-12-09 新增）
 
-![首次订阅自动补全](docs/images/flow-first-subscribe.png)
+项目此前**没有任何自动化测试**（`archive/TEST_PLAN.md` 是 v1.0.0 时代的手工步骤）。
 
-### 4. 一键洗版流程
+```bash
+cd tests && python3 -m unittest discover -s . -p 'test_*.py' -v
+node tests/test_config_save_receipt.mjs
+node tests/test_ttd_deeplink_host_2516.mjs
+cd ttd-toolbox/tests && python3 -m unittest discover -s . -p 'test_*.py' -v
+```
 
-![一键洗版流程](docs/images/flow-wash.png)
+版本断言一律与 `package.v3.json`（MP 侧）/ `ttd-toolbox/plugin.json`
+（TTD 侧）的 `version` 对碰，不硬编码版本号；升版只改源头两处。
+v2.5.27 全量：MP 侧 198 条（FAIL 0 / ERROR 0 / SKIP 3，3 条为无
+`__init__.py.orig` 的串行 A/B 比对）、ttd-toolbox 58 条全过、
+`.mjs` 两文件全过。
 
-### 5. 日常追更与回写
+| 文件 | 覆盖 |
+| --- | --- |
+| `test_static_invariants.py` | 无裸 except、无静默吞异常、无 print、接口全鉴权、无硬编码凭据、版本号一致、关键键严格读取、账本批量实现未被改回 |
+| `test_pure_logic.py` | 纯函数：集数区间、理由简写、时间解析、媒体类型归一 |
+| `test_concurrency.py` | 并发不丢更新：`_mutate_data` / `gapfill_set_choice` / `links` / `processed_keys`；读库失败不得当空数据 |
+| `test_ledger_batching.py` | 账本读写次数与条目数脱钩（性能修复守卫） |
+| `live_smoke.sh` | 线上只读接口冒烟（9 项），在 NAS 上执行 |
 
-![日常追更与回写](docs/images/flow-daily.png)
+`live_smoke.sh` 用法：在 NAS 上 `sh live_smoke.sh`（令牌只在脚本内部取用，不打印）。
 
-### 6. 一键补全流程
+⚠️ 改后端有历史教训：**停 MP → 改库 → 启 MP**，否则运行时会把内存状态写回覆盖改动。
 
-![一键补全流程](docs/images/flow-gapfill.png)
+---
 
-## 📦 安装
+## 改动历史
 
-MoviePilot 插件市场添加本仓库后安装「MP-TTD联动」，或手动将 `plugins.v3/mpttdlink/` 放入 MP 插件目录。**三件套一并安装**（见上表）：本插件 + [`ttd-toolbox/`](ttd-toolbox/)（导入 TgtoDrive 工具箱并建定时计划）+ 订阅助手自用版（SubscribeAssistantPlus，MoviePilot 插件）。
+见 `changes/` 目录，每个 `.patch` 是一次改动的完整 diff。
 
-配置只在 MpTtdLink 插件配置页填写，自动同步到 TTD 侧工具箱只读展示，工具箱侧不用填（TTD 自身设置除外）。
+| 日期 | 补丁 | 内容 |
+| --- | --- | --- |
+| 2026-12-08 | `v221-filterbar-and-table.patch` | 筛选栏「来源」独立成第二行并按渠道精准对齐；剧名/原因列居中；来源列仅 Re0 保留金色 |
+| 2026-12-08 v2.2.3-v2.2.6 | (后续改动未单独存档 patch) | 站点顺序API、码率标记、查看全部、115网盘渠道、扣积分归来源、过滤详情、两列对齐等 |
 
-## 📲 聚合通知与旧通知关闭清单
+---
 
-整合通知默认开。开启后，下载 / 转存 / 真入库 / 洗版入库 / 新增订阅 / 整理失败由 MpTtdLink 统一发一条。为避免重复，**先开整合通知并收到测试样例（配置页「发送整合通知测试」），再关下面旧通知**，防空窗。
+## 给下一个 agent 的建议
 
-### MP 侧要关
+1. **改之前先备份**（源码库 `backup-<旧版>-pre<新版>-<时间戳>/`）。
+2. **改界面改 `frontend/src` 的 Vue 源码**，构建后整套产物同步插件根
+   `dist/` + 宿主 + 容器，核对 served `remoteEntry.js` / expose / CSS
+   三处 md5 一致；不要手改构建产物。
+3. **改后端跑全量测试**（MP 侧 + ttd-toolbox + `.mjs`），版本断言与
+   `package.v3.json` 对碰，不要硬编码。
+4. **不要声称"已生效"除非用户真机确认** —— 前端改动无法服务端验证。
+5. 两台 NAS / 两套 TTD 不要混淆：本插件部署在绿联 MP，TTD 侧工具箱
+   在绿联 TTD；飞牛是 Quark TTD，与本项目无关。
 
-1. **MP 本体「资源下载」+「整理入库」通知**：整合通知开启时插件会自动从通知渠道接收类型里移除这两类（顶层与 rules 规则层 `message_types` 两处都删，只删顶层不生效）。自动处理后请核对一遍渠道设置确认已移除；关整合通知时不自动恢复，需要时手动加回。
-2. **MediaServerMsg（媒体库服务器通知）新入库**：手动摘掉事件类型 `library.new` 与 `library.new|ItemAdded` 两个新入库值；播放等其他类型按需保留（全摘则播放通知一并没）。
-3. **渠道总开关必须开**：`ChannelSettings.notifications.enabled` 关着时插件日志显示已发但 TG 收不到；渠道接收类型须保留「插件」（聚合通知走插件类型）。
-4. 「订阅」类型默认不在渠道接收类型里，MP 本体订阅通知只进 App/Web；要不要加进 TG 自选。
+---
 
-### TTD 侧要关
+## 🔴🔴 头号大坑：容器内外是两份独立文件（2026-12-08 实际踩过）
 
-1. **TTD 网盘整理入库通知**：关（聚合通知真入库已覆盖 115 网盘整理实文件入库）。
-2. **TTD STRM 明细通知**：关。
-3. **保留不关**：TTD 分享整理通知保留（分享整理不进聚合通知，靠 TTD 自己的 bot 发）；TTD bot 本体不动。
+**MP 实际服务的是容器内 `/app/app/plugins/mpttdlink/`，不是宿主 `/config/local-plugins/`！**
 
-### 聚合通知发什么 / 跳过什么
+```
+宿主 /volume2/docker/moviepilot/config/local-plugins/MpTtdLink/plugins.v3/mpttdlink/
+容器 /app/app/plugins/mpttdlink/        ← MP 真正加载这个（必须 docker cp 写进去）
+```
 
-- 发：MP 开始下载、TTD 新转存、真入库（MP 下载本地入库 / 115 网盘整理实文件 / 午夜转移）、洗版入库（带旧版对比）、新增订阅已提交/未补上、整理失败（带智能整理/手动编辑/忽略按钮）。
-- 跳过：分享整理（TTD bot 单独发）、MP 下载传 115 的第二份、同一集多版本只发第一条（洗版例外）、入库后迟到的转存通知。
+只改宿主那份 → **刷新完全没效果、版本号都不变**。
+（踩坑现场：宿主 md5 已是新的 `0c78151d...`，容器内还是旧的 `c871a668...`，
+用户反馈"刷新没效果，没看到版本号有变动"。）
 
-### 通知开关默认值
+### 正确部署（必须两处都写）
 
-新装/缺字段配置按此默认，已有显式配置不被覆盖：
+```bash
+# 1. 先写宿主
+cp <新文件> /volume2/docker/moviepilot/config/local-plugins/MpTtdLink/plugins.v3/mpttdlink/dist/assets/<文件名>
 
-| 开关 | 默认 |
-|---|---|
-| 发送通知（总开关 `notify`） | 开 |
-| 整合通知（`integrated_notify`） | 开 |
-| 入库含洗版入库、整理失败（`notify_ingest`） | 开 |
-| 联动失败（`notify_link_failed`） | 开 |
-| 新增订阅补全（`notify_auto_gapfill`） | 开 |
-| 已联动（`notify_linked`） | 关 |
-| 已取消联动（`notify_unlinked`） | 关 |
-| 一键补全汇总（`notify_gapfill`） | 关 |
-| 一键洗版汇总（`notify_wash`） | 关 |
-| 电影一次性搜索（`notify_movie_oneshot`） | 关 |
+# 2. 再 docker cp 推进容器
+docker cp <新文件> moviepilot-v3:/app/app/plugins/mpttdlink/dist/assets/<文件名>
+```
 
-## ⚙️ 配置
+后端 `__init__.py` 同理，两处都要覆盖，然后 `docker restart moviepilot-v3`。
 
-| 配置项 | 说明 |
-|---|---|
-| TTD 地址 | TgtoDrive 服务地址，如 `http://172.19.0.1:12366`（Docker 网关，MP 容器内可达） |
-| TTD 令牌 | TgtoDrive 访问令牌（只存配置，不进日志与通知） |
-| Emby 地址 | 浏览器可达的 Emby 主机名/IP（详情页跳转用，可选） |
-| CD2 地址/令牌 | 可选。**只有 Emby 通过 CD2 挂载路径读 115 时才需要填**：115 整理成功先通知 CD2 强制刷新落点目录链，防新建分类目录挂载可见滞后；缺省不填则跳过 CD2 刷新，Emby 延迟刷新照常。Emby 不经 CD2 挂载（如本地盘/其他挂载）不用填 |
-| 洗版规则 | 选片优先级、积分上限等，见插件配置页 |
+### 验证是否真生效（md5 必须与本地一致）
 
-## 🛠️ 开发
+```bash
+docker exec moviepilot-v3 md5sum /app/app/plugins/mpttdlink/dist/assets/AppPage.vue_vue_type_style_index_0_lang-v221.js
+docker exec moviepilot-v3 md5sum /app/app/plugins/mpttdlink/__init__.py
+# 后端还要看日志确认加载版本
+docker logs moviepilot-v3 --since 90s 2>&1 | grep -i mpttdlink | head -5
+```
 
-前端 Vue 源码在 `plugins.v3/mpttdlink/frontend/`，构建产物在 `dist/assets/`（联邦模块 remoteEntry，content-hash 文件名）。单测在 `plugins.v3/mpttdlink/tests/` 与 `ttd-toolbox/tests/`，standalone 运行不连 NAS/MP/TTD。
+### 版本号约定
 
-## 📄 说明
+页面标题栏的版本号来自**后端** `plugin_version`（`api_snapshot` 会写进 `snap["version"]`）。
+所以**改了前端也建议升版本号**（如 2.2.1 → 2.2.2），这样用户刷新后能一眼确认是否生效，
+避免"改了但看不出有没有生效"的困惑。
 
-个人自用插件开源分享（GPL-3.0），问题欢迎提 Issue。搭配 [Virtual Library](https://github.com/TheOne-668/virtual-library) 食用更佳。
+升级步骤：
+1. 改本地 `__init__.py` 的 `plugin_version`
+2. 改 `package.v3.json` 的 `"version"`
+3. 覆盖宿主 + 容器两处 `__init__.py`
+4. 清两处 `__pycache__`
+5. `docker restart moviepilot-v3`，等约 55 秒
+6. 查日志确认 `加载插件：MpTtdLink 版本：X.X.X`
+
+---
+
+## 🔴 三级缓存机制（改前端必读，2026-12-08 踩坑总结）
+
+改前端后「刷新没效果 / 组件加载失败」，几乎都是缓存导致。MP 有**三层缓存**：
+
+### 第 1 层：浏览器 HTTP 缓存
+- 文件**内容变了但文件名不变** → 浏览器直接吃缓存
+- ✅ 破法：改资源文件名后缀（`v221` → `v222`），并同步改 `remoteEntry.js` 和 expose 文件的 import 路径
+
+### 第 2 层：MP 服务端 bundle_hash（App 端磁盘缓存失效用）
+- `/api/v1/plugin/remotes` 接口返回 `bundle_hash = sha256(remoteEntry.js)[:12]`
+- 源码在容器 `/app/app/runtime/extensions/plugin/projection.py:_remote_bundle_hash()`
+- 服务端读的是**容器内** `/app/app/plugins/mpttdlink/dist/assets/remoteEntry.js`
+- ✅ 破法：改 remoteEntry.js 内容即可（hash 会自动变）；接口 URL 还会带 `?v=<plugin_version>`
+
+### 第 3 层：浏览器/App 端联邦模块缓存（最顽固）
+- App 客户端按 bundle_hash 缓存了联邦模块清单，里面记着**旧的哈希文件名**
+  （如 `__federation_expose_AppPage-DPuU6WOq.js`，服务器上根本不存在这个文件）
+- 表现：日志里看到 `GET .../DPuU6WOq.js → 404 Not Found`，插件页显示「组件加载失败」
+- ✅ 破法：**用无痕/隐私窗口打开**（全新缓存空间），或清站点数据
+- ⚠️ 普通 Cmd+Shift+R **不一定能清掉这层**
+
+### 排查命令
+
+```bash
+# 看服务端当前 hash 和版本（应与你改的一致）
+curl -s 'http://127.0.0.1:3000/api/v1/plugin/remotes?token=<mp_token>' | python3 -m json.tool | grep -A6 mpttdlink
+
+# 容器内 remoteEntry 的 hash（必须和上面对上）
+docker exec moviepilot-v3 sha256sum /app/app/plugins/mpttdlink/dist/assets/remoteEntry.js | cut -c1-12
+
+# 看客户端实际请求的文件名（是不是还在请求旧哈希文件）
+docker logs moviepilot-v3 --since 5m 2>&1 | grep '<NAS_IP>' | grep 'mpttdlink/dist/assets' | tail -20
+```
+
+### 本次采纳的方案
+
+资源文件名从 `v221` 改为 `v222`（共 8 个文件：主 JS×2、CSS×2、expose×2、remoteEntry、index），
+后端版本 `2.2.1` → `2.2.2`。两级 hash 都变了，第 3 层需用户无痕窗口绕开。
+
+---
+
+## 🔴 每次改动必须同步升版本号（2026-12-08 老大明确要求）
+
+用户靠**标题栏版本号**判断改动是否生效。以前改前端不升版本，用户刷新后看不出变化、
+反复怀疑"没生效"，浪费大量时间排查缓存。
+
+### 硬性约定
+
+**任何改动（前端或后端）都必须升版本号**，哪怕只改一行 CSS：
+- `2.2.2` → `2.2.3` → `2.2.4` …
+- 改 `__init__.py` 的 `plugin_version`
+- 改 `package.v3.json` 的 `"version"`
+- 覆盖宿主 + 容器两处 `__init__.py`、清 `__pycache__`
+- `docker restart moviepilot-v3`
+- 查日志确认 `加载插件：MpTtdLink 版本：X`
+
+### 附带好处
+
+`/api/v1/plugin/remotes` 返回的 URL 带 `?v=<版本号>`，版本号变了 → 缓存键变了 →
+顺带破掉一部分浏览器缓存问题（但联邦模块缓存仍需无痕窗口或兼容别名，见上一节）。
+
+## 备份与恢复（2026-12-13）
+
+每日自动备份（约 04:51，Muse 定时任务 mpttdlink-daily-backup）：
+脚本 `/volume2/docker/源码库/mpttdlink-backups/backup-mpttdlink.sh`，
+备份代码+配置+plugindata 到 `mpttdlink-backups/auto/`，保留最近 14 份。
+误删插件恢复步骤见备份包内 RESTORE.md 与 frontend/REBUILD.md §66。
