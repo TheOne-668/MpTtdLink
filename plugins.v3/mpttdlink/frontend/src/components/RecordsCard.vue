@@ -203,7 +203,7 @@
                     </td>
                     <td class="text-center text-no-wrap" style="width: 13%; padding: 0 22px 0 8px">
                       <span>
-                        {{ shortEps(r._epsFull) }}
+                        {{ r._epsDisp }}
                         <v-tooltip v-if="r._epsTitle" activator="parent" location="top" :open-delay="120" :max-width="480">
                           <div style="padding: 4px 2px; font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-word">{{ r._epsTitle }}</div>
                         </v-tooltip>
@@ -322,12 +322,31 @@ const mergedTotal = computed(
 )
 // 2.6.17：带订阅 sid 且已入库/洗版入库的 115 整理记录是用户订阅成果，
  // 默认「全部」必须可见；无 sid 的批量整理/分享整理仍按原口径隐藏降噪。
+// 同文件已有最初来源行（带 final_status）时，重复中间整理行默认也隐藏
+function finalStageKeys(rows) {
+  const keys = new Set()
+  for (const x of rows || []) {
+    if (x.final_status) keys.add(`${x.sid ?? x.title}|${x.eps}`)
+  }
+  return keys
+}
+function isDuplicateIntermediate(x, keys) {
+  return isOrganizeRow(x) && !x.final_status && keys.has(`${x.sid ?? x.title}|${x.eps}`)
+}
+function isOrganizeRow(x) {
+  return String(x.source_cat || '') === '115' || ['115/分享整理', '115/网盘整理'].includes(String(x.organize_method || ''))
+}
 function isSubscribedLibraryRecord(x) {
   return Boolean(x && x.sid) && ['已入库', '洗版入库', '最新入库'].includes(String(x.status || ''))
 }
 const preview = computed(() => {
   // 与转存记录「全部」一致：默认不显示无订阅的 115网盘整理/分享整理、过滤数据
-  const base = merged.value.filter((x) => (String(x.source_cat || '') !== '115' || isSubscribedLibraryRecord(x)) && String(x.status || '') !== '过滤')
+  // 2.6.19 来源列只显示最初来源，115 整理行靠 organize_method 识别降噪
+  // 2.6.19 默认视图隐藏中间阶段（115/分享整理等 stage_hidden_default），
+  // 只显示最初来源那条（带最终状态）；无最初行可显示的整理行仍按订阅成果口径。
+  const fKeys = finalStageKeys(merged.value)
+  const base = merged.value.filter((x) => !x.stage_hidden_default && !isDuplicateIntermediate(x, fKeys) && (!isOrganizeRow(x) || isSubscribedLibraryRecord(x)) && String(x.status || '') !== '过滤')
+    .map((x) => x.final_status ? { ...x, status: x.final_status, storage_stage: x.final_storage_stage || x.storage_stage } : x)
   const head = base.slice(0, 20)
   // 第 3 项方案 A：仅置顶 24h 内未解决的真实失败（排除「源文件和目标文件相同」等良性跳过）
   if (!head.some((x) => x.is_failed)) {
@@ -407,6 +426,10 @@ const channelSubOptions = computed(() => {
     if (dispCat(r) === cat && r.source_sub) {
       if (cat === '主动订阅' && Number(r.points) > 0) subs.add('扣积分')
       subs.add(String(r.source_sub))
+    }
+    // 115网盘筛选仍可按整理方式细分（分享整理行来源列已显示最初来源）
+    if (cat === '115网盘' && r.organize_method) {
+      subs.add(String(r.organize_method).replace('115/', ''))
     }
   }
   // 按 MP 站点管理顺序排，只用快照 site_order（2.4.26 F-M4：AppPage 不传 api，/site_order 实时拉取
@@ -520,6 +543,7 @@ const filtered = computed(() => {
   const ptsF = filterPoints.value
   const todayOnly = filterToday.value
   const kw = keyword.value.toLowerCase()
+  const fKeys = finalStageKeys(merged.value)
   return merged.value.filter((r) => {
     const s = String(r.status || '')
     const stDisp = normStatusText(r.status, r)
@@ -539,14 +563,18 @@ const filtered = computed(() => {
       if (!(Number(r.points) > 0)) return false
     }
     if (ch !== 'all') {
-      if (dispCat(r) !== ch) return false
+      const orgSub = String(r.organize_method || '').replace('115/', '')
+      const catHit = dispCat(r) === ch || (ch === '115网盘' && isOrganizeRow(r))
+      if (!catHit) return false
       if (ch === '主动订阅' && chSub === '扣积分') {
         if (!(Number(r.points) > 0)) return false
-      } else if (chSub !== 'all' && String(r.source_sub || '') !== chSub) return false
+      } else if (chSub !== 'all' && String(r.source_sub || '') !== chSub && orgSub !== chSub) return false
     } else if (st === 'all' && !showAllRows.value) {
       // 仅状态与渠道都为「全部」且未点「查看全部」时隐藏 115网盘整理/分享整理与过滤数据；点了「查看全部」就是全口径，不再隐藏；
       // 明确筛某状态（如失败）时不过滤渠道，避免 chip 数字与列表对不上
-      if (dispCat(r) === '115网盘' && !isSubscribedLibraryRecord(r)) return false
+      // 默认列表隐藏中间阶段；查看全部（showAllRows）/任一筛选激活时显示全部阶段
+      if (r.stage_hidden_default || isDuplicateIntermediate(r, fKeys)) return false
+      if (isOrganizeRow(r) && !isSubscribedLibraryRecord(r)) return false
       // 默认不显示过滤数据
       if (String(r.status || '') === '过滤') return false
     }
@@ -581,9 +609,21 @@ watch([filterStatus, filterChannel, filterChannelSub, filterPoints,
        filterToday, chipPreset, keyword],
       () => { filteredLimit.value = 120 })
 const displayRows = computed(() => {
-  if (showAllRows.value) return filtered.value.slice(0, allLimit.value)
-  if (isFiltered.value) return filtered.value.slice(0, filteredLimit.value)
-  return recentRows.value.rows
+  const showStages = showAllRows.value || isFiltered.value
+  const rows = showAllRows.value ? filtered.value.slice(0, allLimit.value)
+    : isFiltered.value ? filtered.value.slice(0, filteredLimit.value)
+    : recentRows.value.rows
+  return rows.map((r) => {
+    if (!showStages && r.final_status) {
+      // 默认只显示最初来源那条 + 最终状态
+      return { ...r, status: r.final_status, storage_stage: r.final_storage_stage || r.storage_stage }
+    }
+    if (showStages && r.organize_method) {
+      // 查看全部/筛选显示全部阶段，中间阶段行来源列标整理方式以区分阶段
+      return { ...r, source_cat: '115', source_sub: String(r.organize_method).replace('115/', '') }
+    }
+    return r
+  })
 })
 // 2.4.26（F-S5）：总表行级派生字段一次算好（画质/悬浮窗/状态样式/来源色），模板不再每格反复调同一函数；
 // computed 派生，响应性不变；RecItemCard 仍用原始 rec（卡片内各算一次，不重复）。
@@ -600,7 +640,9 @@ const tableRows = computed(() => displayRows.value.map((r) => {
     _catColor: colors.catColor,
     _subColor: colors.subColor,
     _epsFull: normRecEps(r, movieSids.value, movieTitles.value),
-    _epsTitle: epsTitleWithCount(r, movieSids.value, movieTitles.value)
+    _epsTitle: epsTitleWithCount(r, movieSids.value, movieTitles.value),
+    // 2.6.19 集数与共X集同行合并（如 S01 E165-E166 · 共2集）
+    _epsDisp: (() => { const full = normRecEps(r, movieSids.value, movieTitles.value); const sh = shortEps(full); const n = countEps(full); return n > 1 && !sh.includes('共') ? `${sh} · 共${n}集` : sh })()
   }
 }))
 function recKey(r) {
@@ -646,20 +688,14 @@ const RecItemCard = defineComponent({
       const go = () => {
         if (clickable) props2.onShow?.(r.sid)
       }
-      // 第二行只放集数：前置「共 N 集」，后面不再挤画质/体积/积分（避免集数被截断）。
+      // 2.6.19 集数与共X集合并同行显示（如 S01 E165-E166 · 共2集），不单独起行。
       const epTotal = countEps(epFull)
       const midSpans = []
-      if (epTotal > 0) {
-        midSpans.push(
-          // v2.4.1：与详情页 ShowDetail.vue:179 那行一致，加 opacity: 0.65（用户 2026-12-10 决定）。
-          // 只加透明度，不改 float、不改位置、不动“共 N 集”显示与否的逻辑。
-          h('span', { class: 'mpt-ep-total', style: 'font-size: 12px; font-weight: 600; color: var(--mpt-text-3); white-space: nowrap;' }, `共 ${epTotal} 集`)
-        )
-      }
       const epTipTxt = epTotal > 0 ? `${epFull}（共 ${epTotal} 集）` : epFull
+      const epMerged = epTotal > 1 && !epDisp.includes('共') ? `${epDisp} · 共${epTotal}集` : epDisp
       midSpans.push(
-        h('span', { style: 'font-size: 12.5px; font-weight: 600; color: var(--mpt-text-2c);' }, [
-          epDisp,
+        h('span', { style: 'font-size: 12.5px; font-weight: 600; color: var(--mpt-text-2c); white-space: nowrap;' }, [
+          epMerged,
           epTipTxt ? h(resolveComponent('v-tooltip'), { activator: 'parent', location: 'top', openDelay: 120, maxWidth: 480 }, {
             default: () => [h('div', { style: 'padding: 4px 2px; font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-word;' }, epTipTxt)]
           }) : null

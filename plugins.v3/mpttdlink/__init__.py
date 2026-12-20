@@ -814,6 +814,15 @@ def _split_source_label(source: Any, source_sub: Any = "") -> Tuple[str, str]:
     MP-PT 取 PT 站名；取不到时具体来源为空。"""
     src = str(source or "").strip()
     sub = str(source_sub or "").strip()
+    # 2.6.19 最初来源串格式：MP-PT/站名、115监控/频道名、主动订阅 · 渠道
+    if src.startswith("MP-PT/"):
+        return ("MP-PT", src[len("MP-PT/"):].strip() or sub)
+    if src.startswith("115监控/") or src.startswith("115频道监控/"):
+        return ("115频道监控", src.split("/", 1)[1].strip() or sub)
+    _dot = re.match(r"^(主动订阅|频道监控|手动链接)\s*·\s*(.+)$", src)
+    if _dot:
+        _cat0 = "115频道监控" if _dot.group(1) == "频道监控" else _dot.group(1)
+        return (_cat0, _dot.group(2).strip() or sub)
     if "主动订阅" in src:
         m = re.search(r"[（(]([^）)]+)[）)]", src)
         return ("主动订阅", m.group(1).strip() if m else sub)
@@ -912,7 +921,7 @@ class MpTtdLink(_PluginBase):
     # 插件图标
     plugin_icon = "mpttdlink.png"
     # 插件版本
-    plugin_version = "2.6.18"
+    plugin_version = "2.6.19"
     # 插件作者
     plugin_author = "TheOne-668"
     # 作者主页
@@ -1175,6 +1184,14 @@ class MpTtdLink(_PluginBase):
             cloud_prefixes=getattr(self, "_emby_cloud_prefixes", "/media-115-CD2,/CloudNAS"),
             strm_prefixes=getattr(self, "_emby_strm_prefixes", "/media-115-strm"),
             midnight_prefixes=getattr(self, "_emby_midnight_prefixes", ""),
+            # 2.6.19 双源验存在：Emby /media 在 MP 容器内是空目录，
+            # 实文件经 /downloads 整理库可见（同 _integrated_size_text
+            # 既有映射）；CD2 路径两容器同挂载直达。映射候选任一存在
+            # 即真存在，全部不可见/读空则无法验证、保守不标双源。
+            path_mappings=(
+                ("/media", "/downloads/影视中心（已整理）"),
+                ("/media", "/downloads"),
+            ),
         )
 
     def _v2_verifier(self):
@@ -2752,7 +2769,7 @@ class MpTtdLink(_PluginBase):
             show_ref = poster_by_title.get(t) or {}
             at_raw = str(r.get("at_raw") or "")
             st_text = str(r.get("status") or "已转存")
-            _src = str(r.get("source") or "主动订阅（Re0）")
+            _src = str(r.get("source") or "主动订阅")
             _cat, _sub = _split_source_label(_src, r.get("source_sub") or "")
             return {
                 "id": str(r.get("id") or "").strip(),
@@ -5981,7 +5998,8 @@ class MpTtdLink(_PluginBase):
             return ""
         src = str(r.get("source") or "") + " " + str(r.get("source_cat") or "") + " " + str(r.get("source_sub") or "")
         ep = str(r.get("emby_path") or r.get("target_path") or "").lower()
-        if ep.endswith(".strm") or "分享整理" in src or "strm" in src.lower():
+        if ep.endswith(".strm") or "分享整理" in src or "strm" in src.lower() \
+                or str(r.get("organize_method") or "") == "115/分享整理":
             return "SHARE_STRM"
         # 2.6.18：来源优先于渠道——TTD 历史行 channel=pt 但来源是
         # 115 网盘整理/主动订阅，不得标 LOCAL（完美世界/遮天实证）。
@@ -8524,6 +8542,9 @@ class MpTtdLink(_PluginBase):
         self._annotate_share_origin(snap["recent_transfers"], snap["recent_downloads"])
         # 2.6.18：来源/状态标签一致性收尾（主动订阅来源保留 + Emby 未验真不标已入库）
         self._fix_record_labels(snap["recent_transfers"], snap["recent_downloads"], snap["shows"])
+        # 2.6.19 同一文件多阶段关联：默认隐藏中间阶段，查看全部/筛选/详情显示全部
+        snap["recent_transfers"], snap["recent_downloads"] = \
+            self._merge_stage_records(snap["recent_transfers"], snap["recent_downloads"])
         # B-S9：最近下载源不可用时记在独立字段 recent_downloads_error（None=源正常），
         # 绝不写进 snap["errors"]——那会翻转 snap["ok"]，把局部源故障升级成快照失败。
         snap["recent_downloads_error"] = _recent_dl_err
@@ -8560,7 +8581,15 @@ class MpTtdLink(_PluginBase):
             for rec in list(transfers or []) + list(downloads or []):
                 if not isinstance(rec, dict):
                     continue
-                if str(rec.get("source") or "") == "115 网盘整理":
+                if str(rec.get("source") or "") == "115 网盘整理" or (
+                        str(rec.get("source") or "") == "115 分享整理"
+                        and not str(rec.get("origin_source") or "").strip()):
+                    # 2.6.19 存量分享整理行无最初来源时，同样按提交时
+                    # 来源快照（integrated ctx）恢复，有证据才恢复。
+                    if str(rec.get("source") or "") == "115 分享整理":
+                        rec["organize_method"] = "115/分享整理"
+                    elif str(rec.get("source") or "") == "115 网盘整理":
+                        rec["organize_method"] = "115/网盘整理"
                     _show = (_by_sid.get(str(rec.get("sid")))
                              or _by_title.get(str(rec.get("title") or "")) or {})
                     _tmdb = _show.get("tmdb_id")
@@ -8590,10 +8619,48 @@ class MpTtdLink(_PluginBase):
                             rec["source"] = (
                                 f"{_origin}（{_chan}）" if _chan else _origin)
                             rec["source_cat"] = _origin
+                            # 2.6.19 详细来源：渠道必须落 source_sub，
+                            # 否则前端 source_cat 非空时不再解析括号、
+                            # 观影/SeedHub 等详细来源被吞。
+                            rec["source_sub"] = _chan
                     elif rec.get("is_ttd_history") and rec.get("sid"):
                         rec["origin_source"] = "主动订阅"
                         rec["source"] = "主动订阅"
                         rec["source_cat"] = "主动订阅"
+                        if not str(rec.get("source_sub") or "").strip():
+                            rec["source_sub"] = ""
+                # 2.6.19 通用详细来源兜底：source 带括号渠道但
+                # source_sub 为空时解析落盘（存量记录同理恢复）。
+                if not str(rec.get("source_sub") or "").strip():
+                    _cat_b, _sub_b = _split_source_label(
+                        rec.get("source") or "", "")
+                    if _sub_b and _cat_b not in ("115", "—"):
+                        rec["source_sub"] = _sub_b
+                        if not str(rec.get("source_cat") or "").strip():
+                            rec["source_cat"] = _cat_b
+                # 2.6.19 来源显示口径（哥哥定）：115/分享整理默认不
+                # 显示、只显示最初来源；整理方式降为悬停次要信息
+                # （organize_method），最初来源不被整理阶段覆盖。
+                # 有 origin 证据才换显示，无证据不编造（显示未知来源，
+                # 整理方式仍在悬停可见）。storage_stage 保持 STRM。
+                _org_m = str(rec.get("organize_method") or "")
+                if str(rec.get("source") or "") in ("115 分享整理", "115 网盘整理") \
+                        or _org_m in ("115/分享整理", "115/网盘整理"):
+                    if not _org_m:
+                        _org_m = ("115/分享整理" if "分享" in str(rec.get("source") or "")
+                                  else "115/网盘整理")
+                        rec["organize_method"] = _org_m
+                    _orig = str(rec.get("origin_source") or "").strip()
+                    if _orig and _orig not in ("115 分享整理", "115/分享整理",
+                                               "115 网盘整理", "115/网盘整理"):
+                        _cat_o, _sub_o = _split_source_label(_orig, "")
+                        rec["source"] = _orig
+                        rec["source_cat"] = _cat_o
+                        rec["source_sub"] = _sub_o
+                    elif str(rec.get("source") or "") == "115 分享整理":
+                        rec["source"] = "未知来源"
+                        rec["source_cat"] = "未知来源"
+                        rec["source_sub"] = ""
                 # 来源修正后阶段同步重算，避免主动订阅仍标 LOCAL
                 if str(rec.get("status") or "") in (
                         "已入库", "最新入库", "洗版入库", "已洗版", "已整理"):
@@ -8601,6 +8668,11 @@ class MpTtdLink(_PluginBase):
                         rec, channel=str(rec.get("channel") or ""))
                     if _stg:
                         rec["storage_stage"] = _stg
+                    # 分享整理行整理方式在 organize_method，阶段恒 STRM
+                    # （双源已由 Emby 验真在 _enrich 阶段判定，不在此覆盖）
+                    if str(rec.get("organize_method") or "") == "115/分享整理" \
+                            and rec.get("storage_stage") != "STRM_CONFLICT":
+                        rec["storage_stage"] = "SHARE_STRM"
                 if str(rec.get("status") or "") in (
                         "已入库", "最新入库", "洗版入库", "已洗版"):
                     if (rec.get("emby_at") or rec.get("emby_preexisting")
@@ -8613,6 +8685,217 @@ class MpTtdLink(_PluginBase):
                         rec["emby_pending"] = True
         except Exception as err:
             logger.debug(f"MpTtdLink 记录标签一致性收尾忽略异常: {err}")
+
+
+    @classmethod
+    def _merge_stage_records(cls, transfers, downloads):
+        """2.6.19 同一文件多阶段显示口径（哥哥定，取代全合并）：
+        MP 下载 → 115 网盘整理 → 115 分享 STRM 是同一文件的演进链，
+        记录不物理删除；默认列表隐藏中间阶段（分享/网盘整理行标
+        stage_hidden_default），只显示最初来源那条 + 最终状态
+        （最初行标 final_status）；查看全部/筛选/详情页显示全部阶段。
+
+        合并键：同剧（sid 或标题）+ 集数重叠（电影按整片）+ 文件
+        身份（torrent_name stem 相同，或分辨率相同且体积/画质/
+        最初来源相符）+ 时间序（前序不晚于最终 +1h、间隔 ≤14 天，
+        覆盖自建分享次日触发）+ 来源大类相符。不同版本洗版
+        （分辨率/体积/stem 不同，或洗版/删除/失败行）不合并、仍分开。
+        每种前序阶段每条最终行至多关联一条，防把重下/洗版误关联。
+        仅完全相同的重复记录（同 id+标题+集+时间+来源）去重一份。
+        返回 (transfers, downloads) 新列表。"""
+        def _stage(r):
+            org = str(r.get("organize_method") or "")
+            src = str(r.get("source") or "")
+            if org == "115/分享整理" or src == "115 分享整理":
+                return "share"
+            if org == "115/网盘整理" or src == "115 网盘整理":
+                return "cloud_org"
+            if str(r.get("channel") or "") == "pt" or src.startswith("MP-PT"):
+                return "pt"
+            if any(k in src for k in ("主动订阅", "频道监控", "手动链接")):
+                return "transfer"
+            return ""
+        def _span(eps_s):
+            m = re.search(r"S(\d{1,2})\s*E(\d{1,4})(?:\s*-?\s*E(\d{1,4}))?",
+                          str(eps_s or ""), re.I)
+            if m:
+                return (int(m.group(1)), int(m.group(2)),
+                        int(m.group(3) or m.group(2)))
+            return None
+        def _stem(name):
+            base = str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
+            base = re.sub(r"\.(mkv|mp4|avi|mov|ts|iso|strm)$", "", base, flags=re.I)
+            return re.sub(r"[\s._\[\]()（）-]+", "", base).lower()
+        def _cat_of(r):
+            cat, _sub = _split_source_label(
+                r.get("origin_source") or r.get("source") or "",
+                r.get("source_sub") or "")
+            return cat
+        rank = {"pt": 1, "transfer": 1, "cloud_org": 2, "share": 3}
+        all_recs = [r for r in list(transfers or []) + list(downloads or [])
+                    if isinstance(r, dict)]
+        finals = [r for r in all_recs if _stage(r) in ("share", "cloud_org")
+                  and not r.get("is_failed")
+                  and str(r.get("status") or "") not in ("已删除", "洗版入库", "已洗版")]
+        finals.sort(key=lambda r: (-rank[_stage(r)],
+                                   -(cls._parse_time(r.get("at_raw") or "")
+                                     .timestamp() if cls._parse_time(r.get("at_raw") or "") else 0)))
+        linked = set()
+        for fin in finals:
+            if id(fin) in linked:
+                continue
+            fin_stage = _stage(fin)
+            fin_at = cls._parse_time(fin.get("at_raw") or "")
+            fin_span = _span(fin.get("eps"))
+            fin_stem = _stem(fin.get("torrent_name"))
+            fin_cat = _cat_of(fin)
+            taken_stages = set()
+            cands = []
+            for r in all_recs:
+                if r is fin or id(r) in linked:
+                    continue
+                st = _stage(r)
+                if not st or rank[st] >= rank[fin_stage] or st in taken_stages:
+                    continue
+                if r.get("is_failed") or str(r.get("status") or "") in (
+                        "已删除", "洗版入库", "已洗版", "过滤"):
+                    continue
+                # 同剧：sid 优先，标题兜底
+                if fin.get("sid") is not None and r.get("sid") is not None:
+                    if str(fin["sid"]) != str(r["sid"]):
+                        continue
+                elif str(fin.get("title") or "").strip() != str(r.get("title") or "").strip() \
+                        or not str(fin.get("title") or "").strip():
+                    continue
+                r_span = _span(r.get("eps"))
+                if fin_span and r_span:
+                    if fin_span[0] != r_span[0] or r_span[2] < fin_span[1] or fin_span[2] < r_span[1]:
+                        continue
+                elif bool(fin_span) != bool(r_span):
+                    continue
+                r_at = cls._parse_time(r.get("at_raw") or "")
+                if fin_at is not None and r_at is not None:
+                    delta = (fin_at - r_at).total_seconds()
+                    if delta < -3600 or delta > 14 * 86400:
+                        continue
+                # 来源大类相符（中间整理阶段除外；未知来源不拦）
+                if st in ("pt", "transfer") and fin_cat not in ("", "—", "未知来源", "115"):
+                    if _cat_of(r) != fin_cat:
+                        continue
+                # 文件身份：stem 相同为强证据；否则分辨率+体积/画质相符
+                r_stem = _stem(r.get("torrent_name"))
+                identity = bool(fin_stem and r_stem and fin_stem == r_stem
+                                and len(fin_stem) >= 6)
+                if not identity:
+                    fin_res = str(fin.get("resolution") or "").strip().lower()
+                    r_res = str(r.get("resolution") or "").strip().lower()
+                    if not fin_res or fin_res != r_res:
+                        continue
+                    fin_sz = cls._parse_size(fin.get("size"))
+                    r_sz = cls._parse_size(r.get("size"))
+                    size_ok = (isinstance(fin_sz, int) and isinstance(r_sz, int)
+                               and fin_sz > 0 and r_sz > 0
+                               and abs(fin_sz - r_sz) <= max(fin_sz, r_sz) * 0.02)
+                    fin_q = {t for t in re.findall(r"[a-z0-9]+", str(fin.get("quality") or "").lower()) if len(t) >= 3}
+                    r_q = {t for t in re.findall(r"[a-z0-9]+", str(r.get("quality") or "").lower()) if len(t) >= 3}
+                    if not size_ok and not (fin_q & r_q):
+                        continue
+                    # 体积明显不同=不同版本，不合并（洗版分开）
+                    if isinstance(fin_sz, int) and isinstance(r_sz, int) \
+                            and fin_sz > 0 and r_sz > 0 and not size_ok:
+                        continue
+                cands.append((st, r_at.timestamp() if r_at else 0, r))
+            # 每种前序阶段关联时间最近的一条（不删除任何阶段记录）
+            cands.sort(key=lambda t: t[1], reverse=True)
+            chain = list(fin.get("stage_chain") or [])
+            linked_recs = []
+            for st, _ts, r in cands:
+                if st in taken_stages:
+                    continue
+                taken_stages.add(st)
+                linked.add(id(r))
+                linked_recs.append((st, r))
+                label = {"pt": "MP下载", "transfer": "转存",
+                         "cloud_org": "115网盘整理"}[st]
+                chain.append({"stage": label,
+                              "at_raw": str(r.get("at_raw") or ""),
+                              "source": str(r.get("source") or "")})
+            if chain:
+                chain.sort(key=lambda c: str(c.get("at_raw") or ""))
+                fin["stage_chain"] = chain
+            if linked_recs:
+                # 最初来源行 = pt/transfer 优先，其次网盘整理行；
+                # 中间阶段行默认隐藏，最初行带最终状态显示。
+                origin_recs = [r for st, r in linked_recs if st in ("pt", "transfer")]
+                keep = origin_recs[0] if origin_recs else linked_recs[0][1]
+                keep["final_status"] = str(fin.get("status") or "")
+                keep["final_storage_stage"] = str(fin.get("storage_stage") or "")
+                keep["has_final_stage"] = True
+                fin["stage_hidden_default"] = True
+                for st, r in linked_recs:
+                    if r is not keep:
+                        r["stage_hidden_default"] = True
+                # 同阶段重复中间行（如网盘整理被两路收录）一并默认隐藏：
+                # 同剧同集、来源大类相符、时间在最初行与最终行之间、
+                # 分辨率不冲突（缺失不拦，不同版本洗版不隐藏）。
+                keep_at = cls._parse_time(keep.get("at_raw") or "")
+                for r in all_recs:
+                    if r is fin or r is keep or r.get("stage_hidden_default"):
+                        continue
+                    if _stage(r) not in ("share", "cloud_org"):
+                        continue
+                    if fin.get("sid") is not None and r.get("sid") is not None:
+                        if str(fin["sid"]) != str(r["sid"]):
+                            continue
+                    elif str(fin.get("title") or "") != str(r.get("title") or ""):
+                        continue
+                    r_span2 = _span(r.get("eps"))
+                    if fin_span and r_span2 and (fin_span[0] != r_span2[0]
+                            or r_span2[2] < fin_span[1] or fin_span[2] < r_span2[1]):
+                        continue
+                    if bool(fin_span) != bool(r_span2):
+                        continue
+                    r_res2 = str(r.get("resolution") or "").strip().lower()
+                    fin_res2 = str(fin.get("resolution") or "").strip().lower()
+                    if r_res2 and fin_res2 and r_res2 != fin_res2:
+                        continue
+                    if fin_cat not in ("", "—", "未知来源", "115") and \
+                            _cat_of(r) not in (fin_cat, "115", "未知来源"):
+                        continue
+                    r_at2 = cls._parse_time(r.get("at_raw") or "")
+                    if r_at2 is not None and fin_at is not None and \
+                            (r_at2 - fin_at).total_seconds() > 3600:
+                        continue
+                    if r_at2 is not None and keep_at is not None and \
+                            (keep_at - r_at2).total_seconds() > 86400:
+                        continue
+                    r["stage_hidden_default"] = True
+                # 最终行补齐最初来源/积分/体积等展示字段（不删前序行）
+                for _st, r in linked_recs:
+                    for fk in ("submit_at", "download_done_at", "transfer_at"):
+                        if not fin.get(fk) and r.get(fk):
+                            fin[fk] = r[fk]
+                    if fin.get("points") is None and r.get("points") is not None:
+                        fin["points"] = r["points"]
+                    for fk in ("size", "resolution", "quality", "torrent_name"):
+                        if not str(fin.get(fk) or "").strip() and str(r.get(fk) or "").strip():
+                            fin[fk] = r[fk]
+        # 完全相同的重复记录只留一份（同 id 的同一条被重复收录，
+        # 不是多阶段记录）；其余阶段记录全部保留。
+        def _dedup_exact(recs):
+            seen_keys = set()
+            out = []
+            for r in recs or []:
+                rid = str(r.get("id") or "").strip()
+                if rid:
+                    k = (rid, str(r.get("title") or ""), str(r.get("eps") or ""),
+                         str(r.get("at_raw") or ""), str(r.get("source") or ""))
+                    if k in seen_keys:
+                        continue
+                    seen_keys.add(k)
+                out.append(r)
+            return out
+        return _dedup_exact(transfers), _dedup_exact(downloads)
 
     @staticmethod
     def _annotate_share_origin(transfers: List[Dict[str, Any]],
@@ -9366,6 +9649,26 @@ class MpTtdLink(_PluginBase):
                         detail.get("resource_title") or detail.get("title")
                         or detail.get("source_title") or cand_d.get("title") or scope.get("title")
                         or "").strip()
+                    # 2.6.19 详细来源按实际渠道生成：付费≠Re0、
+                    # 免费≠无渠道；观影/SeedHub/115频道/磁力等以
+                    # 事件/候选字段为证据，无证据不编造（只标主动订阅）。
+                    _ev_src = " ".join(str(_d.get(_k) or "") for _d in
+                                       (cand_d, detail, ev) for _k in
+                                       ("cand_source", "source", "source_type"))
+                    _ev_prov = " ".join(str(_d.get(_k) or "") for _d in
+                                        (cand_d, detail, ev) for _k in
+                                        ("provider", "provider_label"))
+                    _ev_url = " ".join(str(_d.get(_k) or "") for _d in
+                                       (cand_d, detail, ev) for _k in
+                                       ("resource_url", "share_url", "url",
+                                        "message_url"))
+                    _ev_chan_title = str(
+                        cand_d.get("channel_title") or detail.get("channel_title")
+                        or ev.get("channel_title") or "").strip()
+                    _ev_chan = _channel_label(_ev_src, _ev_chan_title,
+                                              _ev_prov, _ev_url)
+                    if len(_ev_chan) > 24 or "http" in _ev_chan.lower():
+                        _ev_chan = ""
                     _res_s, _qual_s = self._extract_media_tags(_ev_name) if _ev_name else ("", "")
                     records.append({
                         "id": str(ev.get("id") or ""),
@@ -9375,7 +9678,10 @@ class MpTtdLink(_PluginBase):
                         "eps": eps,
                         "at": self._fmt_local_or_iso(at_raw),
                         "at_raw": at_raw,
-                        "source": "主动订阅（Re0）" if is_paid_transfer_ev else "主动订阅",
+                        "source": (f"主动订阅（{_ev_chan}）" if _ev_chan
+                                   else "主动订阅"),
+                        "source_cat": "主动订阅",
+                        "source_sub": _ev_chan,
                         "resolution": _res_s,
                         "quality": _qual_s,
                         "size": "",
@@ -9438,6 +9744,7 @@ class MpTtdLink(_PluginBase):
                         continue
                 if _key[1] and _at and _key[1] > _at:
                     continue
+                _r["organize_method"] = "115/网盘整理"
                 _r["source"] = _csrc or _r["source"]
                 if _csub:
                     _r["source_sub"] = _csub
@@ -9670,6 +9977,20 @@ class MpTtdLink(_PluginBase):
                     if stg and stg != "UNKNOWN":
                         r["storage_stage"] = stg
                         r["emby_path"] = (ev.get("primary_source") or {}).get("Path") or matched_paths[0]
+                    # 2.6.19 双源无法验证（挂载不可见/读空）标待验，
+                    # 不标双源；验真通过/已删则清待验标记。
+                    if ev.get("conflict_unverified"):
+                        r["storage_unverified"] = True
+                    else:
+                        r.pop("storage_unverified", None)
+                elif str(r.get("storage_stage") or "") == "STRM_CONFLICT":
+                    # 存量双源误标：本轮 Emby 无同名路径证据支撑，
+                    # 降为 STRM（分享整理）/清阶段待推导，不保留误标。
+                    if str(r.get("organize_method") or "") == "115/分享整理" \
+                            or "分享整理" in str(r.get("source") or ""):
+                        r["storage_stage"] = "SHARE_STRM"
+                    else:
+                        r["storage_stage"] = ""
                 if not r.get("storage_stage"):
                     _inf = self._infer_record_storage_stage(r, channel=str(r.get("channel") or "cloud"))
                     if _inf:

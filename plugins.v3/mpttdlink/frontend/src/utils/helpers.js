@@ -640,7 +640,7 @@ function inferStageFromRec(rec) {
   // 2.6.18：后端旧阶段 LOCAL 与来源矛盾时以来源为准（主动订阅/115 不标本地）
   if (explicit === "LOCAL" && (src.includes("115") || src.includes("网盘") || src.includes("主动订阅") || src.includes("频道监控") || rec.is_ttd_history)) return "CD2_115";
   if (explicit) return explicit;
-  if (src.includes("分享整理") || /strm/i.test(src)) return "SHARE_STRM";
+  if (src.includes("分享整理") || /strm/i.test(src) || String(rec.organize_method || "") === "115/分享整理") return "SHARE_STRM";
   // 2.6.18：来源优先于渠道，115/主动订阅不得因 channel=pt 标本地
   if (src.includes("115") || src.includes("网盘") || src.includes("主动订阅") || src.includes("频道监控") || rec.is_ttd_history) return "CD2_115";
   if (rec.channel === "pt" || src.includes("MP-PT") || src.includes("MP 整理")) return "LOCAL";
@@ -692,8 +692,19 @@ function statusBadgeStyle(statusText, isFailed = false) {
 function splitSource(source, sourceCat, sourceSub) {
   const cat = String(sourceCat ?? "").trim();
   const sub = String(sourceSub ?? "").trim();
-  if (cat) return { cat, sub };
   const src = String(source ?? "").trim();
+  // 2.6.19 详细来源兜底：source_cat 非空但 source_sub 为空时，
+  // 仍解析 source 括号/最初来源串里的渠道（观影/SeedHub/Re0 等），
+  // 不再直接返回吞掉详细来源。
+  if (cat && sub) return { cat, sub };
+  if (cat && !sub) {
+    const m = src.match(/[（(]([^）)]+)[）)]/) || src.match(/^(?:主动订阅|频道监控|手动链接)\s*·\s*(.+)$/) || src.match(/^(?:MP-PT|115监控|115频道监控)\/(.+)$/);
+    return { cat, sub: m && m[1] ? m[1].trim() : sub };
+  }
+  if (src.startsWith("MP-PT/")) return { cat: "MP-PT", sub: src.slice(6).trim() || sub };
+  if (src.startsWith("115监控/") || src.startsWith("115频道监控/")) return { cat: "115频道监控", sub: src.split("/").slice(1).join("/").trim() || sub };
+  const dotM = src.match(/^(主动订阅|频道监控|手动链接)\s*·\s*(.+)$/);
+  if (dotM) return { cat: dotM[1] === "频道监控" ? "115频道监控" : dotM[1], sub: dotM[2].trim() || sub };
   if (src.includes("主动订阅")) {
     const m = src.match(/[（(]([^）)]+)[）)]/);
     return { cat: "主动订阅", sub: m && m[1] ? m[1].trim() : sub };
@@ -887,7 +898,10 @@ function recTimeTip(r) {
 function originTip(r) {
   const src = String((r && r.origin_source) || "").trim();
   const prev = String((r && r.prev_origin_source) || "").trim();
-  if (!src && !prev) return "";
+  const org = String((r && r.organize_method) || "").trim();
+  // 2.6.19 整理方式只作悬停次要信息：来源列只显示最初来源，
+  // 悬停补「整理方式：115/分享整理」；无最初来源证据也挂悬停说明。
+  if (!src && !prev) return org ? `整理方式：${org}` : "";
   const line = (label, s2, atRaw) => {
     const at = fmtRecTime(String(atRaw || ""), "");
     return at && at !== "—" ? `${label}：${s2} · ${at}` : `${label}：${s2}`;
@@ -899,15 +913,25 @@ function originTip(r) {
     const rows = [];
     if (src) rows.push(line("洗版版本", src, r.origin_at_raw));
     if (prev) rows.push(line("被洗版本", prev, r.prev_origin_at_raw));
+    if (org) rows.push(`整理方式：${org}`);
     return rows.join("\n");
   }
   if (st === "已删除") {
     const rows = [];
     if (src) rows.push(line("删除版本", src, r.origin_at_raw));
     if (prev) rows.push(line("保留版本", prev, r.prev_origin_at_raw));
+    if (org) rows.push(`整理方式：${org}`);
     return rows.join("\n");
   }
-  return src ? line("最初来源", src, r.origin_at_raw) : "";
+  const rows2 = [];
+  if (src) rows2.push(line("最初来源", src, r.origin_at_raw));
+  if (org) rows2.push(`整理方式：${org}`);
+  // 2.6.19 多阶段合并行悬停显示演进链（MP下载→115整理→分享）
+  const chain = Array.isArray(r.stage_chain) ? r.stage_chain : [];
+  for (const c of chain) {
+    if (c && c.stage) rows2.push(line(String(c.stage), String(c.source || ""), c.at_raw));
+  }
+  return rows2.join("\n");
 }
 function normalizeRecord(r, channel, fallbacks = {}) {
   const fb = fallbacks || {};
@@ -948,6 +972,11 @@ function normalizeRecord(r, channel, fallbacks = {}) {
       storage_stage: String(r.storage_stage || "").trim(),
       decision_reason: String(r.decision_reason || "").trim(),
       origin_source: String(r.origin_source || "").trim(),
+      organize_method: String(r.organize_method || "").trim(),
+      stage_chain: Array.isArray(r.stage_chain) ? r.stage_chain : [],
+      stage_hidden_default: !!r.stage_hidden_default,
+      final_status: String(r.final_status || "").trim(),
+      final_storage_stage: String(r.final_storage_stage || "").trim(),
       origin_at_raw: String(r.origin_at_raw || ""),
       warn: String(r.warn || "").trim(),
       is_failed: isRecFailedCommon(r, stText),
@@ -957,7 +986,7 @@ function normalizeRecord(r, channel, fallbacks = {}) {
     };
   }
   const stText = String(r.status || "已转存");
-  const src = String(r.source || "主动订阅（Re0）");
+  const src = String(r.source || "主动订阅");
   const parts = splitSource(src, r.source_cat, r.source_sub);
   return {
     id: String(r.id || "").trim(),
@@ -973,6 +1002,11 @@ function normalizeRecord(r, channel, fallbacks = {}) {
     // 2.5.18：分享整理最初来源（后端标注），来源列仍写 115/分享整理，
     // 悬停来源字体 tooltip 显示最初来源与时间。
     origin_source: String(r.origin_source || "").trim(),
+      organize_method: String(r.organize_method || "").trim(),
+      stage_chain: Array.isArray(r.stage_chain) ? r.stage_chain : [],
+      stage_hidden_default: !!r.stage_hidden_default,
+      final_status: String(r.final_status || "").trim(),
+      final_storage_stage: String(r.final_storage_stage || "").trim(),
     origin_at_raw: String(r.origin_at_raw || ""),
     prev_origin_source: String(r.prev_origin_source || "").trim(),
     prev_origin_at_raw: String(r.prev_origin_at_raw || ""),

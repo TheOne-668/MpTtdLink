@@ -10,5 +10,5 @@ class Test2617(unittest.TestCase):
     def test_subscribed_library_record_visible(self):
         s=(ROOT/"frontend/src/components/RecordsCard.vue").read_text()
         self.assertIn("isSubscribedLibraryRecord",s)
-        self.assertIn("dispCat(r) === '115网盘' && !isSubscribedLibraryRecord(r)",s)
+        self.assertIn("isOrganizeRow(r) && !isSubscribedLibraryRecord(r)",s)
 if __name__=="__main__": unittest.main()

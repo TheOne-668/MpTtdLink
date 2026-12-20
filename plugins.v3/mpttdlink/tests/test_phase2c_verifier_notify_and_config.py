@@ -83,9 +83,11 @@ class Phase2CVerifierNotifyAndConfigTest(unittest.TestCase):
         # 任何目录只要 .strm 扩展名即自动识别为 SHARE_STRM（零配置开箱即用）
         self.assertEqual(clf.classify_path("/any/other/dir/A.strm"), ("SHARE_STRM", "share"))
 
+        # 2.6.19 真双源：不同版本且实文件验存在才标冲突
+        clf._exists_fn = lambda p: True
         ev_res = clf.evaluate_sources([
-            {"Path": "/data/local/Movies/A.mkv", "Size": 10**10},
-            {"Path": "/strm-lib/Movies/A.strm", "Size": 120},
+            {"Path": "/data/local/Movies/A.1080p.BluRay.mkv", "Size": 10**10},
+            {"Path": "/strm-lib/Movies/A.2160p.WEB-DL.strm", "Size": 120},
         ])
         self.assertEqual(ev_res["storage_stage"], "STRM_CONFLICT")
         self.assertTrue(ev_res["has_conflict"])
@@ -246,7 +248,7 @@ class Phase2CVerifierNotifyAndConfigTest(unittest.TestCase):
 
         # 开源仓库去私服硬编码校验（默认配置与前端源码不得含私服名/私网 IP/个人目录）
         root = pathlib.Path(__file__).resolve().parent.parent
-        forbidden = ("TheOne（New）", "自动转存-源文件- TTD- UG", "168-绿联云-NAS备份", "<NAS_IP>", "<NAS_IP>", "172.19.0.1")
+        forbidden = ("TheOne（New）", "自动转存-源文件- TTD- UG", "168-绿联云-NAS备份", "192.168.31.107", "100.81.109.17", "172.19.0.1")
         for rel in ("frontend/src/Config.vue", "frontend/src/components/PlanCard.vue", "verifier/emby_verifier.py", "notify/renderer.py", "core/circuit.py"):
             txt = (root / rel).read_text(encoding="utf-8")
             for bad in forbidden:

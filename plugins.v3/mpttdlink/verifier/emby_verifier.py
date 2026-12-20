@@ -78,7 +78,16 @@ class StorageStageClassifier:
         cloud_prefixes: Any = None,
         strm_prefixes: Any = None,
         midnight_prefixes: Any = None,
+        path_mappings: Any = None,
+        exists_fn: Any = None,
     ) -> None:
+        # 2.6.19 双源验真：Emby 路径与本进程可见路径可能不同挂载
+        # （如 Emby /media = MP /downloads/<整理库>、CD2 同路径直达）。
+        # path_mappings 为 (Emby前缀, 本地前缀) 对或 "a=>b,c=>d" 串；
+        # exists_fn(path)->True/False/None 供测试注入，None=无法验证。
+        self.path_mappings = self._parse_path_mappings(path_mappings)
+        self._exists_fn = exists_fn
+        self._exists_cache: Dict[str, Optional[bool]] = {}
         self.local_prefixes = parse_prefix_list(
             self.DEFAULT_LOCAL_PREFIXES if local_prefixes is None else local_prefixes
         )
@@ -89,6 +98,102 @@ class StorageStageClassifier:
             self.DEFAULT_STRM_PREFIXES if strm_prefixes is None else strm_prefixes
         )
         self.midnight_prefixes = parse_prefix_list(midnight_prefixes)
+
+    @staticmethod
+    def _parse_path_mappings(raw: Any) -> Tuple[Tuple[str, str], ...]:
+        pairs: List[Tuple[str, str]] = []
+        items: List[Any] = []
+        if raw is None:
+            items = []
+        elif isinstance(raw, dict):
+            items = list(raw.items())
+        elif isinstance(raw, str):
+            for part in re.split(r"[,;\n]+", raw):
+                if "=>" in part:
+                    a, b = part.split("=>", 1)
+                    items.append((a, b))
+        elif isinstance(raw, (list, tuple)):
+            items = list(raw)
+        for it in items:
+            try:
+                a, b = str(it[0] or "").strip(), str(it[1] or "").strip()
+            except (TypeError, IndexError, KeyError):
+                continue
+            a, b = a.replace("\\", "/").rstrip("/"), b.replace("\\", "/").rstrip("/")
+            if a and b and (a, b) not in pairs:
+                pairs.append((a, b))
+        # 长前缀优先，避免 /media 先于 /media-115-CD2 误映射
+        pairs.sort(key=lambda kv: len(kv[0]), reverse=True)
+        return tuple(pairs)
+
+    def _local_candidates(self, path: str) -> List[str]:
+        cands = [path]
+        for src_pref, dst_pref in self.path_mappings:
+            if path == src_pref or path.startswith(src_pref + "/"):
+                cand = dst_pref + path[len(src_pref):]
+                if cand not in cands:
+                    cands.append(cand)
+        return cands
+
+    def _path_exists(self, path: str) -> Optional[bool]:
+        """实文件存在性三态：True 存在 / False 确认已删 / None 无法验证。
+
+        挂载读空保护：候选根目录不存在或为空、父目录存在但为空时
+        一律 None（保守不标双源），不把挂载抖动误判成文件已删/双源。
+        任一映射候选存在即 True；全部候选都可验证且不存在才 False。"""
+        if path in self._exists_cache:
+            return self._exists_cache[path]
+        result: Optional[bool] = None
+        if self._exists_fn is not None:
+            try:
+                v = self._exists_fn(path)
+            except Exception:
+                v = None
+            result = None if v is None else bool(v)
+            self._exists_cache[path] = result
+            return result
+        saw_verifiable_missing = False
+        for cand in self._local_candidates(path):
+            try:
+                if os.path.isfile(cand):
+                    result = True
+                    break
+                parent = os.path.dirname(cand)
+                # 根/父目录不可见或读空：无法验证该候选
+                if not parent or not os.path.isdir(parent):
+                    # 父目录缺失：只有当某个祖先目录存在且非空时，
+                    # 才能确认是真删除而非整段挂载不可见
+                    anc = parent
+                    verifiable = False
+                    while anc and anc != "/":
+                        if os.path.isdir(anc):
+                            try:
+                                verifiable = bool(os.listdir(anc))
+                            except OSError:
+                                verifiable = False
+                            break
+                        anc = os.path.dirname(anc)
+                    if verifiable:
+                        saw_verifiable_missing = True
+                    continue
+                try:
+                    if not os.listdir(parent):
+                        continue  # 父目录读空，保守无法验证
+                except OSError:
+                    continue
+                saw_verifiable_missing = True
+            except OSError:
+                continue
+        if result is None and saw_verifiable_missing:
+            result = False
+        self._exists_cache[path] = result
+        return result
+
+    @staticmethod
+    def _stem(path: str) -> str:
+        base = os.path.basename(str(path or "").replace("\\", "/"))
+        stem = base.rsplit(".", 1)[0] if "." in base else base
+        return re.sub(r"[\s._-]+", "", stem).lower()
 
     def classify_path(self, path: Any) -> Tuple[str, str]:
         """返回 `(storage_stage, category)`：
@@ -122,9 +227,17 @@ class StorageStageClassifier:
         return "UNKNOWN", "unknown"
 
     def evaluate_sources(self, media_sources: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
-        """分析同一作品/单集在 Emby 中的全部 MediaSources，识别最终阶段与 STRM 冲突。"""
+        """分析同一作品/单集在 Emby 中的全部 MediaSources，识别最终阶段与 STRM 冲突。
+
+        2.6.19 双源口径：真双源须 .strm 与实文件同时存在且为不同版本
+        （文件 stem 不同）。实文件已删只剩 STRM（同名跨库残留路径）、
+        同一文件演进（同 stem 实文件→STRM）、实文件存在性无法验证
+        （挂载不可见/读空）时一律只标 SHARE_STRM，不误标双源；
+        无法验证另带 conflict_unverified=True 供上层标注待验。"""
         stages: List[str] = []
         paths: List[str] = []
+        strm_paths: List[str] = []
+        real_paths: List[str] = []
         best_source: Optional[Dict[str, Any]] = None
         for src in media_sources or []:
             if not isinstance(src, dict):
@@ -135,12 +248,31 @@ class StorageStageClassifier:
             st, _ = self.classify_path(p)
             stages.append(st)
             paths.append(p)
+            if st == "SHARE_STRM":
+                strm_paths.append(p)
+            elif st in ("LOCAL", "CD2_115"):
+                real_paths.append(p)
             if best_source is None:
                 best_source = src
 
-        has_strm = "SHARE_STRM" in stages
-        has_real = any(s in ("LOCAL", "CD2_115") for s in stages)
-        if has_strm and has_real:
+        has_strm = bool(strm_paths)
+        conflict = False
+        conflict_unverified = False
+        verified_real: List[str] = []
+        if has_strm and real_paths:
+            strm_stems = {self._stem(p) for p in strm_paths}
+            for rp in real_paths:
+                if self._stem(rp) in strm_stems:
+                    continue  # 同一文件演进：只标 STRM
+                exists = self._path_exists(rp)
+                if exists is True:
+                    verified_real.append(rp)
+                    conflict = True
+                elif exists is None:
+                    conflict_unverified = True
+                # exists is False：实文件已删，残留路径不算双源
+        has_real = bool(real_paths)
+        if conflict:
             stage = "STRM_CONFLICT"
         elif has_strm:
             stage = "SHARE_STRM"
@@ -164,12 +296,13 @@ class StorageStageClassifier:
         return {
             "found": bool(paths),
             "storage_stage": stage,
-            "has_conflict": bool(has_strm and has_real),
+            "has_conflict": bool(conflict),
+            "conflict_unverified": bool(conflict_unverified and not conflict),
+            "verified_real_paths": verified_real,
             "paths": paths,
             "primary_source": best_source or {},
             "source_count": len(paths),
         }
-
 
 def _extract_source_meta(src: Dict[str, Any]) -> Dict[str, Any]:
     path = str(src.get("Path") or src.get("path") or "").strip()

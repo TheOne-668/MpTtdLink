@@ -279,7 +279,7 @@
             <tbody>
               <tr v-for="r in recs" :key="recKey(r)" style="height: 38px; border-bottom: 1px solid rgba(128,128,128,0.12)">
                 <td class="font-weight-medium text-no-wrap" style="width: calc(15% + 40px); padding: 0 10px">
-                  {{ r._epsShort }}<span v-if="r._epsCount > 1 && !r._epsShort.includes(' 共 ')" class="mpt-ep-total" style="color: var(--mpt-text-3); float: right"> 共 {{ r._epsCount }} 集</span>
+                  {{ r._epsShort }}<span v-if="r._epsCount > 1 && !r._epsShort.includes('共')" class="mpt-ep-total" style="color: var(--mpt-text-3); white-space: nowrap"> · 共{{ r._epsCount }}集</span>
                 </td>
                 <td class="text-center text-no-wrap" style="width: 11%; padding: 0 8px">{{ fmtRecTime(r.at_raw, String(r.at || '')) }}</td>
                 <td class="text-center text-no-wrap font-weight-medium" style="width: 14%; padding: 0 8px">
@@ -661,7 +661,10 @@ const recs = computed(() => {
     nr._eps = normRecEps(nr, movieSids.value, movieTitles.value)
     nr._epsShort = shortEps(nr._eps)
     nr._epsCount = countEps(nr._eps)
-    nr._srcParts = splitSource(nr.source, nr.source_cat, nr.source_sub)
+    // 2.6.19 详情页显示全部阶段（含115/分享整理）：中间阶段行标整理方式
+    nr._srcParts = nr.organize_method
+      ? { cat: '115', sub: String(nr.organize_method).replace('115/', '') }
+      : splitSource(nr.source, nr.source_cat, nr.source_sub)
     nr._srcColors = sourceColors(nr._srcParts.cat, nr._srcParts.sub)
     nr._originTip = originTip(nr)
     nr._qual = showQual(nr)
