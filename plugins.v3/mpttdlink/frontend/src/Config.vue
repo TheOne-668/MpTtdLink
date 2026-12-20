@@ -56,13 +56,23 @@
         <v-switch v-model="config.notify_auto_gapfill" label="新增订阅补全（默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12" sm="3">
-        <v-switch v-model="config.notify_gapfill" label="一键补全汇总（默认关）" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <v-switch v-model="config.notify_alert" label="验真告警与异常（默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12" sm="3">
         <v-switch v-model="config.notify_wash" label="一键洗版汇总（默认关）" color="primary" hide-details density="compact" :disabled="!config.notify" />
       </v-col>
       <v-col cols="12" sm="3">
         <v-switch v-model="config.notify_movie_oneshot" label="电影一次性搜索（默认关）" color="primary" hide-details density="compact" :disabled="!config.notify" />
+      </v-col>
+      <v-col cols="12" sm="4">
+        <v-switch v-model="config.notify_quiet_enabled" label="夜间通知静默汇总（默认关）" color="primary" hide-details density="compact" :disabled="!config.notify" />
+        <div class="text-caption text-medium-emphasis">开启后静默时段内普通入库/洗版通知合并至早报推送，紧急告警照常即时发送。</div>
+      </v-col>
+      <v-col cols="12" sm="4">
+        <v-text-field v-model="config.notify_quiet_start" label="静默开始时间（默认 00:00）" hint="24 小时制，如 00:00 或 23:30" persistent-hint density="compact" :disabled="!config.notify || !config.notify_quiet_enabled" />
+      </v-col>
+      <v-col cols="12" sm="4">
+        <v-text-field v-model="config.notify_quiet_end" label="静默结束时间（默认 07:30）" hint="到点自动汇总推送早报" persistent-hint density="compact" :disabled="!config.notify || !config.notify_quiet_enabled" />
       </v-col>
       <v-col cols="12">
         <v-switch v-model="config.integrated_notify" label="整合通知（下载/转存/真入库，默认开）" color="primary" hide-details density="compact" :disabled="!config.notify" />
@@ -92,21 +102,97 @@
         <v-switch v-model="config.wash_exclude_sensitive" label="洗版排除情色（默认开，纳入扫描、全部列表显示默认跳过）" color="primary" hide-details density="compact" />
         <v-switch v-model="config.wash_exclude_protect" label="洗版排除洗版保护（默认开）" color="primary" hide-details density="compact" />
         <v-switch v-model="config.wash_exclude_strm_no_info" label="洗版排除无信息 STRM（默认关，逐集排除）" color="primary" hide-details density="compact" />
-        <div class="text-caption text-medium-emphasis">与详情页快捷配置「洗版排除」同字段同步，改哪边都生效。</div>
+        <div class="text-caption text-medium-emphasis">与控制台快捷配置「洗版排除」同字段同步，改哪边都生效。</div>
       </v-col>
       <v-col cols="12" sm="4">
         <v-switch v-model="config.selection_driver" label="选片执行器（默认关）" color="primary" hide-details density="compact" />
-        <div class="text-caption text-medium-emphasis">执行器开启时：新增订阅首轮与手动触发时，按值得 gate（是否值得花积分的判断门控）执行选片转存（只选值得的，单集上限 10 分）；关闭时不执行任何选片转存（新增订阅仍走旧的整剧立即检查、手动补搜仍只搜索）。不新增定时搜索。审计只评估并记日志，不调转存接口、不花积分。</div>
+        <div class="text-caption text-medium-emphasis">开启后按三层漏斗自动执行选片与缺集转存（单集积分受上限保护）；关闭时仅做评估记录，不主动转存扣分。</div>
+        <v-switch v-model="config.organize_immediate_115" label="转存后即时触发 115 整理（默认开）" color="primary" hide-details density="compact" class="mt-2" />
+        <v-switch v-model="config.ad_video_clean" label="源目录小广告视频清理（默认开）" color="primary" hide-details density="compact" />
       </v-col>
     </v-row>
     <v-divider class="my-4" />
-    <div class="text-subtitle-1 mb-2">连接</div>
+    <div class="text-subtitle-1 mb-2">智能选片、洗版与防重策略（通用可自定义）</div>
+    <div class="text-caption text-medium-emphasis mb-2">所有规则均支持按自身环境自由调整，默认参数开箱即用。</div>
+    <v-row dense>
+      <v-col cols="12" sm="4">
+        <v-select
+          v-model="config.paid_strategy"
+          :items="paidStrategyOptions"
+          item-title="title"
+          item-value="value"
+          label="付费选片偏好（默认均衡）"
+          hint="省分=尽量买便宜的；均衡=好画质和省分兼顾；画质=单集上限内直接买最好的"
+          persistent-hint
+          density="compact"
+        />
+      </v-col>
+      <v-col cols="12" sm="4">
+        <v-text-field
+          v-model.number="config.wash_min_size_gain_pct"
+          label="同规格洗版最低体积增幅 %（默认 20）"
+          type="number"
+          min="0"
+          max="200"
+          hint="仅约束同分辨率/片源/HDR/字幕下的换压制组；升分辨率/杜比视界/补中字不受限制"
+          persistent-hint
+          density="compact"
+        />
+      </v-col>
+      <v-col cols="12" sm="4">
+        <v-select
+          v-model="config.v2_gateway_mode"
+          :items="gatewayModeOptions"
+          item-title="title"
+          item-value="value"
+          label="统一认领防重网关（默认正常生效）"
+          hint="跨 MP/TTD/Re0 原子防重；可切影子观察排查或关闭"
+          persistent-hint
+          density="compact"
+        />
+      </v-col>
+      <v-col cols="12" sm="4">
+        <v-switch v-model="config.re0_unknown_points_as_free" label="Re0 积分未知按 0 分/免费尝试（默认开）" color="primary" hide-details density="compact" />
+        <div class="text-caption text-medium-emphasis">开启时按 0 分尝试并强制服务端 0 分硬顶，真免费直接转存、真扣分由服务端硬拦截（0 误扣）；关闭则直接跳过。</div>
+      </v-col>
+      <v-col cols="12" sm="4">
+        <v-switch v-model="config.fast_hot_torrent_skip_free" label="MP 有高画质快热种时跳过低清网盘免费版（默认关）" color="primary" hide-details density="compact" />
+        <div class="text-caption text-medium-emphasis">默认关闭：优先网盘免费秒转先看，再由 MP 后台免费洗版；开启后遇高做种快热种直接走站点下载。</div>
+      </v-col>
+      <v-col cols="12" sm="4">
+        <v-text-field
+          v-model.number="config.new_ep_grace_min"
+          label="新播集付费观望窗 分钟（默认 35）"
+          type="number"
+          min="0"
+          max="120"
+          hint="刚播出 2 小时内的新集暂缓花积分，先等免费源（0 表示不等待）"
+          persistent-hint
+          density="compact"
+        />
+      </v-col>
+      <v-col cols="12" sm="4">
+        <v-text-field
+          v-model.number="config.manual_delete_cooldown_days"
+          label="主动删除防重下冷却天数（默认 7）"
+          type="number"
+          min="0"
+          max="90"
+          hint="手动删种/拒收后同指纹冷却期内不再重复下载（0 表示不冷却）"
+          persistent-hint
+          density="compact"
+        />
+      </v-col>
+    </v-row>
+    <v-divider class="my-4" />
+    <div class="text-subtitle-1 mb-2">连接与 CloudDrive2（可选）</div>
     <v-row dense>
       <v-col cols="12" sm="6">
         <v-text-field
           v-model="config.ttd_base"
           label="TgtoDrive 地址"
-          hint="MP 容器内请填 Docker 网关地址（默认），局域网 IP 与 127.0.0.1 在容器内不通"
+          placeholder="http://172.17.0.1:12366"
+          hint="MP 容器内请填 Docker 网关地址或宿主机可达地址，127.0.0.1 在容器内不通"
           persistent-hint
           density="compact"
         />
@@ -121,6 +207,55 @@
           density="compact"
         />
       </v-col>
+      <v-col cols="12" sm="4">
+        <v-text-field
+          v-model="config.cd2_base"
+          label="CloudDrive2 地址（可选，留空跳过）"
+          placeholder="http://172.17.0.1:19798"
+          hint="115 整理后先通知 CD2 强制刷新目录缓存再扫 Emby；直读本地留空即可"
+          persistent-hint
+          density="compact"
+        />
+      </v-col>
+      <v-col cols="12" sm="4">
+        <v-text-field
+          v-model="config.cd2_token"
+          label="CloudDrive2 令牌（可选）"
+          type="password"
+          hint="Bearer 令牌只存配置，不回显不打日志"
+          persistent-hint
+          density="compact"
+        />
+      </v-col>
+      <v-col cols="12" sm="4">
+        <v-text-field
+          v-model="config.cd2_mount_prefix"
+          label="CD2 挂载根前缀（默认 /115open）"
+          hint="CD2 内部网盘根路径前缀，不同云盘/命名可按需修改"
+          persistent-hint
+          density="compact"
+        />
+      </v-col>
+    </v-row>
+    <v-divider class="my-4" />
+    <div class="text-subtitle-1 mb-2">媒体库路径映射（5 阶段追踪·通用自定义）</div>
+    <div class="text-caption text-medium-emphasis mb-2">用于自动识别 Emby 中文件的存储位置（本地盘 / 网盘挂载 / 分享 STRM）；`.strm` 扩展名会自动识别，以下路径支持英文逗号分隔多个前缀。</div>
+    <v-row dense>
+      <v-col cols="12" sm="6">
+        <v-text-field v-model="config.emby_local_prefixes" label="Emby 本地盘路径前缀（默认 /media）" hint="如 /media,/data/media" persistent-hint density="compact" />
+      </v-col>
+      <v-col cols="12" sm="6">
+        <v-text-field v-model="config.emby_cloud_prefixes" label="Emby 网盘挂载路径前缀（默认 /media-115-CD2,/CloudNAS）" hint="115/CD2 挂载给 Emby 的目录前缀" persistent-hint density="compact" />
+      </v-col>
+      <v-col cols="12" sm="6">
+        <v-text-field v-model="config.emby_strm_prefixes" label="Emby 分享 STRM 路径前缀（默认 /media-115-strm）" hint="所有 .strm 文件也会自动识别为分享 STRM" persistent-hint density="compact" />
+      </v-col>
+      <v-col cols="12" sm="6">
+        <v-text-field v-model="config.emby_midnight_prefixes" label="午夜归档目录前缀（可选，默认留空）" hint="如有本地定时上传网盘的备份目录，可填路径关键词便于归类" persistent-hint density="compact" />
+      </v-col>
+      <v-col cols="12">
+        <v-text-field v-model="config.ad_video_bases" label="115 转存源目录路径（可选，供小广告视频清理使用，留空跳过）" hint="MP 容器内可见的转存源目录绝对路径，多个用逗号分隔；不开启广告清理留空即可" persistent-hint density="compact" />
+      </v-col>
     </v-row>
     <v-divider class="my-4" />
     <div class="text-subtitle-1 mb-2">账本与去重</div>
@@ -132,8 +267,8 @@
           :items="embyOptions"
           item-title="title"
           item-value="value"
-          label="认哪个 Emby（默认 TheOne（New））"
-          hint="所有判断（缺判断、账本）都认该 Emby；选错会认错库。选项来自 MP 系统设置 → 媒体服务器。"
+          label="认哪个 Emby（默认自动选第一个）"
+          hint="所有缺集判断与账本都认该 Emby；留空自动选择 MP 中配置的第一个 Emby 服务器。"
           persistent-hint
           density="compact"
         />
@@ -176,7 +311,7 @@
     </v-row>
     <v-divider class="my-4" />
     <div class="text-subtitle-1 mb-2">高级参数（保存即生效）</div>
-    <div class="text-caption text-medium-emphasis mb-2">以下 9 项控制积分风控与筛选阈值，范围外非法值自动回退默认；详情页「快捷配置」也能改其中常用值。另含洗版自动扫库、配置同步与 Emby 浏览器地址。</div>
+    <div class="text-caption text-medium-emphasis mb-2">以下参数控制积分风控与筛选阈值，范围外非法值自动回退默认；控制台「快捷配置」也能改其中常用值。另含洗版自动扫库、配置同步与 Emby 浏览器地址。</div>
     <v-row dense>
       <v-col cols="12" sm="4"><v-switch v-model="config.auto_wash_scan" label="洗版自动扫库（默认开，每月一轮静默扫）" color="primary" hide-details density="compact" /></v-col>
       <v-col cols="12" sm="4"><v-switch v-model="config.sync_toolbox" label="同步配置到 TTD 工具箱（默认开）" color="primary" hide-details density="compact" /></v-col>
@@ -220,11 +355,31 @@ const DEFAULTS = {
   notify_unlinked: false,
   notify_ingest: true,
   notify_auto_gapfill: true,
-  notify_gapfill: false,
+  notify_alert: true,
   notify_wash: false,
   notify_movie_oneshot: false,
+  notify_quiet_enabled: false,
+  notify_quiet_start: '00:00',
+  notify_quiet_end: '07:30',
   integrated_notify: true,
   emby_refresh_115: true,
+  cd2_base: '',
+  cd2_token: '',
+  cd2_mount_prefix: '/115open',
+  organize_immediate_115: true,
+  ad_video_clean: true,
+  ad_video_bases: '',
+  v2_gateway_mode: 'active',
+  paid_strategy: 'balanced',
+  wash_min_size_gain_pct: 20,
+  re0_unknown_points_as_free: true,
+  fast_hot_torrent_skip_free: false,
+  new_ep_grace_min: 35,
+  manual_delete_cooldown_days: 7,
+  emby_local_prefixes: '/media',
+  emby_cloud_prefixes: '/media-115-CD2,/CloudNAS',
+  emby_strm_prefixes: '/media-115-strm',
+  emby_midnight_prefixes: '',
   auto_run: true,
   start_ep_auto: true,
   start_ep_back: 3,
@@ -236,9 +391,9 @@ const DEFAULTS = {
   wash_exclude_sensitive: true,
   wash_exclude_protect: true,
   selection_driver: false,
-  ttd_base: 'http://172.19.0.1:12366',
+  ttd_base: '',
   ttd_token: '',
-  emby_server: 'TheOne（New）',
+  emby_server: '',
   dedup_enabled: true,
   ledger_enabled: true,
   ledger_reconcile_interval: '1/7',
@@ -267,8 +422,21 @@ const NUM_RANGES = {
   max_sel_points: [1, 10, 10], daily_points_cap: [1, 10000, 100],
   log_display_limit: [50, 2000, 1000], ttd_search_timeout: [10, 600, 120],
   ledger_transferred_ttl_days: [1, 365, 7], single_ep_max_gb: [1, 200, 20],
-  max_pack_episodes: [100, 10000, 2000]
+  max_pack_episodes: [100, 10000, 2000],
+  wash_min_size_gain_pct: [0, 200, 20],
+  new_ep_grace_min: [0, 120, 35],
+  manual_delete_cooldown_days: [0, 90, 7]
 }
+const paidStrategyOptions = [
+  { title: '省分优先（尽量买便宜的）', value: 'save' },
+  { title: '均衡（推荐 · 画质与省分兼顾）', value: 'balanced' },
+  { title: '画质优先（上限内直接买最好的）', value: 'quality' }
+]
+const gatewayModeOptions = [
+  { title: '正常生效（推荐 · 原子防重拦截）', value: 'active' },
+  { title: '影子观察（只记日志不拦截）', value: 'shadow' },
+  { title: '关闭', value: 'off' }
+]
 const clampAdvanced = () => {
   for (const [k, [lo, hi, dflt]] of Object.entries(NUM_RANGES)) {
     const n = Number(config.value[k])
@@ -279,7 +447,9 @@ const clampAdvanced = () => {
 }
 clampAdvanced()
 const embyOptions = ref([
-  { title: String(config.value.emby_server || DEFAULTS.emby_server), value: String(config.value.emby_server || DEFAULTS.emby_server) }
+  config.value.emby_server
+    ? { title: String(config.value.emby_server), value: String(config.value.emby_server) }
+    : { title: '自动选择第一个 Emby 服务器', value: '' }
 ])
 const reconcileOptions = [
   { title: '每天轻量 + 每 3 天全量', value: '1/3' },
@@ -353,7 +523,7 @@ onMounted(loadEmbyOptions)
 function sameConfigValue(a, b, key) {
   if (a === b) return true
   // 令牌若被宿主打码回显（全 *），无法逐字比对，按“已保存”处理，不误报。
-  if (key === 'ttd_token' && typeof a === 'string' && typeof b === 'string' && b && /^\*+$/.test(a)) return true
+  if ((key === 'ttd_token' || key === 'cd2_token') && typeof a === 'string' && typeof b === 'string' && b && /^\*+$/.test(a)) return true
   return String(a) === String(b)
 }
 async function verifySavedConfig(submitted) {

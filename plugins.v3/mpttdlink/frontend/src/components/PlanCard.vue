@@ -10,10 +10,13 @@
       <span style="color: var(--mpt-green); font-size: 14px">{{ collapsed ? '▸' : '▾' }}</span>
       <span class="gapfill-title">{{ mode === 'wash' ? '一键洗版候选表' : '一键补全缺集候选表' }}</span>
       <span v-if="plans.length > 0" style="font-size: 13px; color: var(--mpt-text-3); font-weight: 400; font-variant-numeric: tabular-nums">（共 {{ plans.length }} 部）</span>
+      <v-chip v-if="mode === 'gapfill' && plans.length > 0" size="x-small" variant="tonal" color="success" class="ml-1">免费可补 {{ gapfillFreeCount }} 部</v-chip>
+      <v-chip v-if="mode === 'gapfill' && gapfillPaidCount > 0" size="x-small" variant="tonal" color="warning">需付费 {{ gapfillPaidCount }} 部</v-chip>
+      <v-chip v-if="mode === 'wash' && plans.length > 0" size="x-small" variant="tonal" color="primary" class="ml-1">可洗版 {{ washableCount }} 部</v-chip>
       <v-spacer />
       <v-chip v-if="mode === 'wash' && protectedList.length" size="small" variant="tonal" color="success" prepend-icon="mdi-shield-check" title="已开启洗版保护的资源数，展开候选表可查看/取消">洗版保护 {{ protectedList.length }} 部</v-chip>
-      <!-- 2.4.81（老板 07:34）：删共N集·剩余每日额度胶囊，搜索框放标题行最右并缩小。 -->
-      <v-text-field v-if="mode === 'wash'" v-model="searchQuery" class="plan-search" density="compact" variant="outlined" hide-details clearable prepend-inner-icon="mdi-magnify" placeholder="搜索剧名" @click.stop @keydown.stop @update:model-value="visibleCount = 30" />
+      <!-- Phase 2C：补全表与洗版表标题行统一提供搜索框 -->
+      <v-text-field v-if="plans.length > 0" v-model="searchQuery" class="plan-search" density="compact" variant="outlined" hide-details clearable prepend-inner-icon="mdi-magnify" placeholder="搜索剧名" @click.stop @keydown.stop @update:model-value="visibleCount = 30" />
     </v-card-title>
     <div v-if="execProgress.running" style="padding: 10px 20px 0">
       <div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--mpt-text-2); margin-bottom: 6px">
@@ -50,7 +53,15 @@
               <v-btn size="x-small" rounded="lg" :class="['filter-pill', washFilter === 'wash_protect' ? '' : (washExcludes.wash_protect ? 'wash-filter-pill--on' : 'wash-filter-pill--off')]" :variant="washFilter === 'wash_protect' ? 'elevated' : 'outlined'" :color="washFilter === 'wash_protect' ? 'primary' : undefined" prepend-icon="mdi-shield-outline" title="点了洗版保护的资源，可在此查看/取消" @click.stop="setWashFilter('wash_protect')">洗版保护（{{ tagCount('wash_protect') }} 部）</v-btn>
               <v-btn size="x-small" rounded="lg" :class="['filter-pill', washFilter === 'strm_no_info' ? '' : (washExcludes.strm_no_info ? 'wash-filter-pill--on' : 'wash-filter-pill--off')]" :variant="washFilter === 'strm_no_info' ? 'elevated' : 'outlined'" :color="washFilter === 'strm_no_info' ? 'primary' : undefined" title="信息缺失的 STRM 资源" @click.stop="setWashFilter('strm_no_info')">无信息STRM（{{ tagCount('strm_no_info') }} 部）</v-btn>
             </template>
-            <span v-if="mode === 'wash' && plans.length > 0" class="plan-toolbar-divider"></span>
+            <template v-else-if="plans.length > 0">
+              <span class="plan-toolbar-label" style="flex-shrink: 0; width: 52px">快筛：</span>
+              <v-btn size="x-small" rounded="lg" class="filter-pill" :variant="quickFilter === '' ? 'elevated' : 'outlined'" :color="quickFilter === '' ? 'primary' : undefined" @click.stop="setQuickFilter('')">全部（{{ plans.length }}）</v-btn>
+              <v-btn size="x-small" rounded="lg" class="filter-pill" :variant="quickFilter === 'free' ? 'elevated' : 'outlined'" :color="quickFilter === 'free' ? 'success' : undefined" @click.stop="setQuickFilter('free')">免费可补（{{ gapfillFreeCount }}）</v-btn>
+              <v-btn size="x-small" rounded="lg" class="filter-pill" :variant="quickFilter === 'paid' ? 'elevated' : 'outlined'" :color="quickFilter === 'paid' ? 'warning' : undefined" @click.stop="setQuickFilter('paid')">需付费补缺（{{ gapfillPaidCount }}）</v-btn>
+              <v-btn size="x-small" rounded="lg" class="filter-pill" :variant="quickFilter === 'none' ? 'elevated' : 'outlined'" :color="quickFilter === 'none' ? 'secondary' : undefined" @click.stop="setQuickFilter('none')">暂无匹配（{{ gapfillNoneCount }}）</v-btn>
+              <v-btn size="x-small" rounded="lg" class="filter-pill" :variant="quickFilter === 'running' ? 'elevated' : 'outlined'" :color="quickFilter === 'running' ? 'info' : undefined" @click.stop="setQuickFilter('running')">仅在追(R)（{{ runningSubCount }}）</v-btn>
+            </template>
+            <span v-if="plans.length > 0" class="plan-toolbar-divider"></span>
             <template v-if="plans.length > 0">
               <span class="plan-toolbar-label">批量选择（{{ filterActive ? '当前筛选' : '全部' }} {{ filteredPlans.length }} 部）：</span>
               <v-btn size="x-small" rounded="lg" class="filter-pill" v-bind="bulkBtnProps('mp')" :disabled="bulkBusy" @click.stop="bulkChoice('mp')">全选 MP</v-btn>
@@ -68,6 +79,14 @@
           <!-- 2.4.74（老板 04:49）：媒体库两行参考来源行对齐：标签列固定，
                胶囊在 flex-wrap 容器内换行，第二行与首个胶囊左对齐。 -->
           <div v-if="loadedOnce && plans.length === 0 && !loading" class="text-caption text-medium-emphasis py-2">{{ mode === 'wash' ? '暂无洗版候选（自动扫库/手动扫描发现可升级资源后出现在这里）' : '暂无补全候选（收集缺集后出现在这里）' }}</div>
+          <div v-if="mode === 'wash' && plans.length > 0" class="plan-toolbar" style="margin-top: -4px">
+            <span class="plan-toolbar-label" style="flex-shrink: 0; width: 52px">幅度：</span>
+            <v-btn size="x-small" rounded="lg" class="filter-pill" :variant="quickFilter === '' ? 'elevated' : 'outlined'" :color="quickFilter === '' ? 'primary' : undefined" @click.stop="setQuickFilter('')">不限</v-btn>
+            <v-btn size="x-small" rounded="lg" class="filter-pill" :variant="quickFilter === 'up_res' ? 'elevated' : 'outlined'" :color="quickFilter === 'up_res' ? 'success' : undefined" @click.stop="setQuickFilter('up_res')">跨分辨率（{{ washMagCounts.res }}）</v-btn>
+            <v-btn size="x-small" rounded="lg" class="filter-pill" :variant="quickFilter === 'up_dv' ? 'elevated' : 'outlined'" :color="quickFilter === 'up_dv' ? 'purple' : undefined" @click.stop="setQuickFilter('up_dv')">升杜比视界/HDR（{{ washMagCounts.dv }}）</v-btn>
+            <v-btn size="x-small" rounded="lg" class="filter-pill" :variant="quickFilter === 'up_sub' ? 'elevated' : 'outlined'" :color="quickFilter === 'up_sub' ? 'info' : undefined" @click.stop="setQuickFilter('up_sub')">补中字/特效（{{ washMagCounts.sub }}）</v-btn>
+            <v-btn size="x-small" rounded="lg" class="filter-pill" :variant="quickFilter === 'running' ? 'elevated' : 'outlined'" :color="quickFilter === 'running' ? 'warning' : undefined" @click.stop="setQuickFilter('running')">仅在追(R)（{{ runningSubCount }}）</v-btn>
+          </div>
           <div v-if="plans.length > 0 && libraryOptions.length > 0" class="plan-toolbar lib-toolbar" style="margin-top: -4px">
             <span class="plan-toolbar-label" style="flex-shrink: 0; width: 52px; height: 24px; line-height: 24px">媒体库：</span>
             <!-- 2.4.82（老板 10:23）：全部库移出换行容器，库胶囊第二行左缘对齐第一行首个库胶囊（电视剧(NEW)）位置。 -->
@@ -98,7 +117,8 @@
                           <div class="gapfill-name-row">
                             <!-- 2.4.47（老板 19:09）：名称完整带年份，长名换行不截断，悬浮标题同样完整。 -->
                             <span class="gapfill-name-text">《{{ fullTitle(plan) }}》<v-tooltip activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 260px"><VNodes :nodes="leftTipNodes(plan)" /></div></v-tooltip></span>
-                            <v-chip size="x-small" variant="tonal" color="info" class="gapfill-pack-chip" style="margin-right: 20px">共 {{ plan.missing_count }} 集</v-chip>
+                            <v-chip v-if="plan.kind !== 'movie'" size="x-small" variant="tonal" color="info" class="gapfill-pack-chip" style="margin-right: 20px">共 {{ plan.missing_count }} 集</v-chip>
+                            <v-chip v-else size="x-small" variant="tonal" color="secondary" class="gapfill-pack-chip" style="margin-right: 20px">电影</v-chip>
                           </div>
                           <!-- 2.4.47（老板 19:02）：左侧信息恢复旧版样式与密度——旧版左列为
                                海报/剧名/集数行/状态行（状态彩字 · 最新 E{max_aired} · 播出日期）；
@@ -115,7 +135,10 @@
                             <div v-for="ln in washReasonLines(plan)" :key="ln.ch" class="text-caption text-medium-emphasis" style="font-size: 12px; line-height: 1.7; word-break: break-word"><span :style="{ color: ln.color, fontWeight: 700 }">{{ ln.ch }}：</span>{{ reasonDisplay(plan, ln) }}<button v-if="ln.text.length > 180" style="background: transparent; border: none; color: var(--mpt-blue-sub); font-size: 12px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; padding: 0; margin-left: 6px; cursor: pointer" @click.stop="toggleExpand(plan.key + ':reason')">{{ expanded.has(plan.key + ':reason') ? '收起' : '展开全部' }}</button></div>
                           </div>
                           <!-- 2.4.56（老板 00:22）：已整理未入库警示——网盘/PT 已整理好但 Emby 没登记，大概率 Emby 入库故障；默认跳过该剧，老板核查后手动改选。 -->
-                          <div v-if="plan.organized_not_in_emby_count" style="margin-top: 4px; padding: 4px 8px; border-radius: 6px; background: rgba(245,158,11,0.14); border: 1px solid rgba(245,158,11,0.45); color: var(--mpt-warn, #f59e0b); font-size: 12px; font-weight: 600; line-height: 1.6; word-break: break-word">已整理未入库 · 疑似 Emby 入库故障：已整理 {{ plan.organized_not_in_emby_count }} 集{{ organizedRangesText(plan) }}，Emby 还没登记。已默认跳过，请先核查 Emby，再决定要不要继续补。</div>
+                          <div v-if="plan.organized_not_in_emby_count" style="margin-top: 4px; padding: 4px 8px; border-radius: 6px; background: rgba(245,158,11,0.14); border: 1px solid rgba(245,158,11,0.45); color: var(--mpt-warn, #f59e0b); font-size: 12px; font-weight: 600; line-height: 1.6; word-break: break-word; display: flex; flex-wrap: wrap; align-items: center; gap: 6px">
+                            <span>已整理未入库 · 疑似 Emby 入库故障：已整理 {{ plan.organized_not_in_emby_count }} 集{{ organizedRangesText(plan) }}，Emby 还没登记。已默认跳过。</span>
+                            <v-btn size="x-small" variant="outlined" color="warning" rounded="lg" prepend-icon="mdi-refresh" @click.stop="onPlanVerifyRefresh(plan)">再刷 CD2+Emby 验真</v-btn>
+                          </div>
                           <div v-if="(plan.notes || []).length" style="margin-top: 2px">
                             <!-- 2.4.68（老板 02:39）：洗版保护药丸放在媒体库那一行，右缘与「共N集」药丸对齐（同 margin-right:20px）。 -->
                             <div v-for="(nt, ni) in plan.notes" :key="ni" class="text-caption text-medium-emphasis" style="font-size: 12px; line-height: 1.7; word-break: break-word; display: flex; align-items: center; gap: 8px"><span style="min-width: 0">{{ nt }}</span><v-btn v-if="mode === 'wash' && isLibraryNote(nt)" size="x-small" rounded="lg" :variant="isProtectedPlan(plan) ? 'elevated' : 'outlined'" :color="isProtectedPlan(plan) ? 'success' : undefined" :prepend-icon="isProtectedPlan(plan) ? 'mdi-shield-check' : 'mdi-shield-outline'" :loading="protectBusyKey === plan.key" :style="`margin-left: auto; margin-right: 20px; flex-shrink: 0; height: 20px; min-height: 20px; font-size: 11px; padding: 0 8px; ${isProtectedPlan(plan) ? '' : 'color: var(--mpt-text-3); border-color: rgba(var(--v-theme-on-surface), 0.28)'}`" :title="isProtectedPlan(plan) ? '已归入洗版排除·洗版保护类，点击取消保护' : '点一下归入洗版排除·洗版保护类（同剧多季一并），全部列表显示、默认跳过'" @click.stop="toggleProtectPlan(plan)">洗版保护</v-btn></div>
@@ -138,7 +161,7 @@
                       <template v-if="plan.mp_plan && plan.mp_plan.covered_count > 0">
                         <!-- 2.4.48（老板 20:30）：摘要分行——第一行覆盖/资源数，第二行大小双口径+画质，括号口径合并简写；悬浮只补覆盖清单/未覆盖。 -->
                         <!-- 2.4.68（老板 02:42）：MP 列第一行点击跳 MP 搜索结果。 -->
-                        <div class="text-body-2"><span><a :href="mpResUrl(plan, (plan.mp_plan.resources || [])[0] || {})" target="_blank" rel="noopener noreferrer" title="点击跳 MP 搜索结果" style="color: inherit; text-decoration: none; cursor: pointer" @click.stop>{{ sideKindLabel(plan, plan.mp_plan, 'MP') }} · 覆盖 {{ plan.mp_plan.covered_count }} 集 · {{ plan.mp_plan.resource_count }} 个资源</a><v-tooltip activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 260px"><VNodes :nodes="planSideTipNodes(plan, plan.mp_plan, 'MP')" /></div></v-tooltip></span></div>
+                        <div class="text-body-2"><span><a :href="mpResUrl(plan, (plan.mp_plan.resources || [])[0] || {})" target="_blank" rel="noopener noreferrer" title="点击跳 MP 搜索结果" style="color: inherit; text-decoration: none; cursor: pointer" @click.stop>{{ sideKindLabel(plan, plan.mp_plan, 'MP') }} · {{ plan.kind === 'movie' ? '整部' : `覆盖 ${plan.mp_plan.covered_count} 集` }} · {{ plan.mp_plan.resource_count }} 个资源</a><v-tooltip activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 260px"><VNodes :nodes="planSideTipNodes(plan, plan.mp_plan, 'MP')" /></div></v-tooltip></span></div>
                         <div class="text-caption text-medium-emphasis">{{ sizeLineText(plan.mp_plan) }}{{ stripWebDl(plan.mp_plan.quality_summary) ? ` · ${stripWebDl(plan.mp_plan.quality_summary)}` : '' }}</div>
                         <button :style="expanded.has(plan.key + ':mp') ? 'background: transparent; border: none; color: var(--mpt-gold, #fbbf24); font-size: 12px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; padding: 0; margin-top: 2px; cursor: pointer' : 'background: transparent; border: none; color: var(--mpt-blue-sub); font-size: 12px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; padding: 0; margin-top: 2px; cursor: pointer'" @click.stop="toggleExpand(plan.key + ':mp')">{{ expanded.has(plan.key + ':mp') ? '收起明细' : '展开明细' }}</button>
                         <div v-if="expanded.has(plan.key + ':mp')" style="margin-top: 4px">
@@ -281,6 +304,7 @@ const visibleCount = ref(30)
 const protectedList = ref([])
 const protectBusyKey = ref('')
 const washFilter = ref('all')
+const quickFilter = ref('')
 const libFilter = ref('') // 2.4.72（老板 04:10）：按媒体库筛选，空=全部库
 const searchQuery = ref('') // 2.4.80（老板 07:04）：标题行中间搜索框，按剧名筛选
 const washExcludesData = ref(null)
@@ -522,7 +546,7 @@ function ttdSideUrl(plan) {
   // 不是分享链接——存量候选 share_url 全为空（洗版16/16、补全5/5），2.4.68 无链接不跳等于没生效。
   return ttdSearchUrl({ title: plan.title, tmdbId: plan.tmdb_id || '',
     isMovie: plan.kind === 'movie',
-    ttdBase: props.snapshot?.quick_config?.ttd_base || 'http://172.19.0.1:12366' })
+    ttdBase: props.snapshot?.quick_config?.ttd_base || '' })
 }
 // ---- 2.4.46 对照旧版候选表恢复悬浮（老板 18:36）：剧名/方案/资源明细都给悬浮，
 // 只挂目标元素本身。内容口径照旧版 mpTipNodes/ttdTipNodes（有啥写啥、空字段跳过）。
@@ -661,12 +685,12 @@ function planSideTipNodes(plan, side, label) {
   // 2.4.71（老板 03:54）：覆盖悬浮层级优化——标题/覆盖清单白色集数+共多少集/
   // 未覆盖橙黄/积分金色，与明细本次只补白色共多少集同口径。
   const rows = []
-  const row = (lab, value, color, count) => rows.push(h('div', { style: 'font-size: 12px; line-height: 1.8; white-space: normal; word-break: break-word' }, [
+  const row = (lab, value, color, count) => rows.push(h('div', { style: 'font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-word' }, [
     h('span', { style: 'color: rgba(255,255,255,0.55)' }, lab + '：'),
     h('span', { style: `color: ${color}; font-weight: 600` }, value),
     count ? h('span', { style: 'color: rgba(255,255,255,0.55)' }, `（共 ${count} 集）`) : null
   ]))
-  rows.push(h('div', { style: 'font-size: 12px; font-weight: 700; color: rgba(255,255,255,0.95); margin-bottom: 4px' },
+  rows.push(h('div', { style: 'font-size: 10px; font-weight: 700; color: rgba(255,255,255,0.95); margin-bottom: 4px' },
     `${label} 覆盖情况`))
   const covered = [...new Set((side.covered_eps || []).map(Number))]
   const uncovered = [...new Set((side.uncovered_eps || []).map(Number))]
@@ -681,7 +705,7 @@ function planSideTipNodes(plan, side, label) {
       Number(side.total_points) > 0 ? '#fbbf24' : 'rgba(255,255,255,0.95)')
   }
   if (rows.length === 1) {
-    rows.push(h('div', { style: 'font-size: 12px; line-height: 1.8; color: #34d399; font-weight: 600' },
+    rows.push(h('div', { style: 'font-size: 10px; line-height: 1.7; color: #34d399; font-weight: 600' },
       plan.kind === 'movie' ? '整部覆盖' : '全部覆盖，无未覆盖集'))
   }
   return rows
@@ -704,7 +728,7 @@ function ttdChoiceTip(plan) {
 }
 function tipNodes(lines) {
   return lines.map((it) => {
-    if (it.tone === 'title') return h('div', { style: 'font-size: 12px; font-weight: 600; color: rgba(255,255,255,0.95); margin-bottom: 6px; line-height: 1.4; white-space: normal; word-break: break-word' }, it.value)
+    if (it.tone === 'title') return h('div', { style: 'font-size: 10px; font-weight: 600; color: rgba(255,255,255,0.95); margin-bottom: 5px; line-height: 1.5; white-space: normal; word-break: break-word' }, it.value)
     if (it.tone === 'badges') return h('div', { style: 'font-size: 10px; color: rgba(255,255,255,0.85); margin-bottom: 6px; line-height: 1.5' }, it.value)
     const wrap = it.tone === 'wrap' || String(it.tone || '').startsWith('reason')
     const reasonColor = it.tone === 'reason-mp' ? '#c084fc' : it.tone === 'reason-ttd' ? '#60a5fa' : it.tone === 'reason' ? '#fbbf24' : ''
@@ -827,17 +851,70 @@ const libraryOptions = computed(() => {
   return [...counts.entries()].map(([name, count]) => ({ name, count }))
     .sort((a, b) => (order.get(a.name) ?? 999) - (order.get(b.name) ?? 999) || a.name.localeCompare(b.name, 'zh'))
 })
+function setQuickFilter(v) {
+  quickFilter.value = quickFilter.value === v ? '' : v
+  visibleCount.value = 30
+}
+function planHasFreeOption(p) {
+  const mpCov = Number(p?.mp_plan?.covered_count || 0) > 0
+  const ttdCov = Number(p?.ttd_plan?.covered_count || 0) > 0 && Number(p?.ttd_plan?.total_points || 0) === 0
+  return mpCov || ttdCov
+}
+function planNeedsPaidOnly(p) {
+  return !planHasFreeOption(p) && Number(p?.ttd_plan?.covered_count || 0) > 0 && Number(p?.ttd_plan?.total_points || 0) > 0
+}
+function planHasNoMatch(p) {
+  return Number(p?.mp_plan?.covered_count || 0) <= 0 && Number(p?.ttd_plan?.covered_count || 0) <= 0
+}
+function planIsRunningSub(p) {
+  const sh = showFor(p)
+  return !!sh && String(sh.state || '').toUpperCase() === 'R'
+}
+function planReasonAllText(p) {
+  const byCh = p?.wash_reasons_by_channel || {}
+  return [...(byCh.mp || []), ...(byCh.ttd || []), ...(p?.notes || [])].join(' ')
+}
+const gapfillFreeCount = computed(() => plans.value.filter(planHasFreeOption).length)
+const gapfillPaidCount = computed(() => plans.value.filter(planNeedsPaidOnly).length)
+const gapfillNoneCount = computed(() => plans.value.filter(planHasNoMatch).length)
+const runningSubCount = computed(() => plans.value.filter(planIsRunningSub).length)
+const washMagCounts = computed(() => {
+  let res = 0; let dv = 0; let sub = 0
+  for (const p of plans.value) {
+    const txt = planReasonAllText(p)
+    if (/分辨率|1080p→2160p|720p→|→4K|→2160p/i.test(txt)) res++
+    if (/动态范围|杜比视界|\bDV\b|HDR/i.test(txt)) dv++
+    if (/中字|字幕|特效|国语|国配/.test(txt)) sub++
+  }
+  return { res, dv, sub }
+})
+async function onPlanVerifyRefresh(plan) {
+  try {
+    const data = await api.post('/verify_refresh', { tmdb_id: plan?.tmdb_id || '' })
+    notice.value = { type: 'info', text: data?.message || `已为《${plan?.title || ''}》触发 CD2 + Emby 精准刷新验真` }
+  } catch (e) {
+    notice.value = { type: 'error', text: e instanceof Error ? e.message : '触发验真刷新失败' }
+  }
+}
 const filteredPlans = computed(() => {
   let list = baseFilteredPlans.value
+  if (quickFilter.value) {
+    if (quickFilter.value === 'free') list = list.filter(planHasFreeOption)
+    else if (quickFilter.value === 'paid') list = list.filter(planNeedsPaidOnly)
+    else if (quickFilter.value === 'none') list = list.filter(planHasNoMatch)
+    else if (quickFilter.value === 'running') list = list.filter(planIsRunningSub)
+    else if (quickFilter.value === 'up_res') list = list.filter((p) => /分辨率|1080p→2160p|720p→|→4K|→2160p/i.test(planReasonAllText(p)))
+    else if (quickFilter.value === 'up_dv') list = list.filter((p) => /动态范围|杜比视界|\bDV\b|HDR/i.test(planReasonAllText(p)))
+    else if (quickFilter.value === 'up_sub') list = list.filter((p) => /中字|字幕|特效|国语|国配/.test(planReasonAllText(p)))
+  }
   if (libFilter.value) list = list.filter((p) => planLibraries(p).includes(libFilter.value))
   const q = String(searchQuery.value || '').trim().toLowerCase()
   if (q) list = list.filter((p) => String(p.title || '').toLowerCase().includes(q))
   return list
 })
-// 2.4.87：筛选口径统一含搜索框——批量标签与执行范围同口径，
-// 搜了剧名执行只执行搜到的，不再误执行全部。
 const filterActive = computed(() =>
   (props.mode === 'wash' && washFilter.value !== 'all')
+  || !!quickFilter.value
   || !!libFilter.value
   || !!String(searchQuery.value || '').trim())
 const emptyText = computed(() => {

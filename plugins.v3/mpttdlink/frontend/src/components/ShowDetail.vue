@@ -5,6 +5,46 @@
      render 未使用，属编译产物死节点，还原时不引入。 -->
 <template>
   <div>
+    <!-- Phase 2C：当前版本与在途决策摘要条（有在途认领或验真告警时直出，提供一键再刷验真） -->
+    <v-card v-if="activeClaims.length || verifyWarnClaims.length" class="mb-4 plugin-card">
+      <v-card-text class="py-3">
+        <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-2">
+          <div class="d-flex align-center ga-2">
+            <v-icon size="18" :color="verifyWarnClaims.length ? 'warning' : 'info'">{{ verifyWarnClaims.length ? 'mdi-alert-circle-outline' : 'mdi-progress-clock' }}</v-icon>
+            <span class="text-subtitle-2 font-weight-bold">当前在途认领与 Emby 验真</span>
+            <v-chip size="x-small" variant="tonal" :color="verifyWarnClaims.length ? 'warning' : 'info'">
+              {{ verifyWarnClaims.length ? `验真告警 ${verifyWarnClaims.length} 项` : `在途 ${activeClaims.length} 项` }}
+            </v-chip>
+          </div>
+          <v-btn
+            size="x-small"
+            variant="outlined"
+            rounded="lg"
+            color="warning"
+            prepend-icon="mdi-refresh"
+            :loading="detailBusy.verify"
+            :disabled="detailBusy.verify"
+            @click="onVerifyRefresh"
+          >再刷 CD2 + Emby 验真</v-btn>
+        </div>
+        <div class="d-flex flex-column ga-1">
+          <div
+            v-for="cl in activeClaims.slice(0, 6)"
+            :key="cl.claim_id"
+            class="d-flex flex-wrap align-center ga-2 text-caption px-2 py-1 rounded"
+            style="background: var(--mpt-w-0024); border: 1px solid var(--mpt-w-006)"
+          >
+            <v-chip size="x-small" variant="flat" :color="cl.state === 'VERIFY_WARN' ? 'warning' : (cl.state === 'ORGANIZED' ? 'amber' : 'info')">
+              {{ claimStateZh(cl.state) }}
+            </v-chip>
+            <span class="font-weight-medium">{{ isMovie ? '电影' : `S${String(cl.season || displaySeason).padStart(2, '0')}E${String(cl.episode || 0).padStart(2, '0')}` }}</span>
+            <span v-if="cl.origin" style="color: var(--mpt-blue-2)">{{ cl.origin }}</span>
+            <span v-if="cl.decision_reason" class="text-medium-emphasis">· {{ cl.decision_reason }}</span>
+          </div>
+        </div>
+      </v-card-text>
+    </v-card>
+
     <v-card class="mb-4 plugin-card">
       <div class="detail-header-bar">
         <div class="d-flex flex-wrap align-center ga-2">
@@ -16,8 +56,10 @@
           <v-btn size="small" variant="outlined" rounded="lg" prepend-icon="mdi-cloud-search-outline" @click="gotoTtdSearch">TTD搜索</v-btn>
           <v-btn size="small" variant="outlined" rounded="lg" prepend-icon="mdi-magnify-plus-outline" :loading="detailBusy.search" :disabled="detailBusy.search" @click="onSearchMissing">补搜缺集</v-btn>
           <v-btn size="small" variant="outlined" rounded="lg" prepend-icon="mdi-check-all" :loading="detailBusy.confirm" :disabled="detailBusy.confirm" @click="onConfirm">确认回写</v-btn>
-          <!-- 洗版保护开关（2.4.92：详情页顶栏统一 size="small" 与同行按钮等高，浅色兼容变量；候选行 20px 小药丸不变）。 -->
+          <!-- 洗版保护开关 -->
           <v-btn size="small" rounded="lg" :variant="washProtected ? 'elevated' : 'outlined'" :color="washProtected ? 'success' : undefined" :style="washProtected ? '' : 'color: var(--mpt-text-3); border-color: var(--mpt-w-016)'" :prepend-icon="washProtected ? 'mdi-shield-check' : 'mdi-shield-outline'" :loading="detailBusy.protect" :disabled="detailBusy.protect" :title="washProtected ? '已归入洗版排除·洗版保护类，点击取消保护' : '点一下归入洗版排除·洗版保护类，全部列表显示、默认跳过'" @click="onToggleWashProtect">{{ washProtected ? '已洗版保护' : '洗版保护' }}</v-btn>
+          <!-- Phase 2C：详情页一键手动暂停/恢复订阅（严格走手动暂停语义，不与系统暂停打架） -->
+          <v-btn size="small" rounded="lg" :variant="isPausedState ? 'elevated' : 'outlined'" :color="isPausedState ? 'warning' : undefined" :prepend-icon="isPausedState ? 'mdi-play-circle-outline' : 'mdi-pause-circle-outline'" :loading="detailBusy.pause" :disabled="detailBusy.pause" :title="isPausedState ? '当前已暂停(S)，点击恢复为在追(R)' : '手动暂停订阅(S)：暂停后所有插件与自动补搜均停手，直到手动恢复'" @click="onTogglePause">{{ isPausedState ? '恢复订阅' : '暂停订阅' }}</v-btn>
           <v-btn size="small" variant="outlined" rounded="lg" color="success" prepend-icon="mdi-arrow-left" @click="onBack">返回首页</v-btn>
         </div>
       </div>
@@ -38,7 +80,8 @@
             <div class="d-flex flex-wrap align-center ga-2">
               <span style="font-size: 20px; font-weight: 700; color: var(--mpt-text-1)">《{{ title }}》</span>
               <v-chip size="small" variant="outlined">{{ isMovie ? '电影' : `第 ${displaySeason} 季` }}</v-chip>
-              <v-chip size="small" variant="outlined" :color="st === 'R' ? 'success' : undefined">{{ stateMap[st] || st || '—' }}</v-chip>
+              <v-chip size="small" variant="outlined" :color="isPausedState ? 'warning' : (effectiveState === 'R' ? 'success' : 'info')">{{ effectiveStateLabel }}</v-chip>
+              <v-chip v-if="isPausedState && pauseReasonText" size="small" variant="tonal" color="warning">{{ pauseReasonText }}</v-chip>
               <v-chip v-if="maxAired && latestAirD" size="small" variant="outlined" color="primary">最新集 E{{ maxAired }} · {{ latestAirD }}</v-chip>
               <v-chip v-else-if="latestAirD" size="small" variant="outlined">最新播出 {{ latestAirD }}</v-chip>
               <v-chip v-else-if="maxAired" size="small" variant="outlined">最新已播 E{{ maxAired }}（播出时间未知）</v-chip>
@@ -91,16 +134,56 @@
               </v-col>
               <v-col cols="6" sm="6" md="3">
                 <KpiBox
-                  label="转存 / 回写"
-                  :value="`${show.transferred_eps || 0} / ${show.confirmed_eps || 0}`"
-                  :sub="`最近检查 ${lastChk}`"
-                  accent="rgb(var(--v-theme-success))"
+                  label="在途与履约"
+                  :value="activeClaims.length ? `在途 ${activeClaims.length}` : `${show.transferred_eps || 0} / ${show.confirmed_eps || 0}`"
+                  :sub="verifyWarnClaims.length ? `验真告警 ${verifyWarnClaims.length} · 最近 ${lastChk}` : `转存 ${show.transferred_eps || 0} / 回写 ${show.confirmed_eps || 0}`"
+                  :accent="verifyWarnClaims.length ? 'rgb(var(--v-theme-warning))' : (activeClaims.length ? 'rgb(var(--v-theme-info))' : 'rgb(var(--v-theme-success))')"
                   :pct="wbPct"
                 />
               </v-col>
             </v-row>
           </v-col>
         </v-row>
+      </v-card-text>
+    </v-card>
+
+    <!-- Phase 2C：当前版本与在途决策摘要条（有在途认领或验真告警时直出，提供一键再刷验真） -->
+    <v-card v-if="activeClaims.length || verifyWarnClaims.length" class="mb-4 plugin-card">
+      <v-card-text class="py-3">
+        <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-2">
+          <div class="d-flex align-center ga-2">
+            <v-icon size="18" :color="verifyWarnClaims.length ? 'warning' : 'info'">{{ verifyWarnClaims.length ? 'mdi-alert-circle-outline' : 'mdi-progress-clock' }}</v-icon>
+            <span class="text-subtitle-2 font-weight-bold">当前在途认领与 Emby 验真</span>
+            <v-chip size="x-small" variant="tonal" :color="verifyWarnClaims.length ? 'warning' : 'info'">
+              {{ verifyWarnClaims.length ? `验真告警 ${verifyWarnClaims.length} 项` : `在途 ${activeClaims.length} 项` }}
+            </v-chip>
+          </div>
+          <v-btn
+            size="x-small"
+            variant="outlined"
+            rounded="lg"
+            color="warning"
+            prepend-icon="mdi-refresh"
+            :loading="detailBusy.verify"
+            :disabled="detailBusy.verify"
+            @click="onVerifyRefresh"
+          >再刷 CD2 + Emby 验真</v-btn>
+        </div>
+        <div class="d-flex flex-column ga-1">
+          <div
+            v-for="cl in activeClaims.slice(0, 6)"
+            :key="cl.claim_id"
+            class="d-flex flex-wrap align-center ga-2 text-caption px-2 py-1 rounded"
+            style="background: var(--mpt-w-0024); border: 1px solid var(--mpt-w-006)"
+          >
+            <v-chip size="x-small" variant="flat" :color="cl.state === 'VERIFY_WARN' ? 'warning' : (cl.state === 'ORGANIZED' ? 'amber' : 'info')">
+              {{ claimStateZh(cl.state) }}
+            </v-chip>
+            <span class="font-weight-medium">{{ isMovie ? '电影' : `S${String(cl.season || displaySeason).padStart(2, '0')}E${String(cl.episode || 0).padStart(2, '0')}` }}</span>
+            <span v-if="cl.origin" style="color: var(--mpt-blue-2)">{{ cl.origin }}</span>
+            <span v-if="cl.decision_reason" class="text-medium-emphasis">· {{ cl.decision_reason }}</span>
+          </div>
+        </div>
       </v-card-text>
     </v-card>
 
@@ -140,7 +223,9 @@
           </div>
         </div>
         <div v-if="!isMovie" class="d-flex flex-wrap align-center ga-4 mb-2 text-caption text-medium-emphasis">
-          <span v-if="missN > 0"><span style="display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: rgba(217, 119, 6, 0.22); border: 1px solid rgba(245, 158, 11, 0.78); margin-right: 4px; vertical-align: middle"></span>缺集</span>
+          <span v-if="missN > 0"><span style="display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: rgba(217, 119, 6, 0.22); border: 1px solid rgba(245, 158, 11, 0.78); margin-right: 4px; vertical-align: middle"></span>已播缺集</span>
+          <span v-if="inFlightEpSet.size > 0"><span style="display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: rgba(59, 130, 246, 0.22); border: 1px solid rgba(96, 165, 250, 0.78); margin-right: 4px; vertical-align: middle"></span>在途下载/转存</span>
+          <span v-if="warnEpSet.size > 0"><span style="display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: rgba(245, 158, 11, 0.28); border: 1px solid rgba(251, 191, 36, 0.9); margin-right: 4px; vertical-align: middle"></span>待验真/告警</span>
           <span v-if="haveN > 0"><span style="display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.55); margin-right: 4px; vertical-align: middle"></span>已入库</span>
           <span v-if="unairedN > 0"><span style="display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: rgba(128, 128, 128, 0.06); border: 1px dashed rgba(128, 128, 128, 0.35); margin-right: 4px; vertical-align: middle"></span>未播</span>
         </div>
@@ -199,7 +284,7 @@
                 <td class="text-center text-no-wrap" style="width: 11%; padding: 0 8px">{{ fmtRecTime(r.at_raw, String(r.at || '')) }}</td>
                 <td class="text-center text-no-wrap font-weight-medium" style="width: 14%; padding: 0 8px">
                   <!-- 2.5.18（哥哥定）：来源仍写 115/分享整理，悬停来源字体显示最初来源与时间 -->
-                  <span><span :style="{ color: r._srcColors.catColor }">{{ r._srcParts.cat }}</span><span v-if="r._srcParts.sub" :style="{ color: r._srcColors.subColor, fontWeight: String(r._srcParts.sub || '').includes('Re0') ? '600' : '400' }">/{{ r._srcParts.sub }}</span><v-tooltip v-if="r._originTip" activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; font-size: 13px; line-height: 1.7; white-space: pre-line">{{ r._originTip }}</div></v-tooltip></span>
+                  <span><span :style="{ color: r._srcColors.catColor }">{{ r._srcParts.cat }}</span><span v-if="r._srcParts.sub" :style="{ color: r._srcColors.subColor, fontWeight: String(r._srcParts.sub || '').includes('Re0') ? '600' : '400' }">/{{ r._srcParts.sub }}</span><v-tooltip v-if="r._originTip" activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 240px; font-size: 10px; line-height: 1.7; white-space: pre-line">{{ r._originTip }}</div></v-tooltip></span>
                 </td>
                 <td class="text-center text-no-wrap" style="width: 23%; padding: 0 8px">
                   <!-- 2.4.25：与 RecordsCard 统一——格子画质过滤 WEB-DL（_qual），悬浮窗画质完整含 WEB-DL（_qualTip）；activator 只挂文字 span（2.4.22 同款）。2.4.26（U-S2）：原生 title 气泡已删。 -->
@@ -221,9 +306,21 @@
                 </td>
                 <!-- 2.4.46（用户 2026-12-12 18:13 定）：已入库理由不直写，滑到「已入库」状态文字悬浮显示，
                      悬浮只挂状态文字 span；其余状态 error_msg 悬浮与原因直写保持现状。 -->
-                <td :class="['text-center text-no-wrap', r.status_dim ? 'font-weight-medium' : (r._statusStyle[1] ? 'font-weight-bold' : 'font-weight-medium')]" :style="{ width: '11%', padding: '0 8px', color: r.status_dim ? 'var(--mpt-text-3)' : r._statusStyle[0] }"><span>{{ r._statusText }}<v-tooltip v-if="r._statusText === '已入库' ? (r.reason || r.error_msg) : r.error_msg" activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 240px; font-size: 13px; line-height: 1.7; white-space: normal; word-break: break-word">{{ r._statusText === '已入库' ? String(r.reason || r.error_msg || '') : r.error_msg }}</div></v-tooltip></span></td>
+                <td :class="['text-center text-no-wrap', r.status_dim ? 'font-weight-medium' : (r._statusStyle[1] ? 'font-weight-bold' : 'font-weight-medium')]" :style="{ width: '11%', padding: '0 8px', color: r.status_dim ? 'var(--mpt-text-3)' : r._statusStyle[0] }">
+                  <span>
+                    {{ r._statusText }}
+                    <v-tooltip activator="parent" location="top" :max-width="480">
+                      <div style="padding: 4px 2px; min-width: 240px">
+                        <div v-for="row in recTimeTip(r)" :key="row.label" style="display: flex; gap: 8px; font-size: 10px; line-height: 1.7">
+                          <span style="color: var(--mpt-text-3); flex-shrink: 0">{{ row.label }}</span>
+                          <span :style="row.tone === 'warn' ? 'color: var(--mpt-orange);' : 'color: var(--mpt-text-1);'">{{ row.value }}</span>
+                        </div>
+                      </div>
+                    </v-tooltip>
+                  </span>
+                </td>
                 <td class="text-center text-medium-emphasis rec-reason-td" style="width: calc(26% - 40px); padding: 0 8px; white-space: pre-line">
-                  <span><span v-if="r.warn" :style="{ color: 'var(--mpt-gold)', fontWeight: '600' }">{{ r.warn }}</span><template v-if="r._statusText !== '已入库'"><span v-if="r.warn && (r.reason || r.error_msg)"> · </span><span class="rec-reason-short">{{ shortReason(String(r.reason || r.error_msg || '')) }}</span><span class="rec-reason-full">{{ String(r.reason || r.error_msg || '') }}</span></template><v-tooltip v-if="r._statusText !== '已入库' && r._reasonFull" activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 240px; font-size: 13px; line-height: 1.7; white-space: normal; word-break: break-word">{{ r._reasonFull }}</div></v-tooltip></span>
+                  <span><span v-if="r.warn" :style="{ color: 'var(--mpt-gold)', fontWeight: '600' }">{{ r.warn }}</span><template v-if="!String(r._statusText || '').startsWith('已入库')"><span v-if="r.warn && (r.reason || r.error_msg)"> · </span><span class="rec-reason-short">{{ shortReason(String(r.reason || r.error_msg || '')) }}</span><span class="rec-reason-full">{{ String(r.reason || r.error_msg || '') }}</span></template><v-tooltip v-if="!String(r._statusText || '').startsWith('已入库') && r._reasonFull" activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 240px; font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-word">{{ r._reasonFull }}</div></v-tooltip></span>
                 </td>
               </tr>
             </tbody>
@@ -246,7 +343,7 @@ import {
   fmtEpRanges, countEps, shortEps, shortReason,
   parseRecTime, movieSets, qualAndTip, sourceColors,
   latestAirDate, nextAirDate, normStatusText, statusBadgeStyle,
-  splitSource, normRecEps, fmtRecTime,
+  splitSource, normRecEps, fmtRecTime, recTimeTip,
   mpSearchUrl, ttdSearchUrl, rewriteInnerHost, normalizeRecord, originTip, posterStateMap, posterTopBadge
 } from '../utils/helpers.js'
 
@@ -447,6 +544,12 @@ const epEnd = computed(() => {
 // 2.4.14：分段进度条分母——本季总数与三段之和取大，防止三段之和偶超总数时溢出条外。
 const epBarTotal = computed(() => Math.max(epEnd.value, haveN.value + missN.value + unairedN.value))
 function epStateOf(epNo) {
+  if (warnEpSet.value.has(epNo)) {
+    return { code: 'warn', bg: 'rgba(245, 158, 11, 0.26)', bd: '1px solid rgba(251, 191, 36, 0.92)', fg: '#fbbf24', lbl: '待 Emby 验真 / 告警' }
+  }
+  if (inFlightEpSet.value.has(epNo)) {
+    return { code: 'inflight', bg: 'rgba(59, 130, 246, 0.22)', bd: '1px solid rgba(96, 165, 250, 0.80)', fg: '#60a5fa', lbl: '在途下载 / 转存中' }
+  }
   if (missSet.value.has(epNo)) {
     const lbl = pendingEmbySet.value.has(epNo) ? '已播缺集（待 Emby 入库）' : '已播缺集'
     return { code: 'miss', bg: 'rgba(217, 119, 6, 0.22)', bd: '1px solid rgba(245, 158, 11, 0.78)', fg: 'var(--mpt-gold)', lbl }
@@ -563,7 +666,7 @@ const recs = computed(() => {
     nr._originTip = originTip(nr)
     nr._qual = showQual(nr)
     nr._qualTip = showQualTip(nr)
-    nr._statusText = normStatusText(nr.status)
+    nr._statusText = normStatusText(nr.status, nr)
     nr._statusStyle = statusBadgeStyle(nr._statusText, !!nr.is_failed)
     nr._reasonFull = nr.warn
       ? (nr.warn + ((nr.reason || nr.error_msg) ? ' · ' + String(nr.reason || nr.error_msg) : ''))
@@ -577,7 +680,84 @@ function recKey(r) {
 // 2.4.38：画质格/悬浮窗统一走 helpers qualAndTip（与 RecordsCard 同口径）。
 function showQual(r) { return qualAndTip(r).qual }
 function showQualTip(r) { return qualAndTip(r).tip }
-const detailBusy = ref({ search: false, confirm: false, protect: false })
+const detailBusy = ref({ search: false, confirm: false, protect: false, pause: false, verify: false })
+// Phase 2C：详情页一键手动暂停/恢复订阅 + 实时在途认领与验真状态
+const pauseStateOverride = ref(null)
+watch(sid, () => { pauseStateOverride.value = null })
+const effectiveState = computed(() => pauseStateOverride.value !== null ? pauseStateOverride.value : st.value)
+const isPausedState = computed(() => effectiveState.value === 'S')
+const manualPausedMap = computed(() => (props.snapshot && props.snapshot.manual_paused_sids) || {})
+const manualPauseInfo = computed(() => manualPausedMap.value[String(sid.value)] || null)
+const effectiveStateLabel = computed(() => {
+  if (effectiveState.value === 'S') return manualPauseInfo.value ? '手动暂停(S)' : '系统暂停(S)'
+  return stateMap[effectiveState.value] || effectiveState.value || '—'
+})
+const pauseReasonText = computed(() => {
+  if (manualPauseInfo.value && manualPauseInfo.value.reason) return `${manualPauseInfo.value.reason}${manualPauseInfo.value.at ? ' · ' + manualPauseInfo.value.at : ''}`
+  if (nextEp.value && nextAirD.value) return `待播暂停 · 预计 ${nextAirD.value} 恢复`
+  return ''
+})
+const activeClaims = computed(() => {
+  const bySid = props.snapshot?.v2_summary?.by_sid || {}
+  const list = bySid[String(sid.value)] || []
+  return Array.isArray(list) ? list : []
+})
+const verifyWarnClaims = computed(() => activeClaims.value.filter((c) => c.state === 'VERIFY_WARN'))
+const inFlightEpSet = computed(() => {
+  const s = new Set()
+  for (const cl of activeClaims.value) {
+    if (['CLAIMED', 'SUBMITTED'].includes(String(cl.state || '')) && Number(cl.season || displaySeason.value) === Number(displaySeason.value)) {
+      const ep = Number(cl.episode || 0)
+      if (ep > 0) s.add(ep)
+    }
+  }
+  return s
+})
+const warnEpSet = computed(() => {
+  const s = new Set()
+  for (const cl of activeClaims.value) {
+    if (['ORGANIZED', 'VERIFY_WARN'].includes(String(cl.state || '')) && Number(cl.season || displaySeason.value) === Number(displaySeason.value)) {
+      const ep = Number(cl.episode || 0)
+      if (ep > 0) s.add(ep)
+    }
+  }
+  return s
+})
+function claimStateZh(state) {
+  return ({
+    CLAIMED: '已认领待提交',
+    SUBMITTED: '下载/转存中',
+    ORGANIZED: '已整理待验真',
+    VERIFY_WARN: 'Emby 验真告警',
+    VERIFIED_IN_EMBY: '已验真入库'
+  })[String(state || '')] || String(state || '')
+}
+async function onTogglePause() {
+  const targetPaused = !isPausedState.value
+  detailBusy.value.pause = true
+  try {
+    const data = await props.api.post('/subscribe_pause', { sid: sid.value, paused: targetPaused })
+    pauseStateOverride.value = targetPaused ? 'S' : 'R'
+    props.onNotice?.(data?.message || (targetPaused ? `已手动暂停《${title.value}》(S)` : `已恢复《${title.value}》为在追(R)`), true)
+    if (typeof props.onRefresh === 'function') props.onRefresh()
+  } catch (e) {
+    props.onNotice?.(e instanceof Error ? e.message : '切换暂停状态失败', false)
+  } finally {
+    detailBusy.value.pause = false
+  }
+}
+async function onVerifyRefresh() {
+  detailBusy.value.verify = true
+  try {
+    const firstWarn = verifyWarnClaims.value[0] || activeClaims.value[0] || {}
+    const data = await props.api.post('/verify_refresh', { claim_id: firstWarn.claim_id || '' })
+    props.onNotice?.(data?.message || '已触发 CD2 + Emby 精准刷新验真', true)
+  } catch (e) {
+    props.onNotice?.(e instanceof Error ? e.message : '触发验真刷新失败', false)
+  } finally {
+    detailBusy.value.verify = false
+  }
+}
 // 洗版保护状态：快照 wash_protected（后端现读下发）为准，切换后本地乐观覆盖，
 // 切剧重置。匹配口径同后端：tmdb_id+类型主键，无 tmdb 退标题+年份+类型。
 const washProtectOverride = ref(null)

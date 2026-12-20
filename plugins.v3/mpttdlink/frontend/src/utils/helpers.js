@@ -135,21 +135,188 @@ function parseRecTime(s) {
   }
   return Number.isNaN(ms) ? null : ms / 1e3;
 }
+function parseEpsIntoMap(epsStr, epsBySeason) {
+  const s = String(epsStr ?? "").trim();
+  if (!s) return false;
+  const segments = s.split(/[;；]/);
+  let matchedAny = false;
+  let curSeason = null;
+  for (const rawSeg of segments) {
+    const seg = rawSeg.trim();
+    if (!seg) continue;
+    const sm = seg.match(/^S(\d{1,2})\s*(.*)$/i);
+    let body = seg;
+    if (sm) {
+      curSeason = Number(sm[1]);
+      body = sm[2].trim();
+    }
+    if (curSeason === null || !body) continue;
+    // 支持 E1-E58、E143、E167、E170 等顿号/逗号分隔列表
+    const tokens = body.split(/[、,，\s]+/).filter(Boolean);
+    for (const tk of tokens) {
+      const em = tk.match(/^E(\d{1,4})(?:-E?(\d{1,4}))?$/i);
+      if (!em) continue;
+      const a = Number(em[1]);
+      const b = em[2] ? Number(em[2]) : a;
+      if (b < a || b - a > 2000) continue;
+      const arr = epsBySeason[curSeason] = epsBySeason[curSeason] || [];
+      for (let e = a; e <= b; e++) arr.push(e);
+      matchedAny = true;
+    }
+  }
+  return matchedAny;
+}
+function isOrgPackMergeable(it) {
+  if (!it || it.is_failed) return false;
+  const st = String(it.status ?? "").trim();
+  return ["已入库", "最新入库", "已洗版", "洗版入库", "已整理"].includes(st);
+}
 function groupPackRecords(items) {
+  const clean = (items || []).filter((it) => it && typeof it === "object");
+  // Pass 1（第 2 项）：把「转存待整理 / 已转存」与同剧后续整理结果联动
+  const orgByTitle = new Map();
+  for (const it of clean) {
+    const t = String(it.title ?? "").trim();
+    if (!t) continue;
+    const st = String(it.status ?? "").trim();
+    const isOrgDone = isOrgPackMergeable(it);
+    const isOrgFail = Boolean(it.is_failed) && (st.includes("整理") || st.includes("失败"));
+    if (isOrgDone || isOrgFail) {
+      if (!orgByTitle.has(t)) orgByTitle.set(t, []);
+      orgByTitle.get(t).push(it);
+    }
+  }
+  const nowSec = Date.now() / 1e3;
+  const absorbedTransferAtByKey = new Map();
+  const afterCorrelate = [];
+  for (const it of clean) {
+    const st = String(it.status ?? "").trim();
+    const isPendingTransfer = (st === "已转存" || st === "转存待整理") && !it.is_failed && !String(it.organize_at || "").trim();
+    if (!isPendingTransfer) {
+      afterCorrelate.push(it);
+      continue;
+    }
+    const t = String(it.title ?? "").trim();
+    const tTs = parseRecTime(it.transfer_at ?? it.at_raw ?? it.at);
+    const cands = orgByTitle.get(t) || [];
+    const matchedDone = [];
+    const matchedFail = [];
+    for (const c of cands) {
+      const cTs = parseRecTime(c.organize_at ?? c.at_raw ?? c.at);
+      if (tTs !== null && cTs !== null && cTs >= tTs - 60 && cTs <= tTs + 4 * 3600) {
+        if (c.is_failed) matchedFail.push(c);
+        else matchedDone.push(c);
+      }
+    }
+    if (matchedDone.length) {
+      const sameSrcDone = matchedDone.find((c) => String(c.source || "") === String(it.source || ""));
+      if (sameSrcDone) {
+        // 同渠道已有后续整理卡片，吸收该「转存待整理」并把转存时间透传给整理包
+        const tk = `${t}||${String(it.source || "")}`;
+        const prev = absorbedTransferAtByKey.get(tk);
+        const rawT = String(it.transfer_at || it.at_raw || it.at || "");
+        if (!prev || (tTs !== null && prev.ts !== null && tTs < prev.ts)) {
+          absorbedTransferAtByKey.set(tk, { raw: rawT, ts: tTs });
+        }
+        continue;
+      }
+      // 整理记录在另一渠道（如 115/网盘整理/分享整理）：升级为整理记录的最终状态并继承缺失的集数/画质/体积/Emby 信息
+      const latestOrg = matchedDone[0];
+      const origEps = String(it.eps || "").trim();
+      const inheritEps = (!origEps || origEps === "—" || origEps === "整包") && latestOrg.eps ? latestOrg.eps : it.eps;
+      const orgSt = String(latestOrg.status || "已入库").trim();
+      const isWashFinal = ["已洗版", "洗版入库"].includes(orgSt);
+      afterCorrelate.push({
+        ...it,
+        eps: inheritEps,
+        kind: it.kind || latestOrg.kind,
+        resolution: it.resolution || latestOrg.resolution || "",
+        quality: it.quality || latestOrg.quality || "",
+        size: it.size || latestOrg.size || "",
+        torrent_name: it.torrent_name || latestOrg.torrent_name || "",
+        storage_stage: latestOrg.storage_stage || it.storage_stage || "",
+        emby_at: it.emby_at || latestOrg.emby_at || "",
+        emby_preexisting: Boolean(it.emby_preexisting || latestOrg.emby_preexisting),
+        status: isWashFinal ? "已洗版" : "已入库",
+        organize_at: String(latestOrg.organize_at || latestOrg.at_raw || latestOrg.at || ""),
+        reason: isWashFinal ? String(latestOrg.reason || it.reason || "") : String(latestOrg.reason || "")
+      });
+      continue;
+    }
+    if (matchedFail.length) {
+      const f = matchedFail[0];
+      const fMsg = String(f.error_msg || f.reason || "整理异常").trim();
+      afterCorrelate.push({
+        ...it,
+        status: "整理异常",
+        is_failed: true,
+        error_msg: fMsg,
+        reason: fMsg
+      });
+      continue;
+    }
+    // 未匹配到整理日志但 Emby 已确认在库：直接升级为最终状态「已入库」
+    if (String(it.emby_at || "").trim() || it.emby_preexisting) {
+      afterCorrelate.push({
+        ...it,
+        status: "已入库"
+      });
+      continue;
+    }
+    if (tTs !== null && nowSec - tTs > 1800 && nowSec - tTs < 48 * 3600) {
+      afterCorrelate.push({
+        ...it,
+        status: "整理超时",
+        warn: String(it.warn || "").trim() || "转存超 30 分钟未整理"
+      });
+      continue;
+    }
+    if (tTs !== null && nowSec - tTs >= 48 * 3600) {
+      afterCorrelate.push({
+        ...it,
+        _historical_transfer: true
+      });
+      continue;
+    }
+    afterCorrelate.push(it);
+  }
+
+  // Pass 2（第 4 项方案 A）：同剧名 + 同渠道 + 同分辨率 + 5 分钟批次窗内的入库/洗版记录合为 1 张包卡片
   const grouped = [];
-  for (const it of items) {
-    if (!it || typeof it !== "object") continue;
-    const key = [
+  const packBuckets = new Map();
+  for (const it of afterCorrelate) {
+    const ts = parseRecTime(it.at_raw ?? it.at);
+    if (isOrgPackMergeable(it)) {
+      const pKey = `${String(it.title ?? "")}||${String(it.source ?? "")}||${String(it.resolution ?? "")}`;
+      const list = packBuckets.get(pKey) || [];
+      const hit = list.find((g) => {
+        if (ts === null || g.ts === null) return String(it.at ?? "") === String(g.items[0].at ?? "");
+        return Math.abs(ts - g.minTs) <= 300 || Math.abs(ts - g.maxTs) <= 300;
+      });
+      if (hit) {
+        hit.items.push(it);
+        if (ts !== null) {
+          hit.minTs = hit.minTs === null ? ts : Math.min(hit.minTs, ts);
+          hit.maxTs = hit.maxTs === null ? ts : Math.max(hit.maxTs, ts);
+        }
+        continue;
+      }
+      const ng = { isPack: true, key: pKey, items: [it], ts, minTs: ts, maxTs: ts };
+      grouped.push(ng);
+      list.push(ng);
+      packBuckets.set(pKey, list);
+      continue;
+    }
+    const key = JSON.stringify([
       String(it.title ?? ""),
       String(it.source ?? ""),
       String(it.status ?? ""),
       String(it.reason ?? ""),
       String(it.resolution ?? ""),
       String(it.quality ?? "")
-    ];
-    const ts = parseRecTime(it.at_raw ?? it.at);
+    ]);
     const last = grouped[grouped.length - 1];
-    if (last && JSON.stringify(last.key) === JSON.stringify(key)) {
+    if (last && !last.isPack && last.key === key) {
       const prevTs = last.ts;
       const prevAt = String(last.items[last.items.length - 1].at ?? "");
       if (ts === null || prevTs === null) {
@@ -163,44 +330,82 @@ function groupPackRecords(items) {
         last.ts = ts;
         continue;
       }
-      grouped.push({ key, items: [it], ts });
-    } else {
-      grouped.push({ key, items: [it], ts });
     }
+    grouped.push({ isPack: false, key, items: [it], ts, minTs: ts, maxTs: ts });
   }
+
   const out = [];
   for (const g of grouped) {
     if (g.items.length === 1) {
-      out.push(g.items[0]);
+      const single = { ...g.items[0] };
+      const tk = `${String(single.title ?? "").trim()}||${String(single.source ?? "")}`;
+      const absT = absorbedTransferAtByKey.get(tk);
+      if (absT && !String(single.transfer_at || "").trim()) single.transfer_at = absT.raw;
+      out.push(single);
       continue;
     }
-    const base = { ...g.items[0] };
+    // 优先选一条非洗版或最新记录作 base；若混合入库+洗版，以「已入库」为主状态并附「含洗版 N 集」
+    const inItems = g.items.filter((it) => !["已洗版", "洗版入库"].includes(String(it.status ?? "").trim()));
+    const washItems = g.items.filter((it) => ["已洗版", "洗版入库"].includes(String(it.status ?? "").trim()));
+    const base = { ...(inItems[0] || g.items[0]) };
     const epsBySeason = {};
-    let ok = true;
+    let parsedAny = false;
     for (const it of g.items) {
-      const m = String(it.eps ?? "").trim().match(/^S(\d{1,2})E(\d{1,4})(?:-E(\d{1,4}))?$/i);
-      if (!m) {
-        ok = false;
-        break;
-      }
-      const s = Number(m[1]);
-      const a = Number(m[2]);
-      const b = m[3] ? Number(m[3]) : a;
-      const arr = epsBySeason[s] = epsBySeason[s] || [];
-      for (let e = a; e <= b; e++) arr.push(e);
+      if (parseEpsIntoMap(it.eps, epsBySeason)) parsedAny = true;
     }
-    if (ok && Object.keys(epsBySeason).length) {
+    if (parsedAny && Object.keys(epsBySeason).length) {
       base.eps = fmtEpisodeList(epsBySeason);
     } else if (new Set(g.items.map((it) => String(it.eps ?? ""))).size === 1) {
       base.eps = String(g.items[0].eps ?? "");
     } else {
-      base.eps = g.items.map((it) => String(it.eps ?? "")).join("、");
+      base.eps = [...new Set(g.items.map((it) => String(it.eps ?? "")).filter(Boolean))].join("、");
     }
     base.group_n = g.items.length;
-    // 2.4.40：分组代表行悬浮用本组自己的文件名/资源名；首条为空时取组内
-    // 第一个非空值，绝不借用其他剧的记录。
-    if (!String(base.torrent_name || '').trim()) {
-      const named = g.items.find((it) => String(it.torrent_name || '').trim());
+    // 混合入库+洗版 / 多洗版原因：生成结构化明细供悬浮窗展示
+    if (g.isPack && (washItems.length > 0 || inItems.length > 1)) {
+      const inMap = {};
+      const washMap = {};
+      for (const it of inItems) parseEpsIntoMap(it.eps, inMap);
+      for (const it of washItems) parseEpsIntoMap(it.eps, washMap);
+      const inN = Object.values(inMap).reduce((a, b) => a + new Set(b).size, 0) || inItems.length;
+      const washN = Object.values(washMap).reduce((a, b) => a + new Set(b).size, 0) || washItems.length;
+      const washReasons = [...new Set(washItems.map((it) => String(it.reason || "").trim()
+        .replace(/^(?:洗版覆盖|洗版成功|洗版入库)[：:]\s*/g, "")
+        .replace(/文件大小优先\([^)]*新文件更大[^)]*\)/g, "文件大小 新文件更大")
+        .trim()).filter(Boolean))];
+      const washEpsTxt = fmtEpisodeList(washMap);
+      const breakdown = [];
+      if (inItems.length) breakdown.push({ label: "新入库", value: `共 ${inN} 集` });
+      if (washItems.length) {
+        const epPart = washEpsTxt ? `${washEpsTxt}（共 ${washN} 集` : `共 ${washN} 集（`;
+        const reasonPart = washReasons.length ? `${washEpsTxt ? "；" : ""}${washReasons.slice(0, 2).join("；")}` : "";
+        const val = washEpsTxt
+          ? `${epPart}${reasonPart}）`
+          : (reasonPart ? `共 ${washN} 集（${washReasons.slice(0, 2).join("；")}）` : `共 ${washN} 集`);
+        breakdown.push({ label: "洗版覆盖", value: val });
+      }
+      if (breakdown.length) base.pack_breakdown = breakdown;
+      if (inItems.length && washItems.length) {
+        base.status = inItems[0].status || "已入库";
+        base.pack_note = `含洗版 ${washN} 集`;
+      } else if (!inItems.length && washItems.length > 1 && washReasons.length > 1) {
+        base.reason = washReasons.slice(0, 2).join("；");
+      }
+    }
+    // 继承组内已确认的 Emby 入库状态（避免合并包误显示「待入库」）
+    if (!base.emby_at) {
+      const withEmby = g.items.find((it) => String(it.emby_at || "").trim());
+      if (withEmby) base.emby_at = withEmby.emby_at;
+    }
+    if (!base.emby_preexisting && g.items.some((it) => it.emby_preexisting)) {
+      base.emby_preexisting = true;
+    }
+    // 保留最新的整理时间与最早的转存时间
+    const tk = `${String(base.title ?? "").trim()}||${String(base.source ?? "")}`;
+    const absT = absorbedTransferAtByKey.get(tk);
+    if (absT && !String(base.transfer_at || "").trim()) base.transfer_at = absT.raw;
+    if (!String(base.torrent_name || "").trim()) {
+      const named = g.items.find((it) => String(it.torrent_name || "").trim());
       if (named) base.torrent_name = String(named.torrent_name).trim();
     }
     out.push(base);
@@ -258,11 +463,15 @@ function cstDateOffset(daysOffset = 0) {
   return CST_DATE_FMT.format(new Date(Date.now() + daysOffset * 864e5));
 }
 function isRecFailedCommon(r, stText) {
-  // 2.4.42：下载失败（中途主动删除，多为不想要的）不算失败——不进失败
-  // 计数、不标红、不被顶到最新记录（用户 2026-12-12 15:51 定）。
-  if (String(stText || "").trim() === "下载失败") return false;
+  // Phase 2C 定稿：主动删除、下载失败（中途主动删种）、超时切源均不算红色系统失败，
+  // 不计入顶部失败数字、不标红告警。
+  const st = String(stText || "").trim();
+  const rs = String((r && r.reason) || "").trim();
+  if (st === "下载失败" || st === "主动删除" || st === "超时切源" || rs.includes("主动删除") || rs.includes("超时切源")) {
+    return false;
+  }
   if (r && r.is_failed) return true;
-  return ["失败", "异常", "错误"].some((k) => String(stText || "").includes(k));
+  return ["失败", "异常", "错误", "告警"].some((k) => st.includes(k));
 }
 // 从种子标题/备注提取画质标记（2.4.36，用户定稿）：高码类标记（HQ / 高码率 / 高码 /
 // EDR / 60fps / HFR / 高帧率，2.4.37 与 MP 规则 HQ 六种标记对齐）任意一个出现，
@@ -308,8 +517,14 @@ function bitrateTags(r) {
   return out;
 }
 function qualityWithTags(r) {
-  const q = [r.resolution, r.quality].filter(Boolean).join(" ").trim();
+  let q = [r.resolution, r.quality].filter(Boolean).join(" ").trim();
+  // Phase 2C 定稿：杜比视界绝不同时堆叠 HDR10+/HDR10/HDR 标签（如 "HDR10+ · 杜比视界" → "杜比视界"）。
+  const hasDv = /(dovi|dolby[ .]?vision|杜比视界|\bDV\b)/i.test(q) || bitrateTags(r).some((t) => t.startsWith("杜比视界"));
+  if (hasDv && q) {
+    q = q.replace(/\bHDR(?:10\+?|[\s-]?Vivid)?\b/gi, "").replace(/\s*·\s*·\s*/g, " · ").replace(/^\s*·\s*|\s*·\s*$/g, "").replace(/\s{2,}/g, " ").trim();
+  }
   const tags = bitrateTags(r).filter((tag) => {
+    if (hasDv && /^HDR/i.test(tag)) return false;
     if (!q) return true;
     if (q.toLowerCase().includes(tag.toLowerCase())) return false;
     // quality 已带 DV/HDR10+ 等等价标签时不重复拼动态范围。
@@ -418,28 +633,56 @@ function nextAirDate(b) {
   }
   return [nxtEp, nxtD];
 }
-function normStatusText(statusText) {
+function inferStageFromRec(rec) {
+  if (!rec || typeof rec !== "object") return "";
+  const explicit = String(rec.storage_stage || "").trim();
+  if (explicit) return explicit;
+  const src = `${rec.source || ""} ${rec.source_cat || ""} ${rec.source_sub || ""}`;
+  if (src.includes("分享整理") || /strm/i.test(src)) return "SHARE_STRM";
+  if (rec.channel === "pt" || src.includes("MP-PT") || src.includes("MP 整理")) return "LOCAL";
+  if (src.includes("115") || src.includes("网盘") || src.includes("主动订阅") || src.includes("频道监控")) return "CD2_115";
+  return "";
+}
+function normStatusText(statusText, rec = null) {
   const s = String(statusText ?? "").trim();
-  // 2.4.35：后端 unrecognized 显示中文“未识别”（用户 2026-12-12 指示）；颜色仍走默认 muted。
   if (s.toLowerCase() === "unrecognized") return "未识别";
-  // 2.5.18（哥哥定）：洗版行状态显示「已洗版」紫色（后端内部状态仍
-  // 洗版入库，计数/筛选口径不变，只改显示文案）。
-  if (s === "洗版入库") return "已洗版";
-  return s === "已整理" ? "已入库" : s || "—";
+  const reason = String((rec && rec.reason) || "").trim();
+  // 1) 主动删种与超时切源直白展示，不标红误导
+  if (s === "下载失败" && reason.includes("主动删除")) return "主动删除";
+  if (reason.includes("超时切源")) return "超时切源";
+  // 2) 下载中细分：带洗版/提升理由直接展示「洗版下载中」，磁力离线展示「离线下载中」
+  if (s === "下载中") {
+    if (/洗版|提升|更优|规则组/.test(reason)) return "洗版下载中";
+    if (rec && String(rec.source || "").toLowerCase().includes("offline")) return "离线下载中";
+    return "下载中";
+  }
+  // 3) 转存与整理中间态清晰分层（超过 48h 的历史转存项显示中性「已转存」）
+  if (s === "已转存") return (rec && rec._historical_transfer) ? "已转存" : "转存待整理";
+  if (s === "VERIFY_WARN" || s === "入库告警") return "入库告警";
+  if (s === "ORGANIZED" || s === "待验真") return "待 Emby 验真";
+  // 4) 已入库 / 已洗版统一附加 5 阶段存储位置后缀（·本地 / ·115 / ·STRM / STRM 冲突）
+  const stg = inferStageFromRec(rec);
+  const stgSuffix = stg === "STRM_CONFLICT" ? "·双源" : stg === "SHARE_STRM" ? "·STRM" : stg === "CD2_115" ? "·115" : stg === "LOCAL" ? "·本地" : "";
+  if (s === "已整理" && rec && !rec.emby_at && !rec.emby_preexisting) return "待 Emby 验真";
+  if (s === "洗版入库" || s === "已洗版") return "已洗版" + stgSuffix;
+  if (s === "已整理" || s === "已入库" || s === "最新入库") return (s === "最新入库" ? "最新入库" : "已入库") + stgSuffix;
+  return s || "—";
 }
 function statusBadgeStyle(statusText, isFailed = false) {
   const st = normStatusText(statusText);
-  // 2.4.42：下载失败（主动删除）暗色低调，用现有次要色、不走红色警告色；
-  // 下载中/已下载同为中间态次要色（与旧版已下载默认色一致）。卡片与表格
-  // 共用本函数，两处一致。须排在“失败”红字判定之前。
-  if (st === "下载失败" || st === "下载中" || st === "已下载") return ["var(--mpt-text-3)", false];
+  if (st === "洗版下载中") return ["var(--mpt-purple-2)", true];
+  if (st === "下载中" || st === "离线下载中" || st === "转存待整理" || st === "已转存" || st === "超时切源") {
+    return ["var(--mpt-blue-2)", false];
+  }
+  if (st === "主动删除" || st === "下载失败" || st === "已下载" || st === "已转存") {
+    return ["var(--mpt-text-3)", false];
+  }
+  if (st === "待 Emby 验真" || st === "入库告警" || st === "整理超时") {
+    return ["var(--mpt-gold)", st === "入库告警" || st === "整理超时"];
+  }
   if (isFailed || ["失败", "异常", "错误"].some((k) => st.includes(k))) return ["var(--mpt-red)", true];
-  if (st === "已入库") return ["var(--mpt-green)", true];
-  // 2.4.32：最新入库用入库绿；洗版入库与已洗版都用洗版紫。
-  if (st === "最新入库") return ["var(--mpt-green)", true];
-  if (st === "洗版入库") return ["var(--mpt-purple)", true];
-  if (st === "已洗版") return ["var(--mpt-purple)", true];
-  if (st === "已转存") return ["var(--mpt-blue)", false];
+  if (st.startsWith("已入库") || st.startsWith("最新入库")) return ["var(--mpt-green)", true];
+  if (st.startsWith("已洗版") || st.startsWith("洗版入库")) return ["var(--mpt-purple)", true];
   if (st === "已删除") return ["var(--mpt-gold)", false];
   return ["var(--mpt-text-3)", false];
 }
@@ -461,10 +704,13 @@ function splitSource(source, sourceCat, sourceSub) {
 }
 function normRecEps(rec, movieSids, movieTitles) {
   const raw = String(rec.eps ?? "—").trim();
+  const rsid = String(rec.sid ?? "");
+  const rtitle = String(rec.title ?? "").trim();
+  // Phase 2C 定稿：电影绝不显示「共 1 集 S01E07」等剧集格式，统一只显示「电影」。
+  if (rec.kind === "movie" || (rsid && movieSids.has(rsid)) || (rtitle && movieTitles.has(rtitle))) {
+    return "电影";
+  }
   if (raw === "整片/整季" || raw === "整片/分享") {
-    const rsid = String(rec.sid ?? "");
-    const rtitle = String(rec.title ?? "").trim();
-    if (rsid && movieSids.has(rsid) || rtitle && movieTitles.has(rtitle)) return "电影";
     return raw === "整片/分享" ? "电影" : "整季";
   }
   return raw;
@@ -580,8 +826,30 @@ function fmtDuration(sec) {
 }
 function recTimeTip(r) {
   const rows = [];
+  // Phase 2C 5 阶段「前世今生」悬浮信息：最初来源 + 当前存储位置 + 全阶段时间戳 + 理由
+  if (r.origin_source) {
+    const origAt = fmtRecTime(String(r.origin_at_raw || ""), "");
+    rows.push({ label: "最初来源", value: origAt && origAt !== "—" ? `${r.origin_source} · ${origAt}` : r.origin_source });
+  } else if (r.source) {
+    rows.push({ label: "最初来源", value: r.source_sub ? `${r.source_cat || r.source} / ${r.source_sub}` : String(r.source) });
+  }
+  const stgMap = { LOCAL: "本地盘", CD2_115: "115 网盘挂载", SHARE_STRM: "分享 STRM", STRM_CONFLICT: "实文件 + 分享 STRM（双源并存）" };
+  const effStg = inferStageFromRec(r);
+  if (effStg && stgMap[effStg]) {
+    rows.push({ label: "当前位置", value: stgMap[effStg] });
+  }
+  const hasPackBreakdown = Array.isArray(r.pack_breakdown) && r.pack_breakdown.length > 0;
+  const rawReason = String(r.decision_reason || r.reason || "").trim();
+  if (rawReason && !(hasPackBreakdown && rawReason === "源文件已清理")) {
+    rows.push({ label: "决策/理由", value: rawReason });
+  }
+  if (hasPackBreakdown) {
+    for (const pb of r.pack_breakdown) {
+      if (pb && pb.label && pb.value) rows.push({ label: pb.label, value: pb.value });
+    }
+  }
   const isPt = r.channel === "pt";
-  const failed = !!r.is_failed || /失败/.test(String(r.status || ""));
+  const failed = !!r.is_failed || (/失败/.test(String(r.status || "")) && !String(r.reason || "").includes("主动删除"));
   let startRaw = "";
   if (isPt) {
     startRaw = r.submit_at || r.at_raw || "";
@@ -674,6 +942,10 @@ function normalizeRecord(r, channel, fallbacks = {}) {
       emby_preexisting: !!r.emby_preexisting,
       status: stText,
       status_dim: !!r.status_dim,
+      storage_stage: String(r.storage_stage || "").trim(),
+      decision_reason: String(r.decision_reason || "").trim(),
+      origin_source: String(r.origin_source || "").trim(),
+      origin_at_raw: String(r.origin_at_raw || ""),
       warn: String(r.warn || "").trim(),
       is_failed: isRecFailedCommon(r, stText),
       error_msg: String(r.error_msg || "").trim(),
@@ -715,6 +987,8 @@ function normalizeRecord(r, channel, fallbacks = {}) {
     is_unlocked: !!r.is_unlocked,
     status: stText,
     status_dim: !!r.status_dim,
+    storage_stage: String(r.storage_stage || "").trim(),
+    decision_reason: String(r.decision_reason || "").trim(),
     warn: String(r.warn || "").trim(),
     is_failed: isRecFailedCommon(r, stText),
     error_msg: String(r.error_msg || "").trim(),
@@ -722,7 +996,7 @@ function normalizeRecord(r, channel, fallbacks = {}) {
     channel: "cloud"
   };
 }
-const posterStateMap = { R: "进行中", S: "已暂停", P: "待定", N: "未开始" };
+const posterStateMap = { R: "在追(R)", S: "已暂停(S)", P: "待入库(P)", N: "初始化(N)" };
 // 2.4.26（F-S4）：海报右上角角标统一入口（原 PosterWall 与 ShowDetail 各写一份，且“已暂停”文字色
 // 一处 '#e2e8f0'、一处 'var(--mpt-text-2)'；统一用 PosterWall 的 '#e2e8f0'，深色徽标底上两主题都可读）。
 // 自然周徽标（catText）只在墙上有，不在这里；返回 [文案，背景，文字色] 或 null（无角标）。

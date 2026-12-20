@@ -9,18 +9,21 @@
       <span v-else class="kpi-dot" :style="{ background: accent }"></span>
     </div>
     <div class="mt-1">
-      <span
-        v-for="(part, i) in valueParts"
-        :key="i"
-        :class="part.isNum ? 'kpi-num font-weight-bold text-no-wrap' : ''"
-        :style="part.isNum ? (muted ? 'opacity: 0.78;' : `color: ${valColor || 'var(--mpt-text-1)'};`) : 'font-size: 12px; opacity: 0.85; color: var(--mpt-text-1);'"
-      >{{ part.text }}</span>
+      <span style="display: inline-flex; align-items: baseline">
+        <span
+          v-for="(part, i) in valueParts"
+          :key="i"
+          :class="part.isNum ? 'kpi-num font-weight-bold text-no-wrap' : ''"
+          :style="part.isNum ? (muted ? 'opacity: 0.78;' : `color: ${valColor || 'var(--mpt-text-1)'};`) : 'font-size: 12px; opacity: 0.85; color: var(--mpt-text-1);'"
+        >{{ part.text }}</span>
+        <slot name="value-tip" />
+      </span>
     </div>
     <div style="margin-top: auto; padding-top: 8px">
       <div v-if="pct !== null && pct !== undefined" class="kpi-bar mb-2">
         <div class="kpi-bar-fill" :style="{ width: `${pct}%`, background: accent || (Number(pct) >= 100 ? 'var(--mpt-green)' : 'rgb(var(--v-theme-primary))') }"></div>
       </div>
-      <div class="text-caption" style="line-height: 1.45; color: var(--mpt-text-3)">{{ sub }}</div>
+      <div class="text-caption" style="line-height: 1.45; color: var(--mpt-text-3)"><slot name="sub">{{ sub }}</slot></div>
     </div>
   </div>
 </template>

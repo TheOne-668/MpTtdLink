@@ -72,13 +72,18 @@
             <v-spacer />
             <span class="poster-group-note">{{ g.note }}</span>
           </div>
-          <div class="poster-grid">
+          <div :ref="g.key === 'paused' ? setPausedGridEl : undefined" class="poster-grid">
             <PosterItem
-              v-for="b in g.items"
+              v-for="b in visibleGroupItems(g)"
               :key="b.sid"
               :show="b"
               :on-show="onShow"
             />
+          </div>
+          <div v-if="g.key === 'paused' && g.items.length > pausedLimit" class="poster-fold-more">
+            <button type="button" class="poster-fold-btn" @click="pausedExpanded = !pausedExpanded">
+              {{ pausedExpanded ? '收起 ▴' : `展开其余 ${g.items.length - pausedLimit} 部 ▾` }}
+            </button>
           </div>
         </section>
       </template>
@@ -205,10 +210,19 @@ const weekPendingEps = computed(() => {
   }
   return n
 })
+const warnSidSet = computed(() => {
+  const s = new Set()
+  const bySid = props.snapshot?.v2_summary?.by_sid || {}
+  for (const [k, list] of Object.entries(bySid)) {
+    if (Array.isArray(list) && list.some((c) => c && c.state === 'VERIFY_WARN')) s.add(String(k))
+  }
+  return s
+})
 const filterDefs = computed(() => {
   const today = todayCst()
   const all = posterShows.value
-  return [
+  const warnCnt = all.filter((s) => warnSidSet.value.has(String(s.sid))).length
+  const defs = [
     { key: 'all', label: '全部', count: all.length },
     { key: 'today', label: '今日', count: all.filter((s) => groupKeyOf(s, today) === 'today').length },
     { key: 'missing', label: '缺集', count: all.filter((s) => Number(s.missing_eps || 0) > 0).length },
@@ -217,6 +231,8 @@ const filterDefs = computed(() => {
     { key: 'paused', label: '暂停', count: all.filter((s) => String(s.state || '') === 'S').length },
     { key: 'finished', label: '已完结', count: all.filter((s) => isFinishedShow(s)).length }
   ]
+  if (warnCnt > 0) defs.splice(2, 0, { key: 'alert', label: '告警', count: warnCnt })
+  return defs
 })
 const filteredShows = computed(() => {
   const today = todayCst()
@@ -225,6 +241,7 @@ const filteredShows = computed(() => {
     if (q && !String(s.title || '').toLowerCase().includes(q)) return false
     switch (filter.value) {
       case 'today': return groupKeyOf(s, today) === 'today'
+      case 'alert': return warnSidSet.value.has(String(s.sid))
       case 'missing': return Number(s.missing_eps || 0) > 0
       case 'movie': return String(s.kind || '') === 'movie'
       case 'tv': return String(s.kind || '') !== 'movie'
@@ -249,6 +266,33 @@ const groups = computed(() => {
 })
 const posterBusy = ref({})
 const unlinkedOpen = ref(false)
+const pausedExpanded = ref(false)
+const pausedCols = ref(8)
+let pausedGridRo = null
+function updatePausedCols(el) {
+  if (!el) return
+  const w = el.clientWidth || 0
+  if (w > 0) pausedCols.value = Math.max(2, Math.floor((w + 14) / (148 + 14)))
+}
+function setPausedGridEl(el) {
+  if (pausedGridRo) {
+    pausedGridRo.disconnect()
+    pausedGridRo = null
+  }
+  if (!el) return
+  updatePausedCols(el)
+  if (typeof ResizeObserver !== 'undefined') {
+    pausedGridRo = new ResizeObserver(() => updatePausedCols(el))
+    pausedGridRo.observe(el)
+  }
+}
+const pausedLimit = computed(() => pausedCols.value * 2)
+function visibleGroupItems(g) {
+  if (g.key === 'paused' && !pausedExpanded.value && g.items.length > pausedLimit.value) {
+    return g.items.slice(0, pausedLimit.value)
+  }
+  return g.items
+}
 function onUnlinkedToggle(e) {
   unlinkedOpen.value = e.target.open
 }
@@ -339,7 +383,7 @@ const PosterItem = defineComponent({
           h(
             'div',
             {
-              style: 'position: absolute; top: 6px; left: 6px; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1.35; background: rgba(37, 99, 235, 0.88); backdrop-filter: blur(6px); color: #eff6ff; z-index: 3; pointer-events: none;'
+              style: 'position: absolute; top: 6px; left: 6px; padding: 1.5px 6px; border-radius: 6px; font-size: 10.5px; font-weight: 600; line-height: 1.35; background: rgba(37, 99, 235, 0.82); border: 1px solid rgba(147, 197, 253, 0.42); backdrop-filter: blur(6px); color: #ffffff; z-index: 3; pointer-events: none;'
             },
             nextWeekday
           )
@@ -416,17 +460,6 @@ const PosterItem = defineComponent({
           )
         )
       }
-      let pct = 0
-      if (isMovie) pct = b.movie_obtained ? 100 : 0
-      else if (rangeN > 0) pct = Math.min(100, Math.max(0, (haveN / rangeN) * 100))
-      else if (maxAired > 0 && missN === 0) pct = 100
-      const barColor = isPaused ? '#94a3b8' : missN > 0 || movieUnobtained ? '#f59e0b' : '#22c55e'
-      const progress = h('div', { class: 'poster-progress' }, [
-        h('div', {
-          class: 'poster-progress-fill',
-          style: `width: ${pct > 0 && pct < 6 ? 6 : pct}%; background: ${barColor};`
-        })
-      ])
       const releaseDate = isMovie ? String(b.release_date || '').trim().slice(0, 10) : ''
       const go = () => {
         if (sid !== null && sid !== undefined) props2.onShow(sid)
@@ -448,23 +481,41 @@ const PosterItem = defineComponent({
       // 2.4.98：下方不标已入库/未入库（只留未入库角标），电影只留上映日期、
       // 无日期整行不显示不占位；已暂停/待定/未开始剧集补状态行凑齐三行。
       let nextText
+      let nextEpPart = ''
+      let nextWhenPart = ''
       if (isMovie) nextText = releaseDate ? `上映 ${releaseDate}` : ''
       else if (isPaused) nextText = '已暂停'
       else if (st === 'P') nextText = '待定'
       else if (st === 'N') nextText = '未开始'
-      // 2.5.15（老板 2026-12-17 15:32 截图）：下集行带集号——有季数（多季，
-      // 同库角标 seasonPrefix 口径）「下集·S01E01 下周一」，无季数
-      // 「下集·E01 下周一」；集号补零到两位（E108 不截断）。集数未知仍
-      // 「下集 待定」，电影/已完结/暂停等不受影响。
-      else if (nextEp > 0) nextText = `下集·${seasonPrefix}E${String(nextEp).padStart(2, '0')} ${whenText(nextAirD)}`
-      else if (unairedN > 0) nextText = '下集 待定'
+      else if (nextEp > 0) {
+        nextEpPart = `下集·${seasonPrefix}E${String(nextEp).padStart(2, '0')}`
+        nextWhenPart = whenText(nextAirD)
+        nextText = nextWhenPart ? `${nextEpPart} ${nextWhenPart}` : nextEpPart
+      }
+      else if (unairedN > 0) {
+        nextEpPart = '下集'
+        nextWhenPart = '待定'
+        nextText = '下集 待定'
+      }
       else nextText = '已完结'
-      const metaParts = []
-      if (Number(b.rating) > 0) metaParts.push(`★ ${Number(b.rating).toFixed(1)}`)
-      if (b.year && !releaseDate) metaParts.push(String(b.year))
-      if ((b.genres || []).length) metaParts.push(String(b.genres[0]))
+      const ratingNum = Number(b.rating) > 0 ? Number(b.rating).toFixed(1) : ''
+      const metaRest = []
+      if (b.year && !releaseDate) metaRest.push(String(b.year))
+      if ((b.genres || []).length) metaRest.push(String(b.genres[0]))
       const line2Text = nextText
-      const line3Text = metaParts.join(' · ')
+      const line3Text = [ratingNum ? `★ ${ratingNum}` : '', ...metaRest].filter(Boolean).join(' · ')
+      const line2Node = nextEpPart && nextWhenPart
+        ? h('div', { class: 'poster-line2 poster-line2--split', title: line2Text }, [
+            h('span', null, nextEpPart),
+            h('span', { class: 'poster-line2-when' }, nextWhenPart)
+          ])
+        : h('div', { class: 'poster-line2', title: line2Text }, line2Text)
+      const line3Node = line3Text
+        ? h('div', { class: 'poster-line3', title: line3Text }, [
+            ratingNum ? h('span', { class: 'poster-star' }, `★ ${ratingNum}`) : null,
+            ratingNum && metaRest.length ? h('span', null, ` · ${metaRest.join(' · ')}`) : (!ratingNum ? h('span', null, metaRest.join(' · ')) : null)
+          ])
+        : null
       return h(
         'div',
         { class: `poster-card-item${isToday ? ' is-today' : ''}${isPaused ? ' is-paused' : ''}` },
@@ -479,13 +530,12 @@ const PosterItem = defineComponent({
             [
               thumbInner,
               h('div', { class: 'poster-fade' }),
-              ...badges,
-              progress
+              ...badges
             ]
           ),
           h(
             'div',
-            { style: 'padding: 8px 2px 2px; display: flex; flex-direction: column; gap: 3px; min-width: 0;' },
+            { class: 'poster-info' },
             [
               h(
                 'div',
@@ -495,8 +545,8 @@ const PosterItem = defineComponent({
                 },
                 title
               ),
-              ...(line2Text ? [h('div', { class: 'poster-line2', title: line2Text }, line2Text)] : []),
-              ...(line3Text ? [h('div', { class: 'poster-line3', title: line3Text }, line3Text)] : [])
+              ...(line2Text ? [line2Node] : []),
+              ...(line3Node ? [line3Node] : [])
             ]
           )
         ]
@@ -624,7 +674,7 @@ const PosterItem = defineComponent({
 .poster-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
-  gap: 18px 14px;
+  gap: 12px 14px;
   width: 100%;
   box-sizing: border-box;
 }
@@ -649,23 +699,46 @@ const PosterItem = defineComponent({
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.32);
 }
 .poster-card-item.is-today .poster-thumb {
-  border-color: rgba(56, 189, 248, 0.85);
-  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.55), 0 8px 24px rgba(37, 99, 235, 0.28);
+  border-color: rgba(56, 189, 248, 0.78);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.42), 0 8px 22px rgba(37, 99, 235, 0.24);
+}
+.poster-info {
+  padding: 7px 2px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.poster-line2--split {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+}
+.poster-line2-when {
+  color: var(--mpt-text-2);
+  flex-shrink: 0;
+}
+.poster-star {
+  color: var(--mpt-gold);
+  font-weight: 600;
 }
 .poster-badge-today {
   position: absolute; top: 6px; left: 6px; z-index: 3; pointer-events: none;
-  padding: 2px 8px; border-radius: 999px;
-  font-size: 11px; font-weight: 700; line-height: 1.35;
-  background: #2563eb; color: #ffffff;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.45);
+  padding: 1.5px 7px; border-radius: 6px;
+  font-size: 10.5px; font-weight: 700; line-height: 1.35;
+  background: rgba(37, 99, 235, 0.85); border: 1px solid rgba(147, 197, 253, 0.35);
+  backdrop-filter: blur(6px); color: #ffffff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
 }
 /* 2.4.96：电影标识（只电影，左上角小胶囊，与今日蓝标同尺寸、紫色区分，不与右上状态标冲突）。 */
 .poster-badge-movie {
   position: absolute; top: 6px; left: 6px; z-index: 3; pointer-events: none;
-  padding: 2px 8px; border-radius: 999px;
-  font-size: 11px; font-weight: 700; line-height: 1.35;
-  background: rgba(124, 58, 237, 0.92); color: #ffffff;
-  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.45);
+  padding: 1.5px 7px; border-radius: 6px;
+  font-size: 10.5px; font-weight: 700; line-height: 1.35;
+  background: rgba(109, 40, 217, 0.78); border: 1px solid rgba(196, 181, 253, 0.3);
+  backdrop-filter: blur(6px); color: #f5f3ff;
+  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.32);
 }
 /* 2.4.97（老板 01:37）：未入库明显标识——左下橙色实心角标，白字加粗，扫一眼能认出。 */
 .poster-badge-unobtained {
@@ -680,12 +753,26 @@ const PosterItem = defineComponent({
   background: linear-gradient(to bottom, transparent, rgba(0,0,0,0.42));
   z-index: 1; pointer-events: none;
 }
-.poster-progress {
-  position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
-  background: rgba(255,255,255,0.18);
-  z-index: 4; pointer-events: none;
+.poster-fold-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 12px;
 }
-.poster-progress-fill { height: 100%; border-radius: 0 2px 2px 0; }
+.poster-fold-btn {
+  padding: 5px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--mpt-w-014);
+  background: var(--mpt-w-003);
+  color: var(--mpt-text-2);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.poster-fold-btn:hover {
+  background: var(--mpt-w-008);
+  border-color: rgba(167, 139, 250, 0.45);
+  color: var(--mpt-text-1);
+}
 .poster-title {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   color: var(--mpt-text-1);
