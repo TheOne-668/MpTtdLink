@@ -26,7 +26,7 @@ class TvDirectWriteback2616Test(unittest.TestCase):
     def test_direct_fallback_constructs_candidates(self):
         self.assertIn('_organized_eps = {ep for (se, ep) in organized if se == season}',
                       self.seg)
-        self.assertIn('sorted(_organized_eps | set(_emby_eps))', self.seg)
+        self.assertIn('sorted((_organized_eps | set(_emby_eps)) - set(best_by_episode))', self.seg)
         self.assertIn('"_direct_fallback": True', self.seg)
         self.assertIn('ep in _direct_ready_eps', self.seg)
 

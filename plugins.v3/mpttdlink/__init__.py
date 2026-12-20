@@ -921,7 +921,7 @@ class MpTtdLink(_PluginBase):
     # 插件图标
     plugin_icon = "mpttdlink.png"
     # 插件版本
-    plugin_version = "2.6.20"
+    plugin_version = "2.6.21"
     # 插件作者
     plugin_author = "TheOne-668"
     # 作者主页
@@ -1016,6 +1016,8 @@ class MpTtdLink(_PluginBase):
     # 运行期状态（不持久化）
     _inflight_lock = threading.Lock()
     _inflight: set = set()
+    _new_sub_probing: Dict[int, float] = {}
+    _new_sub_probing_cancelled: set = set()
 
     # 回写轮询状态（不持久化）；_confirm_lock 防止手动触发与轮询并发回写。
     _wb_stop: Optional[threading.Event] = None
@@ -1300,6 +1302,8 @@ class MpTtdLink(_PluginBase):
         # 插件重载或重初始化后残留上一轮数据（例如 _ledger_pending 里未消费的暂存集
         # 会在新一轮被当成新数据写进账本）。
         self._inflight = set()
+        self._new_sub_probing = {}
+        self._new_sub_probing_cancelled = set()
         self._ledger_pending = {}
         self._ledger_built_checked = False
         self._snap_refresh_pending = False
@@ -10924,6 +10928,10 @@ class MpTtdLink(_PluginBase):
         if key:
             self._mark_key(key)
         self._notify_vl_mp_event("subscribe.added")
+        # 2.6.21 P1-2：同步阶段先挂探源锁，防 MP 首轮搜站抢跑 PT
+        # 与后台 TTD 自动补全撞车；联动 job 结束时释放。
+        with self._inflight_lock:
+            self._new_sub_probing[int(sid)] = time.time() + 45
         self._start_background(self._link_added_job, int(sid))
 
     @eventmanager.register(getattr(EventType, "SubscribeModified", "subscribe.modified"))
@@ -10968,8 +10976,13 @@ class MpTtdLink(_PluginBase):
     def _on_subscribe_complete(self, event: Event) -> None:
         data = getattr(event, "event_data", None) or {}
         sid = _ev_get(data, "subscribe_id")
-        logger.info(f"MpTtdLink 订阅已完成 subscribe_id={sid}（仅记录，不联动），刷新快照")
+        logger.info(f"MpTtdLink 订阅已完成 subscribe_id={sid}，联动清理 TTD 订阅与白名单，刷新快照")
         self._notify_vl_mp_event("subscribe.complete")
+        # 2.6.21 P2-1：完结即温和收尾（同 TMDB 仍有其他季在追时
+        # _link_deleted_inner 只解除本 sid 映射）；静默不发取消联动通知。
+        if self._enabled and sid is not None:
+            info = _ev_get(data, "subscribe_info") or {}
+            self._start_background(self._link_deleted_job, int(sid), info, True)
         self._request_snapshot_refresh("订阅完成")
 
     @eventmanager.register(getattr(ChainEventType, "ResourceDownload", "resource.download"), priority=100)
@@ -10987,6 +11000,27 @@ class MpTtdLink(_PluginBase):
             m_sid = re.search(r"Subscribe\|(\d+)", origin)
             if m_sid:
                 sid = int(m_sid.group(1))
+            # 2.6.21 P1-2：新订阅探源窗口内先等 TTD 首轮补全（上限 25s）；
+            # 补全已提交则认领账本会拦 MP，补全无果则放行 MP 兜底。
+            # 等待超时仍在探源则取消本次 PT 下载，job 结束后再交回 MP 重搜。
+            if sid:
+                _probe_deadline = time.time() + 25
+                while time.time() < _probe_deadline:
+                    with self._inflight_lock:
+                        _until = self._new_sub_probing.get(int(sid), 0)
+                    if not _until or _until <= time.time():
+                        break
+                    time.sleep(0.5)
+                with self._inflight_lock:
+                    _until = self._new_sub_probing.get(int(sid), 0)
+                    if _until and _until > time.time():
+                        self._new_sub_probing_cancelled.add(int(sid))
+                        try:
+                            data.cancel = True
+                        except Exception as _err:
+                            logger.debug(f"MpTtdLink 探源暂缓置 cancel 失败: {_err}")
+                        logger.info(f"MpTtdLink 新订阅探源未结束，暂缓 MP 下载 sid={sid}，补全结束后交回重搜")
+                        return
             sub = self._get_subscribe(sid) if sid else None
             context = getattr(data, "context", None)
             media_info = getattr(context, "media_info", None) if context is not None else None
@@ -11643,6 +11677,20 @@ class MpTtdLink(_PluginBase):
         finally:
             with self._inflight_lock:
                 self._inflight.discard(sid)
+                self._new_sub_probing.pop(sid, None)
+                _hand_back = sid in self._new_sub_probing_cancelled
+                self._new_sub_probing_cancelled.discard(sid)
+            if _hand_back:
+                # 探源期间被暂缓的 MP 下载在补全结束后交回 MP 重搜兜底；
+                # 若 TTD 已提交，认领账本防重仍生效。
+                try:
+                    from app.chain.subscribe import SubscribeChain
+                    _chain = SubscribeChain()
+                    if hasattr(_chain, "search"):
+                        _chain.search(sid, manual=True)
+                        logger.info(f"MpTtdLink 新订阅探源结束，交回 MP 重搜 sid={sid}")
+                except Exception as err:
+                    logger.warning(f"MpTtdLink 探源后交回 MP 重搜失败 sid={sid}: {err}")
         # v1.3.33：新订阅联动成功后立即重建显示快照（用户 2026-12-06 22:32 定：插件页也要刷新；
         # 快照平时只在 1 小时回写轮询结束时和手动“刷新显示”时重建，新剧要等很久才出现在页面上）。
         # 通知本身已在 _link_added 成功分支里发（mtype 已改 Plugin，见 _notify）。
@@ -11892,15 +11940,15 @@ class MpTtdLink(_PluginBase):
             else:
                 logger.warning(f"MpTtdLink 订阅 {sid} 过滤条件同步失败（HTTP {status}），TTD 可能不支持该字段")
 
-    def _link_deleted_job(self, sid: int, info: Dict[str, Any]) -> None:
+    def _link_deleted_job(self, sid: int, info: Dict[str, Any], quiet: bool = False) -> None:
         try:
-            self._link_deleted(sid, info)
+            self._link_deleted(sid, info, quiet=quiet)
         except Exception as err:
             logger.error(f"MpTtdLink 删除联动出错 subscribe_id={sid}: {err}")
         finally:
             self._request_snapshot_refresh("订阅删除")
 
-    def _link_deleted(self, sid: int, info: Dict[str, Any]) -> None:
+    def _link_deleted(self, sid: int, info: Dict[str, Any], quiet: bool = False) -> None:
         """取消联动入口：先记下 TMDB 身份，再走删除流程，最后把该剧账本分片
         记为取消订阅（保留 30 天，30 天内重新订阅可找回数据）。
         2.4.92：同剧多季仍有其他 MP 订阅在追时，不删共用 TTD 订阅、不标账本取消，
@@ -11912,7 +11960,7 @@ class MpTtdLink(_PluginBase):
             unlink_tmdb = (link or {}).get("tmdb_id") or self._tmdb_id_of(info)
         except Exception as _err:
             logger.debug(f"MpTtdLink _link_deleted 读取映射失败: {_err}")
-        still_active_same_tmdb = self._link_deleted_inner(sid, info)
+        still_active_same_tmdb = self._link_deleted_inner(sid, info, quiet=quiet)
         self._start_background(self._sync_whitelist)
         if not unlink_tmdb or still_active_same_tmdb:
             return
@@ -11922,7 +11970,7 @@ class MpTtdLink(_PluginBase):
         except Exception as err:
             logger.warning(f"MpTtdLink 订阅 {sid} 账本保留标记失败: {err}")
 
-    def _link_deleted_inner(self, sid: int, info: Dict[str, Any]) -> bool:
+    def _link_deleted_inner(self, sid: int, info: Dict[str, Any], quiet: bool = False) -> bool:
         links = self._load_links()
         link = links.get(str(sid)) if isinstance(links, dict) else None
         ttd_id = link.get("ttd_id") if isinstance(link, dict) else None
@@ -11997,16 +12045,18 @@ class MpTtdLink(_PluginBase):
         if ok or status == 404:
             self._remove_link(sid)
             self._set_status(f"订阅 {sid}《{title}》TTD 订阅 {ttd_id} 已删除")
-            self._notify("MpTtdLink\n已取消联动", f"订阅《{title}》的 TgtoDrive 媒体订阅已删除",
-                         image=self._notify_poster(info, tmdb_id=tmdb_id), category="unlinked")
+            if not quiet:
+                self._notify("MpTtdLink\n已取消联动", f"订阅《{title}》的 TgtoDrive 媒体订阅已删除",
+                             image=self._notify_poster(info, tmdb_id=tmdb_id), category="unlinked")
             return other_same_tmdb
         if status in (405, 501):
             ok2, _s2, _b2 = self._ttd_patch(ttd_id, {"enabled": False})
             if ok2:
                 self._remove_link(sid)
                 self._set_status(f"订阅 {sid}《{title}》TTD 不支持删除，已改为停用")
-                self._notify("MpTtdLink\n已取消联动", f"订阅《{title}》的 TgtoDrive 媒体订阅已停用（接口不支持删除）",
-                             image=self._notify_poster(info, tmdb_id=tmdb_id), category="unlinked")
+                if not quiet:
+                    self._notify("MpTtdLink\n已取消联动", f"订阅《{title}》的 TgtoDrive 媒体订阅已停用（接口不支持删除）",
+                                 image=self._notify_poster(info, tmdb_id=tmdb_id), category="unlinked")
                 return other_same_tmdb
         self._remove_link(sid)
         logger.error(f"MpTtdLink 订阅 {sid}《{title}》删除 TTD 订阅 {ttd_id} 失败（HTTP {status}）")
@@ -21527,8 +21577,24 @@ class MpTtdLink(_PluginBase):
         同一档位 24 小时内不重复比对。搜站失败/候选档位未知时不完成，
         绝不把「没查到」当「没有」。只处理进行中（R）订阅。"""
         try:
+            # 2.6.21 P1-3：即时回写刚解除待定时旧对象仍是 P，先刷新订阅；
+            # 待定记录已清空但订阅助手尚未恢复 R 的，按刚解除处理不跳过。
+            _fresh = self._get_subscribe(mp_sid)
+            if _fresh is not None:
+                subscribe = _fresh
             if str(getattr(subscribe, "state", "") or "") != "R":
-                return False
+                _pending = {}
+                try:
+                    _pending = self._transfer_pending_load() or {}
+                except Exception:
+                    _pending = {}
+                if str(getattr(subscribe, "state", "") or "") == "P" and str(mp_sid) not in _pending:
+                    try:
+                        subscribe.state = "R"
+                    except Exception as _err:
+                        logger.debug(f"MpTtdLink 完成判定本地恢复 R 失败: {_err}")
+                else:
+                    return False
             obtained = {int(ep): int(pri) for ep, pri in (obtained or {}).items()
                         if pri and int(pri) > 0}
             if not obtained:
@@ -21740,6 +21806,32 @@ class MpTtdLink(_PluginBase):
                 continue
             if best_pri is None or pri > best_pri:
                 best_pri, best_cand = pri, cand_pri
+        _movie_organized_cached = None
+        if best_cand is not None and best_pri is not None:
+            # 2.6.21 P1-1：已有旧 transferred 候选时，直转洗版的更高
+            # 实文件档位不能被旧候选盖住；整理/Emby 实文件更高才替换。
+            try:
+                _org2 = self._ttd_movie_organized(int(tmdb_id), title)
+                _movie_organized_cached = bool(_org2)
+                _svc2 = self._ledger_emby_service()
+                _in2 = (self._movie_in_emby(_svc2, int(tmdb_id), title)
+                        if _svc2 is not None else None)
+                if _org2 or _in2 is True:
+                    _item2 = (getattr(self, "_movie_emby_items", None) or {}).get(int(tmdb_id)) or {}
+                    _fname2 = str(_item2.get("Path") or "").rsplit("/", 1)[-1]
+                    if _fname2:
+                        _info2 = dict(self._parse_title_quality(_fname2))
+                        _info2["title"] = _fname2
+                        _pri2 = self._mp_priority(subscribe, 0, _info2)
+                        if _pri2 is not None and int(_pri2) > int(best_pri):
+                            logger.info(
+                                f"MpTtdLink 电影回写《{title}》：直转实文件档位 "
+                                f"{_pri2} 高于旧候选 {best_pri}，按实文件回写")
+                            best_pri = int(_pri2)
+                            best_cand = dict(_info2)
+                            best_cand["transferred_at"] = ""
+            except Exception as err:
+                logger.debug(f"MpTtdLink 电影直转高档比对跳过《{title}》: {err}")
         if best_cand is None or best_pri is None:
             # 2.5.69 治本（保持爱你实证）：MP 站点下载入库的电影没有 TTD
             # 已转存候选，旧逻辑直接 return，current_priority 永远为空、
@@ -21802,7 +21894,8 @@ class MpTtdLink(_PluginBase):
         # 单 A（只转存未入库）仍不告知；Emby 查询失败（None）也不告知、不误报。
         _via = ""
         _emby_item = None
-        if self._ttd_movie_organized(int(tmdb_id), title):
+        if (_movie_organized_cached if _movie_organized_cached is not None
+                else self._ttd_movie_organized(int(tmdb_id), title)):
             _via = "organize"
         else:
             _emby_svc = self._ledger_emby_service()
@@ -21897,8 +21990,10 @@ class MpTtdLink(_PluginBase):
             lack = int(getattr(subscribe, "lack_episode", 0) or 0)
         except (TypeError, ValueError):
             return {}
-        if total <= 0 or start < 1 or start > total or lack > 0:
+        if total <= 0 or start < 1 or start > total:
             return {}
+        # 2.6.21 P1-3：lack_episode 是回写前旧快照，目标集逐集都有
+        # 已入库档位时以逐集事实为准，不因旧 lack>0 跳过完结判定。
         obtained: Dict[int, int] = {}
         for ep in range(start, total + 1):
             pri = ready_pri.get(ep)
@@ -21998,9 +22093,12 @@ class MpTtdLink(_PluginBase):
                 except (TypeError, ValueError):
                     continue
             payload: Dict[str, Any] = {}
-            if not set(direct_eps).issubset(note_old):
+            _new_eps = [e for e in direct_eps if e not in note_old]
+            if _new_eps:
                 payload["note"] = sorted(note_old | set(direct_eps))
-            if not str(getattr(subscribe, "last_update", "") or "").strip():
+            # 2.6.21 P2-2：新集新入 note 时刷新 last_update（老剧新播集
+            # 卡片时间不再停在上周）；无新集不刷新冒充新下载。
+            if _new_eps or not str(getattr(subscribe, "last_update", "") or "").strip():
                 payload["last_update"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             if payload and SubscribeOper().update(mp_sid, payload) is not None:
                 written += 1
@@ -22064,6 +22162,8 @@ class MpTtdLink(_PluginBase):
             logger.warning(f"MpTtdLink 订阅 {mp_sid} 账本暂存失败: {err}")
         # v2.6.3：Emby 已在库新集兜底回写 MP subscribe.note（覆盖 115 频道监控 / 分享整理 / 手动入库，
         # 不再局限于 TTD 主动订阅候选表；彻底解决《仙逆》E172 等已进 Emby 却仍显示缺集的问题）。
+        _emby_eps: List[int] = []  # 2.6.21 P0-2：Emby 不可用时不抛 UnboundLocal
+        _emby_paths: Dict[int, str] = {}
         try:
             _emby_svc = self._ledger_emby_service()
             if _emby_svc is not None:
@@ -22071,6 +22171,8 @@ class MpTtdLink(_PluginBase):
                     _emby_svc, int(tmdb_id), season, title,
                     getattr(subscribe, "year", None), light=True)
                 _emby_eps = sorted(int(e) for e in (_emby_q.get("episodes") or set()) if isinstance(e, int) and e > 0)
+                _emby_paths = {int(k): str(v) for k, v in (_emby_q.get("paths") or {}).items()
+                               if str(k).isdigit() and v}
                 if _emby_eps:
                     _chain_e = SubscribeChain()
                     _snap_e = _chain_e.subscription_repository.get(mp_sid)
@@ -22088,17 +22190,39 @@ class MpTtdLink(_PluginBase):
                         _have_note_e = {int(x) for x in _note_list_e if isinstance(x, int) or (isinstance(x, str) and x.isdigit())}
                         _need_backfill_e = [e for e in _emby_eps if e not in _have_note_e]
                         if _need_backfill_e:
-                            _bf_e = _chain_e.backfill_existing_episodes(
-                                _snap_e, _need_backfill_e, priority=1, scene="mpttdlink_emby_sync")
-                            _acc_e = _bf_e.get("accepted") or []
+                            # 2.6.21 P1-4：按整理记录/Emby 实文件画质定档，
+                            # 不再硬编码 priority=1 误触发 MP 洗版重下；
+                            # 解析不到才回退基础档位 1。按档位分组 backfill。
+                            _by_pri_e: Dict[int, List[int]] = {}
+                            for _e in _need_backfill_e:
+                                _rec_e = organized.get((season, _e)) or {}
+                                _fn_e = str(_rec_e.get("file_name") or "") or \
+                                    str(_emby_paths.get(_e) or "").rsplit("/", 1)[-1]
+                                _pri_e = 1
+                                if _fn_e:
+                                    _info_e = dict(self._parse_title_quality(_fn_e))
+                                    _info_e["title"] = _fn_e
+                                    _parsed_e = self._mp_priority(subscribe, _e, _info_e)
+                                    if _parsed_e is not None and int(_parsed_e) > 0:
+                                        _pri_e = int(_parsed_e)
+                                _by_pri_e.setdefault(_pri_e, []).append(_e)
+                            _acc_e = []
+                            for _pri_e in sorted(_by_pri_e):
+                                _snap_e = _chain_e.subscription_repository.get(mp_sid) or _snap_e
+                                _bf_e = _chain_e.backfill_existing_episodes(
+                                    _snap_e, _by_pri_e[_pri_e], priority=_pri_e,
+                                    scene="mpttdlink_emby_sync")
+                                _acc_e.extend(_bf_e.get("accepted") or [])
                             if _acc_e:
                                 result["written"] += len(_acc_e)
-                                logger.info(f"MpTtdLink Emby 在库兜底回写订阅 {mp_sid}《{title}》S{season}：新入 note {len(_acc_e)} 集 {_acc_e[:10]}")
+                                logger.info(f"MpTtdLink Emby 在库兜底回写订阅 {mp_sid}《{title}》S{season}：新入 note {len(_acc_e)} 集 {_acc_e[:10]} 档位分组={ {k: len(v) for k, v in _by_pri_e.items()} }")
         except Exception as _emby_bf_err:
             logger.debug(f"MpTtdLink Emby 在库兜底回写跳过订阅 {mp_sid}《{title}》: {_emby_bf_err}")
         _direct_ready_eps = set()
-        if not best_by_episode:
+        if True:
             # 2.6.16（电视剧首次订阅同断点）：自动补全直转不经 TTD
+            # 2.6.21 P1-1：取消 best_by_episode 非空前置限制，逐集求差集——
+            # 老连载剧新播集直转入库时只补不在候选表里的集。
             # 决策引擎，无 transferred 候选；但整理记录或 Emby 已确认
             # 入库，且提交时已写 note/episode_priority 时，构造兜底候选
             # 继续走回写（last_update、下载历史、完成判定），不提前 return。
@@ -22116,7 +22240,7 @@ class MpTtdLink(_PluginBase):
                 except Exception:
                     _ep_pri_raw = {}
             _ep_pri = dict(_ep_pri_raw) if isinstance(_ep_pri_raw, dict) else {}
-            for _ep in sorted(_organized_eps | set(_emby_eps)):
+            for _ep in sorted((_organized_eps | set(_emby_eps)) - set(best_by_episode)):
                 try:
                     _pri = int(_ep_pri.get(str(_ep)) or 0)
                 except (TypeError, ValueError):
@@ -22138,10 +22262,10 @@ class MpTtdLink(_PluginBase):
                 _direct_ready_eps.add(_ep)
             if _direct_ready_eps:
                 logger.info(
-                    f"MpTtdLink 回写订阅 {mp_sid}《{title}》：自动补全直转无 "
-                    f"transferred 候选，整理/Emby 已确认入库 "
-                    f"{sorted(_direct_ready_eps)}，构造兜底候选继续回写")
-            else:
+                    f"MpTtdLink 回写订阅 {mp_sid}《{title}》：直转差集兜底，"
+                    f"整理/Emby 已确认入库 {sorted(_direct_ready_eps)}，"
+                    "构造兜底候选继续回写")
+            elif not best_by_episode:
                 logger.info(f"MpTtdLink 回写订阅 {mp_sid}《{title}》：TTD 暂无已转存候选")
                 return result
         ready = {ep: cand for ep, cand in best_by_episode.items()

@@ -125,7 +125,7 @@ PLUGIN_MANIFEST = {
     "schema_version": 1,
     "id": "mp-ttd-link-toolbox",
     "name": "MP-TTD联动工具箱",
-    "version": "2.4.3",
+    "version": "2.4.4",
     "description": "ttd-toolbox（MP-TTD联动工具箱），与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对。TTD 订阅作纯搜索发现池（默认停用自动转存）；Re0 解锁 gate（解锁门控）接入 MP 统一认领账本，暂停(S)同时阻断免费与付费，免费/0 分（含积分未知按 0 分尝试并强制 max_points=0 硬顶）经认领防重转存，付费仅确实缺集时解锁。v2.4.2 新增 115 分享 STRM 批次台账：触发前快照源目录清单与 115 原始返回（脱敏），日志识别每批、整理结果回填、异常备注库里是否已有，日报合并与红项报警，保留 90 天。 v2.4.3 分享 STRM 真失败台账回传 MpTtdLink 快捷配置显示（违规且库里没有标红，删新留旧不算失败）。",
     "author": "TheOne-668",
     "timeout": 900,
@@ -2658,14 +2658,19 @@ def _re0_mp_index(mp_subs):
             continue
         media_type = str(sub.get("type", "")).strip()
         total = _as_int(sub.get("total_episode", sub.get("total")), 0) or 0
-        if total <= 0 or media_type in ("电影", "movie", "Movie"):
+        is_movie = media_type in ("电影", "movie", "Movie")
+        if not is_movie and total <= 0:
             continue
-        season = _as_int(sub.get("season"), 1) or 1
-        start = _as_int(sub.get("start_episode", sub.get("start")), 1) or 1
+        # 2.6.21 P2-2：电影订阅以 season=0/eps=[1] 入索引，Re0 电影帖可认剧。
+        season = 0 if is_movie else (_as_int(sub.get("season"), 1) or 1)
+        start = 1 if is_movie else (_as_int(sub.get("start_episode", sub.get("start")), 1) or 1)
         have = _parse_note(sub.get("note"))
-        entry = {"title": str(sub.get("name", "") or "").strip(),
+        entry = {"id": _as_int(sub.get("id")),
+                 "media_type": "movie" if is_movie else "tv",
+                 "title": str(sub.get("name", "") or "").strip(),
                  "year": _as_int(sub.get("year")), "state": state,
-                 "season": season, "start": start, "total": total,
+                 "season": season, "start": start,
+                 "total": 1 if is_movie else total,
                  "have": have}
         by_tmdb_season[(tmdb_id, season)] = entry
         seasons = by_tmdb_seasons.setdefault(tmdb_id, [])
@@ -2722,7 +2727,7 @@ def _re0_mp_plugin_post(mp_base, mp_token, endpoint, body, timeout=15):
 
 
 def _re0_v2_claim(mp_base, mp_token, *, sid, tmdb_id, season, eps, slug, title,
-                  free, points, points_known, is_unlocked):
+                  free, points, points_known, is_unlocked, media_type="tv"):
     """v2.4.0（Phase 2B）：向 MpTtdLink /claim 申请跨渠道原子认领与积分预留。
     返回 (status_tag, payload)：
     - ('claimed', data)     认领成功，携带 claim_id/claim_ids
@@ -2731,7 +2736,7 @@ def _re0_v2_claim(mp_base, mp_token, *, sid, tmdb_id, season, eps, slug, title,
     - ('error', msg)        网络或服务端异常（付费须 fail-closed）
     """
     body = {
-        "sid": sid, "media_type": "tv", "tmdb_id": tmdb_id,
+        "sid": sid, "media_type": media_type or "tv", "tmdb_id": tmdb_id,
         "season": season, "episodes": list(eps or []),
         "purpose": "gapfill", "owner": "re0_gate", "source": "re0",
         "slug": slug, "title": title, "free": bool(free),
@@ -2856,6 +2861,34 @@ def _log_debug(msg):
     except Exception:
         pass
 
+
+
+def _parse_iso_ts(value):
+    """2.6.21 P0-1：旧 pending_paid 记录只有 at 字符串时解析为时间戳；
+    解析失败返回 None，由调用方按新记录标 at_ts，不抛 NameError。"""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        from datetime import datetime, timezone
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except Exception:
+        pass
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            from datetime import datetime, timezone
+            return datetime.strptime(text, fmt).replace(
+                tzinfo=timezone.utc).timestamp()
+        except Exception:
+            continue
+    return None
 
 
 def _prune_pending_paid(pending_paid, now=None, ttl=86400):
@@ -3139,9 +3172,14 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
             continue
         ok, season, eps, flag = _re0_parse_episodes(post["text"])
         if not ok:
-            decide("skip", "集数解析失败：%s" % flag)
-            decided_cursor = msg_id
-            continue
+            # 2.6.21 P2-2：无集数信息且订阅里有同 TMDB 电影时按电影处理。
+            _movie_show = mp_by_tmdb_season.get((tmdb_id, 0)) if tmdb_id else None
+            if _movie_show is not None and flag == "无集数信息":
+                ok, season, eps, flag = True, 0, [1], "movie"
+            else:
+                decide("skip", "集数解析失败：%s" % flag)
+                decided_cursor = msg_id
+                continue
         sub_seasons = mp_by_tmdb_seasons.get(tmdb_id) if tmdb_id else None
         show = mp_by_tmdb_season.get((tmdb_id, season)) if tmdb_id else None
         # 定稿第 2 步认剧：未订阅不认；v2.3.21（Phase 1 规则 #10）：暂停（S）态订阅同时阻断免费与付费转存。
@@ -3181,7 +3219,8 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
                 "POST", ttd_base + "/api/media/resources/search",
                 token=ttd_token, token_style="bearer",
                 body={"title": search_title, "tmdb_id": tmdb_id,
-                      "media_type": "tv", "sources": ["re0"]})
+                      "media_type": (show or {}).get("media_type") or "tv",
+                      "sources": ["re0"]})
         except Exception as e:
             result["failures"].append("帖 %d 搜索异常，中断本轮：%s" % (msg_id, e))
             break
@@ -3261,8 +3300,9 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
                 _transferring = key in transferred_eps or ep in org_eps or (_tr_eps is not None and ep in _tr_eps) or key in pending_paid
                 _downloading = (_dl_eps is not None and ep in _dl_eps)
                 _first = ep in _first_eps
-                if key not in states or states.get(key) not in ("have","missing"):
-                    continue  # 账本缺失/未知不得判缺，付费不放行
+                if (show or {}).get("media_type") != "movie" and (
+                        key not in states or states.get(key) not in ("have","missing")):
+                    continue  # 账本缺失/未知不得判缺，付费不放行（电影以 note+队列判定）
                 if _dl_eps is None or _tr_eps is None:
                     continue  # 下载或转存任一队列查不到，付费 fail-closed 不放行
                 if _re0_paid_episode_eligible(
@@ -3306,6 +3346,7 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
             free=free, points=actual_cost,
             points_known=item.get("points_known", True),
             is_unlocked=is_unlocked,
+            media_type=(show or {}).get("media_type") or "tv",
         )
         if _cl_tag == "conflict":
             decide("skip", "统一认领账本拦截：%s" % ((_cl_data or {}).get("message") or "已被其他通道认领"))

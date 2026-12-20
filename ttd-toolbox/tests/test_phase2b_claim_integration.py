@@ -22,7 +22,7 @@ spec.loader.exec_module(tb)
 class Phase2BClaimIntegrationTest(unittest.TestCase):
     def test_outdated_copy_cleaned_and_version_240(self):
         src = (ROOT / "plugin.py").read_text(encoding="utf-8")
-        self.assertEqual(tb.PLUGIN_MANIFEST["version"], "2.4.3")
+        self.assertEqual(tb.PLUGIN_MANIFEST["version"], "2.4.4")
         self.assertNotIn("Re0 监控上限 4 分", src)
         self.assertNotIn("v2.2.75", src)
         self.assertIn("暂停(S)同时阻断免费与付费", src)
