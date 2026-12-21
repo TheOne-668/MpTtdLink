@@ -715,11 +715,11 @@ function inferStageFromRec(rec) {
   const explicit = String(rec.storage_stage || "").trim();
   const src = `${rec.source || ""} ${rec.source_cat || ""} ${rec.source_sub || ""}`;
   // 2.6.18：后端旧阶段 LOCAL 与来源矛盾时以来源为准（主动订阅/115 不标本地）
-  if (explicit === "LOCAL" && (src.includes("115") || src.includes("网盘") || src.includes("主动订阅") || src.includes("频道监控") || rec.is_ttd_history)) return "CD2_115";
+  if (explicit === "LOCAL" && (src.includes("115") || src.includes("网盘") || src.includes("主动订阅") || src.includes("TTD搜索") || src.includes("频道监控") || rec.is_ttd_history)) return "CD2_115";
   if (explicit) return explicit;
   if (src.includes("分享整理") || /strm/i.test(src) || String(rec.organize_method || "") === "115/分享整理") return "SHARE_STRM";
   // 2.6.18：来源优先于渠道，115/主动订阅不得因 channel=pt 标本地
-  if (src.includes("115") || src.includes("网盘") || src.includes("主动订阅") || src.includes("频道监控") || rec.is_ttd_history) return "CD2_115";
+  if (src.includes("115") || src.includes("网盘") || src.includes("主动订阅") || src.includes("TTD搜索") || src.includes("频道监控") || rec.is_ttd_history) return "CD2_115";
   if (rec.channel === "pt" || src.includes("MP-PT") || src.includes("MP 整理")) return "LOCAL";
   // 2.6.26：终态统一带存储后缀，渠道兜底（云盘=115 / PT=本地），不裸标已入库。
   if (rec.channel === "cloud") return "CD2_115";
@@ -793,9 +793,15 @@ function channelCodeOf(r) {
   if (src.includes("TTD搜索")) return "ttd_search";
   if (cat === "手动链接" || src.includes("手动链接")) return "manual_link";
   if (cat.includes("频道监控") || src.includes("频道监控")) return "channel_monitor";
-  if (cat === "主动订阅" || src.includes("主动订阅") || (r && r.is_ttd_history)) return "ttd_search";
-  if (cat === "MP-PT" || cat === "MP" || src.includes("MP-PT") || (r && r.channel === "pt")) {
+  // 2.6.48：MP 下载证据优先于 is_ttd_history（整理阶段不覆盖
+  // 最初来源）；真 TTD 行 cat=TTD搜索/主动订阅仍归 ttd_search。
+  if (cat === "MP-PT" || cat === "MP" || src.includes("MP-PT")) {
     if (r && (r.plugin_direct || String(r.note_source || "") === "Manual")) return "mp_search";
+    return "unknown";
+  }
+  if (cat === "主动订阅" || cat === "TTD搜索" || src.includes("主动订阅") || (r && r.is_ttd_history)) return "ttd_search";
+  if (r && r.channel === "pt") {
+    if (r.plugin_direct || String(r.note_source || "") === "Manual") return "mp_search";
     return "unknown";
   }
   if (["115", "115存量", "115网盘"].includes(cat) || src.includes("115存量")) return "pan115_stock";
@@ -807,6 +813,7 @@ function dispRecordCat(r) {
 function dispRecordSub(r) {
   let sub = String((r && r.source_sub) || "").trim();
   if (sub === "多渠道") sub = "多来源";
+  if (sub === "RE0") sub = "Re0";
   if (sub === "115频道") sub = "频道未知";
   if (!sub) {
     const om = String((r && r.origin_source) || "").match(/[·/]([^·/]+)$/);
@@ -866,9 +873,9 @@ function splitSource(source, sourceCat, sourceSub) {
   if (src.startsWith("115监控/") || src.startsWith("115频道监控/")) return { cat: "115频道监控", sub: src.split("/").slice(1).join("/").trim() || sub };
   const dotM = src.match(/^(主动订阅|频道监控|手动链接|MP搜索|MP-RSS|TTD搜索|115网盘)\s*·\s*(.+)$/);
   if (dotM) return { cat: dotM[1] === "频道监控" ? "115频道监控" : dotM[1], sub: dotM[2].trim() || sub };
-  if (src.includes("主动订阅")) {
+  if (src.includes("主动订阅") || src.includes("TTD搜索")) {
     const m = src.match(/[（(]([^）)]+)[）)]/);
-    return { cat: "主动订阅", sub: m && m[1] ? m[1].trim() : sub };
+    return { cat: src.includes("TTD搜索") ? "TTD搜索" : "主动订阅", sub: m && m[1] ? m[1].trim() : sub };
   }
   if (src === "115 频道监控" || src === "115频道监控") return { cat: "115频道监控", sub };
   if (src === "115 网盘整理") return { cat: "115", sub: "网盘整理" };
@@ -1032,7 +1039,7 @@ function recTimeTip(r) {
     .map((x) => String(x || "")).join(" ");
   const isTtdOrigin = !!r.is_ttd_history
     || String(r.downloader || "") === "TTD"
-    || (/主动订阅|手动链接|频道监控|115监控|115存量/.test(_originBlob)
+    || (/主动订阅|TTD搜索|手动链接|频道监控|115监控|115存量/.test(_originBlob)
         && !_originBlob.includes("MP-PT"));
   const isPt = !isTtdOrigin && (r.channel === "pt"
     || String(r.source_cat || r.source || "").includes("MP-PT")
@@ -1056,7 +1063,7 @@ function recTimeTip(r) {
   let rawReason = String(r.decision_reason || r.reason || "").replace(/无冲突/g, "").replace(/^[·，,\s]+|[·，,\s]+$/g, "").trim();
   // #11：MP-PT 来源不标 TTD转存入库；#8：理由与状态词相同不重复。
   if (isPt) rawReason = rawReason.replace(/TTD转存入库/g, "MP-PT下载入库");
-  else if (!String(r.origin_source || r.source_cat || "").includes("主动订阅")) {
+  else if (!/主动订阅|TTD搜索/.test(String(r.origin_source || r.source_cat || ""))) {
     rawReason = rawReason.replace(/TTD转存入库/g, "转存入库");
   }
   if (rawReason && rawReason !== stDisp && !(hasPackBreakdown && rawReason === "源文件已清理")) {

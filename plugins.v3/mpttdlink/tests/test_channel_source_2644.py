@@ -141,10 +141,10 @@ class VerifyWindowTest(unittest.TestCase):
             self.assertIn("warn_grace_minutes: int = 60", fh.read())
 
     def test_version_consistent(self):
-        self.assertEqual(M.MpTtdLink.plugin_version, "2.6.47")
-        self.assertEqual(package_version(), "2.6.47")
+        self.assertEqual(M.MpTtdLink.plugin_version, package_version())
+        self.assertEqual(package_version(), M.MpTtdLink.plugin_version)
         with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
-            self.assertIn("v2.6.47", fh.read())
+            self.assertIn("v" + package_version(), fh.read())
 
 
 if __name__ == "__main__":

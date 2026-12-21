@@ -174,6 +174,7 @@
                    显隐完全由双排序口径控制（按最终入库=显示各阶段
                    明细，按首次获取=只显示最初来源主行），无手动开关。 -->
             </div>
+            <!-- 2.6.49 哥哥定：渠道「全部」隐藏来源行，选具体渠道才显示 -->
             <div v-if="filterChannel !== 'all' && channelSubOptions.length > 1" class="d-flex align-center" style="width: 100%; padding: 0 14px 10px; gap: 10px">
               <span class="text-caption text-medium-emphasis" style="flex-shrink: 0">来源：</span>
               <v-btn
@@ -436,7 +437,7 @@ const latestExpanded = ref(false)
 const latestBase = computed(() => {
   const fKeys = finalStageKeys(merged.value)
   // 2.6.28（终极规格#7）：最新记录过滤主动删除/已删除/过滤/补录/中间行。
-  return merged.value.filter((x) => !x.is_backfill && !x.stage_hidden_default && !isDuplicateIntermediate(x, fKeys) && (!isOrganizeRow(x) || isSubscribedLibraryRecord(x)) && String(x.status || '') !== '过滤' && !['已删除', '主动删除'].includes(String(x.final_status || x.status || '')) && normStatusText(x.final_status || x.status, x) !== '主动删除')
+  return merged.value.filter((x) => !x.is_backfill && !x.stage_hidden_default && !isDuplicateIntermediate(x, fKeys) && (!isOrganizeRow(x) || isSubscribedLibraryRecord(x)) && String(x.status || '') !== '过滤' && !['已删除', '主动删除', '下载失败', '整理失败', '分享失败', 'ignored', 'unrecognized'].includes(String(x.final_status || x.status || '')) && normStatusText(x.final_status || x.status, x) !== '主动删除')
     .map((x) => x.final_status ? { ...x, status: x.final_status, storage_stage: x.final_storage_stage || x.storage_stage } : x)
 })
 const latestAll = computed(() => latestBase.value.filter((x) => isTodayRec(x)))
@@ -568,18 +569,47 @@ const channelOptions = [
 function dispCat(r) {
   return dispRecordCat(r)
 }
+// 2.6.48 来源选项按渠道联动白名单：TTD搜索只观影/Re0/扣积分
+// （扣积分恒末位），MP搜索/MP-RSS 只 PT 站点+多站，频道监控只
+// 频道名，手动链接只机器人，115网盘只整理方式/115存量；
+// 渠道「全部」隐藏来源行（2.6.49 哥哥定）。防 MP 站点串入 TTD。
+function channelSubAllowed(cat, sub) {
+  if (!sub || sub === '过滤') return false
+  if (cat === 'all') return true
+  if (cat === 'TTD搜索') return ['观影', 'Re0', '扣积分'].includes(sub)
+  if (cat === 'MP搜索' || cat === 'MP-RSS') {
+    return !['观影', 'Re0', '扣积分', '多来源', '机器人', '频道未知',
+      '115存量', '网盘整理', '分享整理', 'TTD', '直转兜底'].includes(sub)
+  }
+  if (cat === '频道监控') {
+    return !['观影', 'Re0', '扣积分', '多来源', '多站', '机器人',
+      '115存量', '网盘整理', '分享整理'].includes(sub)
+  }
+  if (cat === '手动链接') return sub === '机器人'
+  if (cat === '115网盘') return ['网盘整理', '分享整理', '115存量'].includes(sub)
+  return false
+}
 const channelSubOptions = computed(() => {
   const cat = filterChannel.value
-  if (cat === 'all') return []
   const subs = new Set()
-  for (const r of merged.value) {
-    if (dispCat(r) === cat && dispRecordSub(r)) {
-      if (cat === 'TTD搜索' && Number(r.points) > 0) subs.add('扣积分')
-      subs.add(dispRecordSub(r))
+  // 2.6.49 根因修复：选项须与列表同源——列表筛选走 90 天
+  // historyMerged，选项原只扫近 7 天快照 merged，旧站点（彩虹岛/
+  // 天空/憨憨等）漏显。历史未拉到时先用快照兜底，拉到自动补全；
+  // 白名单只做渠道类别过滤，不写死站名，各渠道同口径。
+  const sourceRows = historyMerged.value || merged.value
+  for (const r of sourceRows) {
+    const rCat = dispCat(r)
+    if ((cat === 'all' || rCat === cat) && dispRecordSub(r)) {
+      if ((cat === 'TTD搜索' || cat === 'all') && rCat === 'TTD搜索'
+          && Number(r.points) > 0) subs.add('扣积分')
+      if (channelSubAllowed(cat, dispRecordSub(r))) {
+        subs.add(dispRecordSub(r))
+      }
     }
     // 115网盘筛选仍可按整理方式细分（分享整理行来源列已显示最初来源）
-    if (cat === '115网盘' && r.organize_method) {
-      subs.add(String(r.organize_method).replace('115/', ''))
+    if ((cat === '115网盘' || cat === 'all') && r.organize_method) {
+      const orgSub = String(r.organize_method).replace('115/', '')
+      if (channelSubAllowed(cat, orgSub)) subs.add(orgSub)
     }
   }
   // 按 MP 站点管理顺序排，只用快照 site_order（2.4.26 F-M4：AppPage 不传 api，/site_order 实时拉取
@@ -715,7 +745,10 @@ const filtered = computed(() => {
     } else if (st === '已下载') {
       if (!['已下载', '下载中', '洗版下载中', '离线下载中', '转存待整理', '已转存'].includes(stDisp) && !['已下载', '下载中', '已转存'].includes(s)) return false
     } else if (st === '失败') {
-      if (!r.is_failed) return false
+      // 2.6.48：失败筛选含下载/整理失败与 ignored/unrecognized
+      // 终态（默认隐藏，筛选时可见）。
+      if (!r.is_failed && !['下载失败', '整理失败', '分享失败',
+        'ignored', 'unrecognized'].includes(s)) return false
     } else if (st === '已删除') {
       if (s !== '已删除' && stDisp !== '主动删除') return false
     } else if (st === '洗版') {
@@ -729,6 +762,17 @@ const filtered = computed(() => {
       if (st === 'all' && ch === 'all' && !chipPreset.value && isOrganizeRow(r) && !isSubscribedLibraryRecord(r)) return false
       if (st === 'all' && ch === 'all' && !chipPreset.value && String(r.status || '') === '过滤') return false
     }
+    // 2.6.48 终态（已删除/失败/ignored/unrecognized）默认隐藏：
+    // 无任何筛选且未查看全部时不进总表；状态/渠道/来源/关键词
+    // 等任一筛选开启或查看全部时可见（已删除/失败走状态筛选）。
+    const terminalStatus = ['已删除', '主动删除', '下载失败',
+      '整理失败', '分享失败', 'ignored', 'unrecognized']
+      .includes(String(r.final_status || s))
+    if (terminalStatus && st === 'all' && ch === 'all'
+        && chSub === 'all' && ptsF === 'all' && !todayOnly
+        && !kw && !chipPreset.value && !showAllRows.value) {
+      return false
+    }
     if (ch !== 'all') {
       const orgSub = String(r.organize_method || '').replace('115/', '')
       // 渠道按最初来源匹配；选「115网盘」同时匹配含 115 整理/分享STRM 阶段的记录
@@ -737,6 +781,12 @@ const filtered = computed(() => {
       if (ch === 'TTD搜索' && chSub === '扣积分') {
         if (!(Number(r.points) > 0)) return false
       } else if (chSub !== 'all' && dispRecordSub(r) !== chSub && orgSub !== chSub) return false
+    } else if (chSub !== 'all') {
+      // 2.6.48 全部渠道下来源筛选同样生效（全部显全部来源）。
+      const orgSub = String(r.organize_method || '').replace('115/', '')
+      if (chSub === '扣积分') {
+        if (!(Number(r.points) > 0)) return false
+      } else if (dispRecordSub(r) !== chSub && orgSub !== chSub) return false
     }
     if (todayOnly && !isTodayRec(r)) return false
     if (ptsF === 'paid') {

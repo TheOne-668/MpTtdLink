@@ -87,7 +87,7 @@ class BatchFix2618Test(unittest.TestCase):
         with open(os.path.join(ROOT, "frontend/src/utils/helpers.js"), encoding="utf-8") as fh:
             helpers = fh.read()
         self.assertIn("待Emby验真", helpers)
-        self.assertLess(helpers.index("主动订阅\") || src.includes(\"频道监控\")"),
+        self.assertLess(helpers.index("TTD搜索\") || src.includes(\"频道监控\")"),
                         helpers.index('rec.channel === "pt"'))
 
 

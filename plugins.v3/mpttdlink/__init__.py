@@ -886,11 +886,9 @@ def _classify_origin_channel(ev: Any = None) -> Dict[str, str]:
             e.get("message_url"), e.get("channel_name") or sub)
         return _channel_result("channel_monitor", "channel_monitor",
                                "频道新帖命中", name)
-    if e.get("ttd"):
-        return _channel_result("ttd_search",
-                               str(e.get("trigger_type") or "ttd_search"),
-                               str(e.get("trigger_detail") or "TTD 搜索转存"),
-                               str(e.get("platform") or sub or "").strip())
+    # 2.6.48 红线：MP 下载证据优先于 TTD/115 整理阶段——最初来源
+    # 不被整理方式覆盖（MP 下载→传 115→115 网盘整理仍是 MP-PT，
+    # 8 条纯 MP-PT 曾因 is_ttd_history 误标 ttd_search）。
     if e.get("mp"):
         site = str(e.get("site") or sub or "").strip()
         act = str(e.get("activity") or "").strip().lower()
@@ -907,6 +905,11 @@ def _classify_origin_channel(ev: Any = None) -> Dict[str, str]:
             return _channel_result("mp_search", "mp_search",
                                    "定期/手动搜索", site)
         return _channel_result("unknown", "unknown", "触发方式：未知", site)
+    if e.get("ttd"):
+        return _channel_result("ttd_search",
+                               str(e.get("trigger_type") or "ttd_search"),
+                               str(e.get("trigger_detail") or "TTD 搜索转存"),
+                               str(e.get("platform") or sub or "").strip())
     if e.get("stock"):
         return _channel_result("pan115_stock", "stock",
                                "非联动存量整理", sub or "115存量")
@@ -956,13 +959,14 @@ def _split_source_label(source: Any, source_sub: Any = "") -> Tuple[str, str]:
         return ("115频道监控", src.split("/", 1)[1].strip() or sub)
     # 2.6.22 origin_source 统一「大类 · 具体来源」格式（含 MP-PT/115频道监控）
     _dot = re.match(
-        r"^(主动订阅|频道监控|手动链接|MP-PT|115频道监控)\s*·\s*(.+)$", src)
+        r"^(主动订阅|TTD搜索|频道监控|手动链接|MP-PT|115频道监控)\s*·\s*(.+)$", src)
     if _dot:
         _cat0 = "115频道监控" if _dot.group(1) == "频道监控" else _dot.group(1)
         return (_cat0, _dot.group(2).strip() or sub)
-    if "主动订阅" in src:
+    if "主动订阅" in src or "TTD搜索" in src:
         m = re.search(r"[（(]([^）)]+)[）)]", src)
-        return ("主动订阅", m.group(1).strip() if m else sub)
+        _cat1 = "TTD搜索" if "TTD搜索" in src else "主动订阅"
+        return (_cat1, m.group(1).strip() if m else sub)
     if src == "115 频道监控":
         return ("115频道监控", sub)
     if "频道监控" in src:
@@ -1061,7 +1065,7 @@ class MpTtdLink(_PluginBase):
     # 插件图标
     plugin_icon = "mpttdlink.png"
     # 插件版本
-    plugin_version = "2.6.47"
+    plugin_version = "2.6.49"
     # 插件作者
     plugin_author = "TheOne-668"
     # 作者主页
@@ -1955,12 +1959,14 @@ class MpTtdLink(_PluginBase):
             channel.lower(), channel)
         if not chan and "·" in origin:
             chan = origin.rsplit("·", 1)[-1].strip()
-        label = f"主动订阅 · {chan}" if chan else "主动订阅"
+        # 2.6.48 旧称同步：ttd_115 锁定来源表述 TTD搜索
+        # （与渠道定稿一致；首次订阅流程表述不在此列）。
+        label = f"TTD搜索 · {chan}" if chan else "TTD搜索"
         _cls = _classify_origin_channel({"claim": claim, "sub": chan})
         if _cls["origin_channel"] == "unknown":
             _cls = _channel_result("ttd_search", "ttd_search",
                                    "TTD 搜索转存", chan)
-        return {"source_cat": "主动订阅", "source_sub": chan,
+        return {"source_cat": "TTD搜索", "source_sub": chan,
                 "source": label, "origin_source": label, **_cls,
                 "origin_detail": chan}
 
@@ -1982,6 +1988,16 @@ class MpTtdLink(_PluginBase):
                 if str(rec.get("source_sub") or "") == "多渠道":
                     rec["source_sub"] = "多来源"
                 if rec.get("claim_locked") and rec.get("origin_channel"):
+                    # 2.6.48 旧称同步：记录 source/source_cat/
+                    # origin_source 内部「主动订阅」统一为 TTD搜索
+                    # 表述（首次订阅/新增订阅流程与 TG 通知表述不
+                    # 在此列）；仅 ttd_search 渠道改，MP 侧不误伤。
+                    if rec.get("origin_channel") == "ttd_search":
+                        for _fk in ("source", "source_cat",
+                                    "origin_source"):
+                            if "主动订阅" in str(rec.get(_fk) or ""):
+                                rec[_fk] = str(rec[_fk]).replace(
+                                    "主动订阅", "TTD搜索")
                     n += 1
                     continue
                 cat = str(rec.get("source_cat") or "").strip()
@@ -2000,13 +2016,22 @@ class MpTtdLink(_PluginBase):
                         "message_url": rec.get("message_url") or ""})
                     if sub == "过滤":
                         cls["origin_detail"] = "过滤"
-                elif cat == "主动订阅" or "主动订阅" in src \
+                elif cat in ("MP-PT", "MP") or "MP-PT" in src:
+                    # 2.6.48：MP 下载证据优先——is_ttd_history 只说明
+                    # 经 TTD/115 整理阶段，不覆盖最初来源（保持爱你/
+                    # 奇迹·笨小孩等 8 条纯 MP-PT 误标 ttd_search 根因）。
+                    # 多来源行 cat=主动订阅+构成文本，不走此分支。
+                    cls = _classify_origin_channel({
+                        "mp": True, "site": sub,
+                        "plugin_direct": bool(rec.get("plugin_direct")),
+                        "note_source": rec.get("note_source") or "",
+                        "activity": rec.get("subscription_activity") or ""})
+                elif cat in ("主动订阅", "TTD搜索") or "主动订阅" in src \
+                        or "TTD搜索" in src \
                         or rec.get("is_ttd_history"):
                     cls = _classify_origin_channel(
                         {"ttd": True, "platform": sub})
-                elif cat in ("MP-PT", "MP") or "MP-PT" in src \
-                        or (rec.get("channel") == "pt"
-                            and not rec.get("is_ttd_history")):
+                elif rec.get("channel") == "pt":
                     cls = _classify_origin_channel({
                         "mp": True, "site": sub,
                         "plugin_direct": bool(rec.get("plugin_direct")),
@@ -2024,8 +2049,66 @@ class MpTtdLink(_PluginBase):
                 rec.update(cls)
                 if _detail and ("构成" in _detail or "详细来源" in _detail):
                     rec["origin_detail"] = _detail
+                # 2.6.48 旧称同步（同 claim 锁定行口径）：仅
+                # ttd_search 渠道的 source/source_cat/origin_source。
+                if cls.get("origin_channel") == "ttd_search":
+                    for _fk in ("source", "source_cat", "origin_source"):
+                        if "主动订阅" in str(rec.get(_fk) or ""):
+                            rec[_fk] = str(rec[_fk]).replace(
+                                "主动订阅", "TTD搜索")
                 n += 1
         return n
+
+    @staticmethod
+    def _dedup_claim_records(transfers, downloads) -> int:
+        """2.6.48 同 claim 同文件去重（展示层，事实层不动）：
+        同一 claim、同一集数（电影整片）、同一状态、分辨率不冲突
+        （缺失不拦）的可见行只保留带画质/分辨率的一行，另一行标
+        stage_hidden_default（查看全部/筛选仍可见）。洗版双版
+        （分辨率不同/已洗版状态）与整包-分集不同行不隐藏。
+        肖申克 cloud 整理行（带画质）+ downloadhistory 补行
+        （无画质）同 claim 同落点同为 cloud_org 曾双显。"""
+        groups: Dict[str, list] = {}
+        for lst in (transfers or [], downloads or []):
+            for rec in lst or []:
+                if not isinstance(rec, dict):
+                    continue
+                cid = str(rec.get("claim_id") or "").strip()
+                if cid and not rec.get("stage_hidden_default"):
+                    groups.setdefault(cid, []).append(rec)
+        hidden = 0
+        for rows in groups.values():
+            if len(rows) < 2:
+                continue
+            def _key(r):
+                return (str(r.get("title") or "").strip(),
+                        re.sub(r"\s+", "", str(r.get("eps") or "")),
+                        str(r.get("final_status")
+                            or r.get("status") or ""))
+            by_key: Dict[tuple, list] = {}
+            for r in rows:
+                by_key.setdefault(_key(r), []).append(r)
+            for same in by_key.values():
+                if len(same) < 2:
+                    continue
+                if str(same[0].get("final_status")
+                       or same[0].get("status") or "") in (
+                        "已洗版", "洗版入库", "已删除"):
+                    continue
+                ress = {str(r.get("resolution") or "").strip().lower()
+                        for r in same} - {""}
+                if len(ress) > 1:
+                    continue  # 不同分辨率=洗版双版，分开显示
+                def _score(r):
+                    return (bool(str(r.get("quality") or "").strip())
+                            + bool(str(r.get("resolution") or "").strip())
+                            + bool(str(r.get("size") or "").strip()))
+                keep = max(same, key=_score)
+                for r in same:
+                    if r is not keep:
+                        r["stage_hidden_default"] = True
+                        hidden += 1
+        return hidden
 
     def _apply_claim_source_lock(self, transfers, downloads) -> int:
         """管线末端强制还原 claim 锁定来源（6 层覆盖结果作废）。
@@ -4205,7 +4288,8 @@ class MpTtdLink(_PluginBase):
             cat = str(r.get("source_cat") or "")
             if _pts > 0:
                 bucket = "paid"
-            elif "主动订阅" in cat or "主动订阅" in src:
+            elif "主动订阅" in cat or "主动订阅" in src \
+                    or "TTD搜索" in cat or "TTD搜索" in src:
                 bucket = "active"
             elif "频道监控" in cat or "频道监控" in src:
                 bucket = "monitor"
@@ -4269,6 +4353,7 @@ class MpTtdLink(_PluginBase):
                 try:
                     self._apply_claim_source_lock(_rt_all, _rd_all)
                     self._apply_channel_classification(_rt_all, _rd_all)
+                    self._dedup_claim_records(_rt_all, _rd_all)
                 except Exception as _lock_err:
                     logger.debug(
                         f"MpTtdLink api_snapshot claim 锁定跳过: {_lock_err}")
@@ -6830,6 +6915,8 @@ class MpTtdLink(_PluginBase):
             _locked_n = self._apply_claim_source_lock(
                 snap["recent_transfers"], snap["recent_downloads"])
             self._apply_channel_classification(
+                snap["recent_transfers"], snap["recent_downloads"])
+            self._dedup_claim_records(
                 snap["recent_transfers"], snap["recent_downloads"])
             if _locked_n:
                 logger.info(
@@ -19849,8 +19936,10 @@ class MpTtdLink(_PluginBase):
             links = self._load_links()
         except Exception as err:
             return {"changed": False, "error": str(err)}
-        # ---- 目标订阅（只看电视剧，与旧版一致；电影走回写轮询/事件监视）----
+        # ---- 目标订阅（电视剧走集级水位线；2.6.48 电影直转同样
+        # 接入整理事件刷新，肖申克整理完成曾空窗 18 分钟才刷快照）----
         targets: Dict[str, Dict[str, Any]] = {}
+        movie_tmdb_ids: set = set()
         for k in links:
             _stop = getattr(self, "_wb_stop", None)
             if _stop is not None and _stop.is_set():
@@ -19860,10 +19949,18 @@ class MpTtdLink(_PluginBase):
             except (TypeError, ValueError):
                 continue
             subscribe = self._get_subscribe(sid)
-            if subscribe is None or _media_kind(subscribe) != "tv":
+            if subscribe is None:
                 continue
             tmdb_id = self._tmdb_id_of(subscribe)
             if not tmdb_id:
+                continue
+            if _media_kind(subscribe) == "movie":
+                try:
+                    movie_tmdb_ids.add(int(tmdb_id))
+                except (TypeError, ValueError):
+                    pass
+                continue
+            if _media_kind(subscribe) != "tv":
                 continue
             try:
                 season = self._season_of(subscribe)
@@ -19917,24 +20014,37 @@ class MpTtdLink(_PluginBase):
                         continue
                     try:
                         _rt = int(_rec.get("tmdb_id"))
-                        _rs = int(_rec.get("season_num"))
-                        _re = int(_rec.get("episode_num"))
+                        _rs = int(_rec.get("season_num") or 0)
+                        _re = int(_rec.get("episode_num") or 0)
                     except (TypeError, ValueError):
                         continue
                     _rdt = self._organize_rec_time(_rec)
                     if _rdt is None or _rdt.timestamp() < _claim_floor:
                         continue
                     _stage = "SHARE_STRM" if _src == "115网盘分享" else "CD2_115"
+                    # 2.6.48：电影整理记录无季集（0/空）且 tmdb 在
+                    # 电影联动订阅内，按电影 claim 推进；新整理记录
+                    # （晚于全局水位线）置 changed，与剧集同口径
+                    # 触发回写+「TTD整理新入库」快照刷新。
+                    _is_movie_rec = (_re <= 0
+                                     and _rt in movie_tmdb_ids)
+                    if _re <= 0 and not _is_movie_rec:
+                        continue
                     _ckey = (_rt, _rs, _re, _stage)
                     if _ckey in _claim_seen:
                         continue
                     _claim_seen.add(_ckey)
                     self._claim_advance(
-                        kind="tv", tmdb_id=_rt, season=_rs, eps=[_re],
+                        kind="movie" if _is_movie_rec else "tv",
+                        tmdb_id=_rt, season=0 if _is_movie_rec else _rs,
+                        eps=[0] if _is_movie_rec else [_re],
                         action="organized", storage_stage=_stage,
                         actor="ttd_organize_watch",
                         message=f"TTD 整理成功（{_src}）",
                         event_ts=_rdt.timestamp())
+                    if _is_movie_rec and since_dt is not None \
+                            and _rdt > since_dt:
+                        changed = True
             except Exception as _cerr:
                 logger.debug(f"MpTtdLink 整理监视推进认领忽略异常: {_cerr}")
             sub_newest: Dict[str, Dict[str, Any]] = {}
@@ -28220,7 +28330,7 @@ class MpTtdLink(_PluginBase):
                 _eps = [0] if info.get("kind") == "movie" else \
                     ([int(info["episode"])] if info.get("episode") else [])
                 if _eps and info.get("tmdb_id"):
-                    self._claim_advance(
+                    _verified_n = self._claim_advance(
                         kind=info.get("kind") or "tv",
                         tmdb_id=info.get("tmdb_id"),
                         season=info.get("season") or 1, eps=_eps,
@@ -28230,6 +28340,10 @@ class MpTtdLink(_PluginBase):
                         title=str(info.get("title") or ""),
                         verified_media={"path": _path,
                                         "size_bytes": info.get("size_bytes")})
+                    # 2.6.48：电影 claim VERIFIED 完成事件触发快照
+                    # 刷新（剧集由整理监视触发，电影此前无此路径）。
+                    if _verified_n and info.get("kind") == "movie":
+                        self._request_snapshot_refresh("TTD整理新入库")
             except Exception as _verr:
                 logger.debug(f"MpTtdLink Webhook 验真推进认领忽略异常: {_verr}")
             if not getattr(self, "_integrated_notify", True):
