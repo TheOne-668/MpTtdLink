@@ -2,9 +2,66 @@
 
 **MpTtdLink 插件（MP-TTD联动）**（MoviePilot × TgtoDrive 联动，插件 ID 不变）的前端部分，与 TTD 侧 **ttd-toolbox（MP-TTD联动工具箱）** 成对使用。
 
-> 现行口径（2026-12-20）：MP 侧 **v2.6.0**、TTD 侧 **v2.4.2**、订阅助手自用版 **v1.1.0**；后端已重构为模块化包（`core/`、`db/`、`ledger/`、`wash/`、`scoring/`、`funnel/`、`gateway/`、`verifier/`、`notify/`），前端完整 Vue 源码在 `frontend/src`（Vue/Vite 工程），构建产物同步到插件根 `dist/`（served）。所有私服/路径均已通用化，支持在 `Config.vue` 中自由自定义，开箱即用。
+> 现行口径（2026-12-21）：MP 侧 **v2.6.30**、TTD 侧 **v2.4.4**、订阅助手自用版 **v1.1.0**；后端已重构为模块化包（`core/`、`db/`、`ledger/`、`wash/`、`scoring/`、`funnel/`、`gateway/`、`verifier/`、`notify/`），前端完整 Vue 源码在 `frontend/src`（Vue/Vite 工程），构建产物同步到插件根 `dist/`（served）。所有私服/路径均已通用化，支持在 `Config.vue` 中自由自定义，开箱即用。
 
 ---
+
+> 📐 **全链路架构与流程图**：见 [`docs/architecture.md`](docs/architecture.md)（系统全景、新增订阅探源、认领直转、PT 并行与失败回收、Emby Webhook 双线回写、智能洗版、Re0 门控与看门狗运维）；**转存与下载记录标注规则**：见 [`docs/records-rules.md`](docs/records-rules.md)（通用标准版）与 [`docs/records-labeling-rules.md`](docs/records-labeling-rules.md)（终极规格：全状态机矩阵 + 5 流程图 + 区域规格），与架构图并列。
+
+## 联动规则与记录标注（v2.6.30 同步）
+
+插件内「联动规则速览」已嵌入完整流程图原图，顺序与本文一致：
+
+1. **全链路联动架构流程图**（7 图 + 交互规则速查表）：见
+   [`docs/architecture.md`](docs/architecture.md)——系统全景、新增订阅探源防抢跑、
+   统一认领直转与转存待定、PT 并行与异常自愈、Emby Webhook 双线回写、
+   智能洗版、Re0 门控与看门狗运维。
+2. **转存与下载记录标注规则**（通用标准版）：见
+   [`docs/records-rules.md`](docs/records-rules.md)——端到端流水线、
+   来源列与子阶段、状态机、时间与集数与快筛、多阶段折叠与 5 大视图；
+   **终极规格**（全状态机矩阵 + 5 流程图 + 16 处根因清单 + 区域规格）：见
+   [`docs/records-labeling-rules.md`](docs/records-labeling-rules.md)。
+
+记录标注终极规格要点（v2.6.28 落地，16 处根因一次性清零）：
+
+- **最新记录**固定首屏 20 条两列各 10（过滤主动删除/已删除/过滤/补录/中间行），
+  今日不足 20 条顺延历史最新补满（右上角「今日 X 条 · 共展 20 条」），
+  今日超 20 条「展开当日剩余 X 条」；排序/判今日/卡片显示共用唯一主时间
+  `display_at`（成功终态取整理时间、其余取原时间），杜绝跨日插队。
+- **回写补建下载历史**时间按 `organize_at > transfer_at > emby_at` 取真实时间，
+  禁用补录时刻；无真实时间标 `is_backfill=true`（历史补录），不进最新记录与
+  今日快筛；存量 `direct_fallback` 批量补录按整理/Emby 真实时间校正或标历史补录。
+- **状态统一**：原「最新入库」合并为已入库·STRM/115/本地，移除「无冲突」；
+  终态悬停继承真实整理/入库时间，为空显示「已完成（时间未记录）」，
+  不出现待整理/待入库/已等待。
+- **来源子阶段 5 视图**：最新记录/转存记录（近 7 日）/筛选默认隐藏中间阶段，
+  筛选可开「显示各阶段明细」；渠道按最初来源匹配，选 115 网盘同时匹配
+  115 整理/分享 STRM；查看全部/筛选展开总表只显纯最初来源（子阶段悬停整理方式可见），
+  详情页缩进子行「↳ 115整理 / ↳ 分享STRM」，主行始终保留最初来源。
+- **集数与今日快筛**：连续集区间压缩（如共7集 · S01 E107-E113，共X集在前、
+  具体集数暗色），电影显示「电影」；今日网盘转存计电影，快筛数字与点击明细
+  同一谓词严格一致（按条）。
+
+联动规则口径（v2.6.30 与现行逻辑对齐）：新订阅 45 秒探源锁（MP 最多等 25 秒）；
+待定(P) 整理成功即解除恢复在追(R)、不等 Emby 扫到，未扫到 20 分钟内标待 Emby 验真；
+不设 1080p 硬门槛；洗版自动扫库只产候选、人工确认才执行；双源须验两个不同版本
+实文件同时真实存在；Re0 电影+剧集、免费直转、付费四条件、待定/暂停不付费；
+超时回收含失败 3 次/2 小时、SAP 3 小时孤儿、48 小时整理失败回收；选片维度
+片源→动态范围（HQ 排 10bit 前）→分辨率→高码→单集平均大小。**每次发布前按
+`docs/architecture.md` 末尾「发布前核对清单」逐项核对卡片/架构图/README 三处口径。**
+
+v2.6.30 收口（提交时间台账）：直转/补全转存提交与 PT 下载提交的真实
+时刻独立落盘 `submit_time_ledger`，不随转存待定解除销毁；整理/分享行
+按 sid+集（tmdb 兜底）继承 `transfer_at`/`submit_at`，悬停显真实提交
+时间，存量无证据显 `—` 不编造。悬停时间校验前置：非已转存阶段初始
+时间与整理同刻且无真实证据清为 `—`；TTD 历史行不误标 MP-PT/下载提交。
+快照合并有 id 按 `(channel, id)` 严格去重；115 整理原始路径含链接
+转存/机器人归手动链接/机器人；分享溯源同剧加 tmdb 兜底、TTD 历史候选
+以早于整理 >120 秒为门；白名单 advanced 括号片名正则修复。
+
+流程图在插件内由 mermaid 源码预渲染为 SVG 嵌入
+（`frontend/src/rulesFlows.js`，无运行时依赖）；改图先改 `docs/` 下 md 原稿，
+再重新渲染该文件，勿手改 SVG。
 
 ## 前端工程（Vue 源码）
 
@@ -34,7 +91,7 @@
 ## 后端（Python）说明
 
 插件后端由入口 `__init__.py` 与 9 个职责清晰的子包组成（`core/`、`db/`、`ledger/`、`wash/`、`scoring/`、`funnel/`、`gateway/`、`verifier/`、`notify/`）。
-当前版本 `2.6.0`（与 `package.v3.json` 的 `version` 对碰，单测守卫）。**前端与后端分离**：
+当前版本 `2.6.30`（与 `package.v3.json` 的 `version` 对碰，单测守卫）。**前端与后端分离**：
 - 改界面 → 只动 `frontend/src/`，构建同步 dist 后不用重启 MP
 - 改接口/数据 → 改 `__init__.py`，**必须重启 `moviepilot-v3` 容器**
 
@@ -111,7 +168,7 @@ v2.5.27 全量：MP 侧 198 条（FAIL 0 / ERROR 0 / SKIP 3，3 条为无
 **MP 实际服务的是容器内 `/app/app/plugins/mpttdlink/`，不是宿主 `/config/local-plugins/`！**
 
 ```
-宿主 /volume2/docker/moviepilot/config/local-plugins/MpTtdLink/plugins.v3/mpttdlink/
+宿主 <MP配置目录>/local-plugins/MpTtdLink/plugins.v3/mpttdlink/
 容器 /app/app/plugins/mpttdlink/        ← MP 真正加载这个（必须 docker cp 写进去）
 ```
 
@@ -123,7 +180,7 @@ v2.5.27 全量：MP 侧 198 条（FAIL 0 / ERROR 0 / SKIP 3，3 条为无
 
 ```bash
 # 1. 先写宿主
-cp <新文件> /volume2/docker/moviepilot/config/local-plugins/MpTtdLink/plugins.v3/mpttdlink/dist/assets/<文件名>
+cp <新文件> <MP配置目录>/local-plugins/MpTtdLink/plugins.v3/mpttdlink/dist/assets/<文件名>
 
 # 2. 再 docker cp 推进容器
 docker cp <新文件> moviepilot-v3:/app/app/plugins/mpttdlink/dist/assets/<文件名>
@@ -187,7 +244,7 @@ curl -s 'http://127.0.0.1:3000/api/v1/plugin/remotes?token=<mp_token>' | python3
 docker exec moviepilot-v3 sha256sum /app/app/plugins/mpttdlink/dist/assets/remoteEntry.js | cut -c1-12
 
 # 看客户端实际请求的文件名（是不是还在请求旧哈希文件）
-docker logs moviepilot-v3 --since 5m 2>&1 | grep '<NAS_IP>' | grep 'mpttdlink/dist/assets' | tail -20
+docker logs moviepilot-v3 --since 5m 2>&1 | grep '<客户端IP>' | grep 'mpttdlink/dist/assets' | tail -20
 ```
 
 ### 本次采纳的方案
@@ -220,6 +277,6 @@ docker logs moviepilot-v3 --since 5m 2>&1 | grep '<NAS_IP>' | grep 'mpttdlink/di
 ## 备份与恢复（2026-12-13）
 
 每日自动备份（约 04:51，Muse 定时任务 mpttdlink-daily-backup）：
-脚本 `/volume2/docker/源码库/mpttdlink-backups/backup-mpttdlink.sh`，
+脚本位于源码库同级 `mpttdlink-backups/backup-mpttdlink.sh`，
 备份代码+配置+plugindata 到 `mpttdlink-backups/auto/`，保留最近 14 份。
 误删插件恢复步骤见备份包内 RESTORE.md 与 frontend/REBUILD.md §66。
