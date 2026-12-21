@@ -262,6 +262,12 @@ ORGANIZE_A_SIDE_INTERVAL = 120  # 秒：整理监视 A 侧逐订阅候选检查�
 # （原因「转存待入库」，订阅助手 transfer_pending 来源多来源仲裁）；整理成功
 # 即解除，失败 3 次/需人工解除，2 小时无整理成功（含未识别）超时解除+通知。
 TRANSFER_PENDING_KEY = "transfer_pending"
+# 2.6.30 提交时间台账：直转/补全转存提交与 PT 下载提交的真实时刻独立
+# 落盘（plugindata submit_time_ledger），不随 transfer_pending 解除删除；
+# 快照整理/分享行按 sid+集（tmdb 兜底）继承 transfer_at/submit_at，
+# 悬停显示真实提交时间。存量无证据不编造（保持 —）。
+SUBMIT_LEDGER_KEY = "submit_time_ledger"
+SUBMIT_LEDGER_KEEP_DAYS = 180
 TRANSFER_PENDING_TIMEOUT = 2 * 3600  # 秒：转存后无整理成功超时解除
 TRANSFER_PENDING_CHECK_INTERVAL = 120  # 秒：巡检整理成功复核节流（每记录）
 TRANSFER_PENDING_REASSERT_INTERVAL = 300  # 秒：登记重申节流（防事件丢失）
@@ -765,8 +771,13 @@ def _origin_label(cand: Any = None, org_path: Any = "", sid: Any = None,
         return "频道监控"
     if "自动转存" in path:
         return "主动订阅"
-    if "链接转存" in path:
-        return "主动订阅" if (cand_source or sid) else "手动链接"
+    if "链接转存" in path or "机器人" in path or re.search(
+            r"(?<![a-z])bot(?![a-z])|telegram", path, re.I):
+        # 2.6.30：链接转存/机器人目录是手动链接证据，但订阅直转也落
+        # 「链接转存-机器人-TTD」目录——候选带明确渠道（观影/Re0 等
+        # 订阅搜索候选）时认主动订阅，无候选证据才归手动链接，
+        # 裸 sid 不算证据。
+        return "主动订阅" if cand_source else "手动链接"
     if str(c.get("channel_title") or "").strip() or \
             str(c.get("message_url") or "").strip():
         return "频道监控"
@@ -819,7 +830,9 @@ def _split_source_label(source: Any, source_sub: Any = "") -> Tuple[str, str]:
         return ("MP-PT", src[len("MP-PT/"):].strip() or sub)
     if src.startswith("115监控/") or src.startswith("115频道监控/"):
         return ("115频道监控", src.split("/", 1)[1].strip() or sub)
-    _dot = re.match(r"^(主动订阅|频道监控|手动链接)\s*·\s*(.+)$", src)
+    # 2.6.22 origin_source 统一「大类 · 具体来源」格式（含 MP-PT/115频道监控）
+    _dot = re.match(
+        r"^(主动订阅|频道监控|手动链接|MP-PT|115频道监控)\s*·\s*(.+)$", src)
     if _dot:
         _cat0 = "115频道监控" if _dot.group(1) == "频道监控" else _dot.group(1)
         return (_cat0, _dot.group(2).strip() or sub)
@@ -837,6 +850,9 @@ def _split_source_label(source: Any, source_sub: Any = "") -> Tuple[str, str]:
     if src in ("115 网盘整理", "115 分享整理"):
         return ("115", src.replace("115 ", ""))
     if "MP-PT" in src or src == "MP 整理":
+        if "MP-PT" in src and not sub:
+            _m_pt = re.search(r"[（(]([^）)]+)[）)]", src)
+            sub = _m_pt.group(1).strip() if _m_pt else ""
         return ("MP-PT" if "MP-PT" in src else "MP", sub if "MP-PT" in src else "整理")
     return (src or "—", sub)
 
@@ -921,7 +937,7 @@ class MpTtdLink(_PluginBase):
     # 插件图标
     plugin_icon = "mpttdlink.png"
     # 插件版本
-    plugin_version = "2.6.21"
+    plugin_version = "2.6.30"
     # 插件作者
     plugin_author = "TheOne-668"
     # 作者主页
@@ -4750,7 +4766,7 @@ class MpTtdLink(_PluginBase):
                 {"component": "summary",
                  "props": {"style": "padding: 12px 16px; cursor: pointer; font-weight: 600; "
                                     "font-size: 13px; user-select: none; list-style: none; outline: none;"},
-                 "text": f"▸ 点击展开查看联动规则（共 {len(rule_items) + 6} 条）"},
+                 "text": f"▸ 点击展开查看联动规则（共 {len(rule_items) + 6 + 13} 条）"},
                 {"component": "div",
                  "props": {"style": "width: 100%; padding: 4px 0 8px;"},
                  "content": [{"component": "VRow", "content": rule_cols}]},
@@ -6070,6 +6086,46 @@ class MpTtdLink(_PluginBase):
         return ""
 
     @staticmethod
+    def _retain_records_90d(records, cap=2500):
+        """90 天留存均衡：总量超 cap 时，近 7 天保底 1200 条，
+        更早记录按周轮转保留，保证 90 天跨度不被批量整理挤掉。"""
+        if len(records) <= cap:
+            return records
+        now = datetime.now(timezone.utc)
+        recent, older = [], []
+        for r in records:
+            t = MpTtdLink._parse_time(r.get("at_raw") or "")
+            if t is not None and (now - t).days <= 7:
+                recent.append(r)
+            else:
+                older.append(r)
+        keep_recent = recent[:1200]
+        budget = cap - len(keep_recent)
+        if budget <= 0:
+            return keep_recent[:cap]
+        buckets = {}
+        for r in older:
+            t = MpTtdLink._parse_time(r.get("at_raw") or "")
+            key = t.strftime("%Y-%W") if t else "unknown"
+            buckets.setdefault(key, []).append(r)
+        picked = []
+        keys = sorted(buckets.keys(), reverse=True)
+        idx = 0
+        while len(picked) < budget:
+            progressed = False
+            for k in keys:
+                if idx < len(buckets[k]) and len(picked) < budget:
+                    picked.append(buckets[k][idx])
+                    progressed = True
+            if not progressed:
+                break
+            idx += 1
+        out = keep_recent + picked
+        out.sort(key=lambda r: MpTtdLink._parse_time(r.get("at_raw") or "")
+                 or datetime(1970, 1, 1, tzinfo=timezone.utc), reverse=True)
+        return out
+
+    @staticmethod
     def _slice_recent_transfers_balanced(records: List[Dict[str, Any]], limit: int = SNAPSHOT_RECENT_LIMIT) -> List[Dict[str, Any]]:
         """分渠道保底切片：防止当日 300+ 条 115 整理/分享整理把前 200 条全部挤满导致「主动订阅」或扣分记录筛不出结果。
         保留最新扣分记录(>=100)、主动订阅(>=150)、115频道监控(>=100)、115网盘整理(<=200) 及其他记录，按原始先后去重合并。"""
@@ -6144,15 +6200,28 @@ class MpTtdLink(_PluginBase):
                 # SNAPSHOT_RECENT_LIMIT 条 + *_total 报全量（存储原量不动，
                 # snap 为浅拷贝、替换键不回写存储）。前端计数已改读 total。
                 self._update_snap_meta_cache(snap)
-                for _rk in ("recent_transfers", "recent_downloads"):
-                    _rl = snap.get(_rk)
-                    _rl = _rl if isinstance(_rl, list) else []
+                # 2.6.26：存量快照即时套用记录标注终稿（深拷贝不回写存储），
+                # 今日全部真实记录不被 200 条切片挤掉（最新记录取当日全部）。
+                _rt_all = copy.deepcopy(snap.get("recent_transfers") or [])
+                _rd_all = copy.deepcopy(snap.get("recent_downloads") or [])
+                self._apply_records_labeling_rules(_rt_all, _rd_all)
+                _today_cst = datetime.now(_CST_TZ).strftime("%Y-%m-%d")
+                def _keep_today(rows, sliced):
+                    seen = {id(r) for r in sliced}
+                    extra = [r for r in rows if id(r) not in seen
+                             and not r.get("is_backfill")
+                             and self._cst_date(r.get("real_at") or r.get("at_raw")) == _today_cst]
+                    return sliced + extra
+                for _rk, _rl in (("recent_transfers", _rt_all),
+                                 ("recent_downloads", _rd_all)):
                     snap[_rk + "_total"] = len(_rl)
                     if _rk == "recent_transfers":
                         _sliced = self._slice_recent_transfers_balanced(_rl, SNAPSHOT_RECENT_LIMIT)
-                        snap[_rk] = self._enrich_snapshot_records_for_ui(_sliced, channel="cloud")
+                        snap[_rk] = self._enrich_snapshot_records_for_ui(
+                            _keep_today(_rl, _sliced), channel="cloud")
                     else:
-                        snap[_rk] = self._enrich_snapshot_records_for_ui(_rl[:SNAPSHOT_RECENT_LIMIT], channel="pt")
+                        snap[_rk] = self._enrich_snapshot_records_for_ui(
+                            _keep_today(_rl, _rl[:SNAPSHOT_RECENT_LIMIT]), channel="pt")
                 _qc_live = dict(snap.get("quick_config") or {})
                 _qc_live["auto_wash_scan"] = bool(
                     getattr(self, "_auto_wash_scan", True))
@@ -8526,7 +8595,10 @@ class MpTtdLink(_PluginBase):
                     "size": r.get("size") or "",
                     "torrent_name": str(r.get("torrent_name") or "").strip(),
                     "points": r.get("points"),
+                    "id": r.get("id"),
+                    "tmdb_id": r.get("tmdb_id") or b.get("tmdb_id"),
                     "transfer_at": r.get("transfer_at") or r.get("at_raw") or "",
+                    "submit_at": r.get("submit_at") or "",
                     "organize_at": r.get("organize_at") or "",
                     "is_unlocked": bool(r.get("is_unlocked")),
                     "status": r.get("status") or "已转存",
@@ -8534,6 +8606,10 @@ class MpTtdLink(_PluginBase):
                     "error_msg": str(r.get("error_msg") or ""),
                     "reason": str(r.get("reason") or ""),
                     "channel": "cloud",
+                    "real_at": r.get("real_at") or "",
+                    "is_backfill": bool(r.get("is_backfill")),
+                    "organized_via": r.get("organized_via") or "",
+                    "kind": b.get("kind") or "",
                 })
         cloud_extra = self._collect_ttd_cloud_activity(snap["shows"], today, full=full)
         for item in (cloud_extra.get("records") or []):
@@ -8569,24 +8645,30 @@ class MpTtdLink(_PluginBase):
                 recent_all.append(dict(_pr))
         except Exception as _keep_err:
             logger.debug(f"MpTtdLink 保留历史主动订阅转存记录跳过: {_keep_err}")
-        # 按 (title, eps, at_raw[:16], status, source) 去重（保留带积分/详情的订阅项优先）
+        # 2.6.30 去重：有 id 按 (channel, str(id)) 严格去重（不含 source，
+        # 同一记录多路收录/上一版快照合并只留第一条新鲜版）；无 id 退化
+        # (title, eps, at_raw[:16], status)，同样不含 source——来源标注
+        # 变化不应让同一条记录变成双胞胎。
         dedup_cloud: List[Dict[str, Any]] = []
         seen_cloud: set = set()
         for r in recent_all:
-            key = (
-                str(r.get("title") or "").strip(),
-                str(r.get("eps") or "").strip(),
-                str(r.get("at_raw") or "")[:16],
-                str(r.get("status") or "").strip(),
-                str(r.get("source") or "").strip(),
-            )
+            if r.get("id") not in (None, ""):
+                key = (str(r.get("channel") or "cloud"), str(r.get("id")))
+            else:
+                key = (
+                    str(r.get("title") or "").strip(),
+                    str(r.get("eps") or "").strip(),
+                    str(r.get("at_raw") or "")[:16],
+                    str(r.get("status") or "").strip(),
+                )
             if key in seen_cloud:
                 continue
             seen_cloud.add(key)
             dedup_cloud.append(r)
         dedup_cloud.sort(key=lambda r: MpTtdLink._parse_time(r.get("at_raw") or "") or datetime(1970, 1, 1, tzinfo=timezone.utc), reverse=True)
-        # v1.3.33：快照存 90 天的分组记录（上限 800 组；原始记录上万条已在收集侧汇总）。
-        snap["recent_transfers"] = dedup_cloud[:800]
+        # 2.6.28 收官：90 天留存分页——整理/频道/PT 分页扩容后，
+        # 快照分组上限 800→2500，避免分享批量整理把 90 天记录挤到只剩数日。
+        snap["recent_transfers"] = self._retain_records_90d(dedup_cloud, 2500)
         self._enrich_record_emby_times(snap["recent_transfers"], force=full)
         totals["today_cloud_organize_count"] = int(cloud_extra.get("today_organize_count") or 0)
         totals["today_monitor_scanned"] = int(cloud_extra.get("today_monitor_scanned") or 0)
@@ -8597,13 +8679,23 @@ class MpTtdLink(_PluginBase):
         recent_dl, _recent_dl_err = self._collect_recent_downloads(snap["shows"], today)
         snap["recent_downloads"] = recent_dl
         self._enrich_record_emby_times(snap["recent_downloads"], force=full)
+        # 2.6.28（终极规格#16 管线顺序）：先恢复最初来源再分享/洗版溯源，
+        # 否则被洗版本在来源未还原时落成「115 网盘整理」。
+        self._fix_record_labels(snap["recent_transfers"], snap["recent_downloads"], snap["shows"])
         # 2.5.18：分享整理行标注最初来源并继承画质/体积（积分只计原始来源一次）
         self._annotate_share_origin(snap["recent_transfers"], snap["recent_downloads"])
-        # 2.6.18：来源/状态标签一致性收尾（主动订阅来源保留 + Emby 未验真不标已入库）
-        self._fix_record_labels(snap["recent_transfers"], snap["recent_downloads"], snap["shows"])
+        # 2.6.30 提交时间台账：整理/分享行按 sid+集继承真实转存/PT 提交
+        # 时间（直转提交落盘 + 下载历史证据回填）；无证据保持空显 —。
+        self._submit_ledger_backfill(snap["recent_transfers"],
+                                     snap["recent_downloads"])
+        self._apply_submit_ledger(snap["recent_transfers"],
+                                  snap["recent_downloads"])
         # 2.6.19 同一文件多阶段关联：默认隐藏中间阶段，查看全部/筛选/详情显示全部
         snap["recent_transfers"], snap["recent_downloads"] = \
             self._merge_stage_records(snap["recent_transfers"], snap["recent_downloads"])
+        # 2.6.26 记录标注终稿收尾：状态统一/无冲突移除/真实时间/存量补录清洗
+        self._apply_records_labeling_rules(
+            snap["recent_transfers"], snap["recent_downloads"])
         # B-S9：最近下载源不可用时记在独立字段 recent_downloads_error（None=源正常），
         # 绝不写进 snap["errors"]——那会翻转 snap["ok"]，把局部源故障升级成快照失败。
         snap["recent_downloads_error"] = _recent_dl_err
@@ -8617,6 +8709,99 @@ class MpTtdLink(_PluginBase):
             and not r.get("is_failed") and not r.get("is_ttd_history")
         )
         totals["pt_failed_count"] = sum(1 for r in recent_dl if r.get("is_failed"))
+
+
+    @staticmethod
+    def _detailed_origin_evidence(rec, all_recs):
+        """2.6.22 详细来源证据聚合：同剧（sid 优先、标题兜底）+ 集数重叠
+        的已入库详细来源记录（MP-PT/站名、主动订阅·渠道、115监控/频道）
+        聚合为 (cat, sub, detail)。单来源原样返回；同大类多具体来源
+        sub=多站/多渠道/多频道，detail 列明构成；多大大类取证据最多
+        的大类、sub=多来源。无证据返回 None，绝不编造渠道。
+        背景：直转兜底整季包（炼气十万年/喜人奇妙夜/完美世界/遮天
+        00:12 批量生成）无 transferred 候选、无 integrated ctx，
+        旧逻辑只凭 sid 裸标「主动订阅」；其重叠集的真实详细来源
+        在同快照的转存/下载记录里（多为 MP-PT 多站），必须补。"""
+        def _eps_of(r):
+            return {int(x) for x in re.findall(
+                r"E(\d{1,4})", str(r.get("eps") or ""), re.I)}
+        def _cat_sub(r):
+            cat = str(r.get("source_cat") or "").strip()
+            sub = str(r.get("source_sub") or "").strip()
+            src = str(r.get("origin_source") or r.get("source") or "").strip()
+            if not sub or not cat:
+                c2, s2 = _split_source_label(src, sub)
+                cat = cat or c2
+                sub = sub or s2
+            if cat == "频道监控":
+                cat = "115频道监控"
+            return cat, sub
+        rec_eps = _eps_of(rec)
+        rec_title = str(rec.get("title") or "").strip()
+        counts = {}
+        _seen_ev = set()
+        _ev_eps = set()
+        for r in all_recs or []:
+            if r is rec or not isinstance(r, dict):
+                continue
+            if r.get("is_failed") or str(r.get("status") or "") in (
+                    "已删除", "过滤", "整理失败", "下载失败", "转存失败"):
+                continue
+            if rec.get("sid") is not None and r.get("sid") is not None:
+                if str(rec["sid"]) != str(r["sid"]):
+                    continue
+            elif not rec_title or rec_title != str(r.get("title") or "").strip():
+                continue
+            r_eps = _eps_of(r)
+            if rec_eps and r_eps and not (rec_eps & r_eps):
+                continue
+            if bool(rec_eps) != bool(r_eps):
+                continue
+            cat, sub = _cat_sub(r)
+            if not sub or cat in ("", "—", "115", "未知来源",
+                                  "115网盘整理", "115分享整理"):
+                continue
+            if sub in ("直转兜底", "渠道未知", "多站", "多渠道",
+                       "多频道", "多来源") or sub.endswith("等"):
+                continue
+            _ev_key = (cat, sub, str(r.get("eps") or ""))
+            if _ev_key in _seen_ev:
+                continue
+            _seen_ev.add(_ev_key)
+            _ev_eps |= (r_eps & rec_eps) if rec_eps else set()
+            counts[(cat, sub)] = counts.get((cat, sub), 0) + 1
+        if not counts:
+            return None
+        # TTD 历史行本就源于订阅提交：同片既有主动订阅渠道证据
+        # （Re0/观影）又有 MP-PT 另一版下载时，渠道证据优先，
+        # 不标含糊「多来源」（大鱼海棠/让子弹飞/八佰 实证）。
+        if rec.get("is_ttd_history") and any(
+                c == "主动订阅" for c, _ in counts):
+            counts = {k: v for k, v in counts.items()
+                      if k[0] == "主动订阅"}
+        by_cat = {}
+        for (cat, sub), n in counts.items():
+            by_cat.setdefault(cat, {})[sub] = n
+        cat = max(by_cat, key=lambda c: sum(by_cat[c].values()))
+        subs = by_cat[cat]
+        detail = "、".join(
+            f"{sub}×{n}" for sub, n in
+            sorted(subs.items(), key=lambda kv: -kv[1])[:6])
+        if len(counts) == 1:
+            _only = next(iter(subs))
+            # 整季大包只有零星重叠证据时不整包冒充单站来源
+            # （完美世界 288 集仅 1 条憨憨证据实证），标「站名等」。
+            if len(rec_eps) >= 20 and len(_ev_eps) * 2 < len(rec_eps):
+                _only = f"{_only}等"
+            return cat, _only, detail
+        if len(by_cat) > 1:
+            detail = "、".join(
+                f"{c}/{sub}×{n}" for (c, sub), n in
+                sorted(counts.items(), key=lambda kv: -kv[1])[:6])
+            return cat, "多来源", detail
+        sub = {"MP-PT": "多站", "主动订阅": "多渠道",
+               "115频道监控": "多频道"}.get(cat, "多来源")
+        return cat, sub, detail
 
     def _fix_record_labels(self, transfers, downloads, shows_list) -> None:
         """2.6.18 来源/状态一致性：
@@ -8637,17 +8822,25 @@ class MpTtdLink(_PluginBase):
                 if b.get("title"):
                     _by_title[str(b["title"])] = b
             _now = time.time()
-            for rec in list(transfers or []) + list(downloads or []):
+            _all_recs = [r for r in list(transfers or [])
+                         + list(downloads or []) if isinstance(r, dict)]
+            for rec in _all_recs:
                 if not isinstance(rec, dict):
                     continue
                 if str(rec.get("source") or "") == "115 网盘整理" or (
                         str(rec.get("source") or "") == "115 分享整理"
-                        and not str(rec.get("origin_source") or "").strip()):
+                        and not str(rec.get("origin_source") or "").strip()) or (
+                        # 2.6.22 note 只落直转兜底/渠道未知时，快照侧
+                        # 仍可用 ctx/重叠证据升级为真实渠道
+                        rec.get("is_ttd_history")
+                        and str(rec.get("source_sub") or "").strip() in (
+                            "", "直转兜底", "渠道未知")):
                     # 2.6.19 存量分享整理行无最初来源时，同样按提交时
                     # 来源快照（integrated ctx）恢复，有证据才恢复。
                     if str(rec.get("source") or "") == "115 分享整理":
                         rec["organize_method"] = "115/分享整理"
-                    elif str(rec.get("source") or "") == "115 网盘整理":
+                    elif str(rec.get("source") or "") == "115 网盘整理" \
+                            or rec.get("is_ttd_history"):
                         rec["organize_method"] = "115/网盘整理"
                     _show = (_by_sid.get(str(rec.get("sid")))
                              or _by_title.get(str(rec.get("title") or "")) or {})
@@ -8663,6 +8856,7 @@ class MpTtdLink(_PluginBase):
                             if isinstance(_v, dict) and _v:
                                 _cand = _v
                                 break
+                    _ev = self._detailed_origin_evidence(rec, _all_recs)
                     if _cand:
                         _origin = _origin_label(
                             _cand, str(_cand.get("org_source_path") or ""),
@@ -8673,21 +8867,42 @@ class MpTtdLink(_PluginBase):
                                      ("provider", "provider_label")),
                             _cand.get("resource_url"))
                         if _origin in ("主动订阅", "频道监控", "手动链接"):
-                            rec["origin_source"] = (
-                                f"{_origin} · {_chan}" if _chan else _origin)
-                            rec["source"] = (
-                                f"{_origin}（{_chan}）" if _chan else _origin)
+                            if not _chan and _ev and _ev[0] in (
+                                    _origin, "115频道监控"):
+                                # 2.6.22 ctx 只知大类不知渠道时，
+                                # 用同剧重叠集详细证据补渠道。
+                                _chan = _ev[1]
+                                rec["origin_detail"] = _ev[2]
+                            if not _chan:
+                                # 2.6.22 无渠道证据不裸标：直转兜底
+                                # 包标明生成路径，普通行标渠道未知。
+                                _chan = ("直转兜底"
+                                         if rec.get("is_ttd_history")
+                                         else "渠道未知")
+                            rec["origin_source"] = f"{_origin} · {_chan}"
+                            rec["source"] = f"{_origin}（{_chan}）"
                             rec["source_cat"] = _origin
                             # 2.6.19 详细来源：渠道必须落 source_sub，
                             # 否则前端 source_cat 非空时不再解析括号、
                             # 观影/SeedHub 等详细来源被吞。
                             rec["source_sub"] = _chan
+                    elif _ev:
+                        # 2.6.22 无 ctx 时按同剧重叠集详细证据恢复
+                        # 最初来源（直转兜底整季包多为 MP-PT 多站，
+                        # 不再只凭 sid 裸标主动订阅）。
+                        _cat_e, _sub_e, _detail_e = _ev
+                        rec["origin_source"] = f"{_cat_e} · {_sub_e}"
+                        rec["origin_detail"] = _detail_e
+                        rec["source"] = f"{_cat_e}（{_sub_e}）"
+                        rec["source_cat"] = _cat_e
+                        rec["source_sub"] = _sub_e
                     elif rec.get("is_ttd_history") and rec.get("sid"):
-                        rec["origin_source"] = "主动订阅"
-                        rec["source"] = "主动订阅"
+                        # 2.6.22 确实无任何渠道证据：标明直转兜底
+                        # 生成路径，不编造观影/Re0 等渠道，也不裸标。
+                        rec["origin_source"] = "主动订阅 · 直转兜底"
+                        rec["source"] = "主动订阅（直转兜底）"
                         rec["source_cat"] = "主动订阅"
-                        if not str(rec.get("source_sub") or "").strip():
-                            rec["source_sub"] = ""
+                        rec["source_sub"] = "直转兜底"
                 # 2.6.19 通用详细来源兜底：source 带括号渠道但
                 # source_sub 为空时解析落盘（存量记录同理恢复）。
                 if not str(rec.get("source_sub") or "").strip():
@@ -8697,6 +8912,79 @@ class MpTtdLink(_PluginBase):
                         rec["source_sub"] = _sub_b
                         if not str(rec.get("source_cat") or "").strip():
                             rec["source_cat"] = _cat_b
+                # 2.6.30 来源归因：115 整理原始路径含机器人/链接转存是
+                # 手动链接强证据（机器人投递/手动贴链接），归手动链接/
+                # 机器人；链接转存仅覆盖弱证据（空/115存量/直转兜底/
+                # 渠道未知/TTD 裸标），不覆盖观影/Re0/MP-PT 等详细证据。
+                _opath = str(rec.get("original_source_path")
+                             or rec.get("source_path") or "")
+                _is_org_row = (
+                    str(rec.get("organize_method") or "") in (
+                        "115/网盘整理", "115/分享整理")
+                    or str(rec.get("source") or "") in (
+                        "115 网盘整理", "115 分享整理")
+                    or rec.get("is_ttd_history"))
+                if _opath and _is_org_row:
+                    _weak = (
+                        not str(rec.get("origin_source") or "").strip()
+                        or str(rec.get("source_cat") or "") in (
+                            "", "115", "115存量")
+                        or str(rec.get("source_sub") or "") in (
+                            "", "直转兜底", "渠道未知", "TTD"))
+                    _is_bot_path = ("机器人" in _opath or bool(re.search(
+                        r"(?<![a-z])bot(?![a-z])|telegram", _opath, re.I)))
+                    if (_is_bot_path or "链接转存" in _opath) and _weak                             and str(rec.get("source_cat") or "") != "MP-PT":
+                        _sub_p = "机器人" if _is_bot_path else "链接转存"
+                        rec["origin_source"] = f"手动链接 · {_sub_p}"
+                        rec["source"] = f"手动链接（{_sub_p}）"
+                        rec["source_cat"] = "手动链接"
+                        rec["source_sub"] = _sub_p
+                # 2.6.22 裸标收尾：主动订阅/频道监控/手动链接行
+                # source_sub 仍为空时，先认同刻详细重复事件（订阅
+                # 事件无标题无渠道、另一路已带 Re0 等渠道：补渠道
+                # 并默认隐藏重复行，查看全部仍可见），再认同大类
+                # 重叠证据，最后标渠道未知——永不裸标、不编造。
+                _cat_now = str(rec.get("source_cat") or "").strip()
+                if not str(rec.get("source_sub") or "").strip() and (
+                        _cat_now in ("主动订阅", "频道监控", "手动链接",
+                                     "115频道监控")
+                        or str(rec.get("source") or "").strip() in (
+                            "主动订阅", "频道监控", "手动链接")):
+                    _cat_now = _cat_now or str(rec.get("source") or "").strip()
+                    _dup = None
+                    for _r in _all_recs:
+                        if _r is rec:
+                            continue
+                        if str(_r.get("title") or "") != str(
+                                rec.get("title") or ""):
+                            continue
+                        if str(_r.get("at_raw") or "") != str(
+                                rec.get("at_raw") or ""):
+                            continue
+                        _c_d, _s_d = _split_source_label(
+                            _r.get("origin_source") or _r.get("source") or "",
+                            _r.get("source_sub") or "")
+                        if _s_d and _c_d == _cat_now:
+                            _dup = _s_d
+                            break
+                    if _dup:
+                        rec["source_sub"] = _dup
+                        rec["source"] = f"{_cat_now}（{_dup}）"
+                        rec["stage_hidden_default"] = True
+                    else:
+                        _ev2 = self._detailed_origin_evidence(
+                            rec, _all_recs)
+                        if _ev2 and _ev2[0] == _cat_now:
+                            rec["source_sub"] = _ev2[1]
+                            rec["origin_detail"] = _ev2[2]
+                            rec["source"] = f"{_cat_now}（{_ev2[1]}）"
+                        else:
+                            rec["source_sub"] = "渠道未知"
+                            rec["source"] = f"{_cat_now}（渠道未知）"
+                    rec["source_cat"] = _cat_now
+                    if not str(rec.get("origin_source") or "").strip():
+                        rec["origin_source"] = (
+                            f"{_cat_now} · {rec['source_sub']}")
                 # 2.6.19 来源显示口径（哥哥定）：115/分享整理默认不
                 # 显示、只显示最初来源；整理方式降为悬停次要信息
                 # （organize_method），最初来源不被整理阶段覆盖。
@@ -8717,9 +9005,19 @@ class MpTtdLink(_PluginBase):
                         rec["source_cat"] = _cat_o
                         rec["source_sub"] = _sub_o
                     elif str(rec.get("source") or "") == "115 分享整理":
-                        rec["source"] = "未知来源"
-                        rec["source_cat"] = "未知来源"
-                        rec["source_sub"] = ""
+                        # 2.6.28（终极规格#13）：downloader=TTD 归
+                        # 主动订阅/TTD；纯 115 存量转 STRM 标「115存量」，
+                        # 不再标吓人的「未知来源」，也不编造渠道。
+                        if str(rec.get("downloader") or "").strip() == "TTD" \
+                                or rec.get("is_ttd_history"):
+                            rec["source"] = "主动订阅（TTD）"
+                            rec["source_cat"] = "主动订阅"
+                            rec["source_sub"] = "TTD"
+                            rec["origin_source"] = "主动订阅 · TTD"
+                        else:
+                            rec["source"] = "115存量"
+                            rec["source_cat"] = "115存量"
+                            rec["source_sub"] = ""
                 # 来源修正后阶段同步重算，避免主动订阅仍标 LOCAL
                 if str(rec.get("status") or "") in (
                         "已入库", "最新入库", "洗版入库", "已洗版", "已整理"):
@@ -8883,6 +9181,14 @@ class MpTtdLink(_PluginBase):
                 chain.sort(key=lambda c: str(c.get("at_raw") or ""))
                 fin["stage_chain"] = chain
             if linked_recs:
+                # 2.6.26 阶段分组：详情页同集子行紧贴主行下方靠 stage_group 归组。
+                _grp = f"{fin.get('title')}|{fin.get('eps')}|{fin.get('at_raw')}"
+                fin["stage_group"] = _grp
+                fin["stage_role"] = "strm" if fin_stage == "share" else "organize"
+                for _st_g, _r_g in linked_recs:
+                    _r_g["stage_group"] = _grp
+                    _r_g["stage_role"] = ("primary" if _st_g in ("pt", "transfer")
+                                          else "organize")
                 # 最初来源行 = pt/transfer 优先，其次网盘整理行；
                 # 中间阶段行默认隐藏，最初行带最终状态显示。
                 origin_recs = [r for st, r in linked_recs if st in ("pt", "transfer")]
@@ -8890,6 +9196,19 @@ class MpTtdLink(_PluginBase):
                 keep["final_status"] = str(fin.get("status") or "")
                 keep["final_storage_stage"] = str(fin.get("storage_stage") or "")
                 keep["has_final_stage"] = True
+                # 最初行带最终状态显示，悬停时间线也须带最终阶段的
+                # 整理/Emby 证据：PT 行本身无 MP 整理记录（organize_at
+                # 空），不透传就会已入库却显示「待整理/旧版登记」
+                # （《现在就出发》实证）。整理时间取最终行 organize_at，
+                # 缺失时取其 at_raw（分享/网盘整理行 at_raw 即整理时刻）。
+                if not str(keep.get("organize_at") or "").strip():
+                    keep["organize_at"] = str(
+                        fin.get("organize_at") or fin.get("at_raw") or "")
+                if fin.get("emby_at"):
+                    keep["emby_at"] = fin["emby_at"]
+                    keep.pop("emby_preexisting", None)
+                if fin.get("emby_path") and not keep.get("emby_path"):
+                    keep["emby_path"] = fin["emby_path"]
                 fin["stage_hidden_default"] = True
                 for st, r in linked_recs:
                     if r is not keep:
@@ -8956,6 +9275,235 @@ class MpTtdLink(_PluginBase):
             return out
         return _dedup_exact(transfers), _dedup_exact(downloads)
 
+
+    @classmethod
+    def _apply_records_labeling_rules(cls, transfers, downloads) -> None:
+        """2.6.26 记录标注终稿收尾（就地修改）：
+        ① 状态统一：最新入库→已入库（前端按阶段加 ·STRM/115/本地），
+           移除「无冲突」副文案；
+        ② 真实时间 real_at = organize_at > transfer_at > emby_at > at_raw；
+        ③ 存量 direct_fallback 批量补录清洗：按同剧同集整理记录真实
+           organize_at 校正时间，次选 emby_at；都无证据标 is_backfill
+           （历史补录，排除最新记录/今日快筛），绝不拿补录时刻洗屏；
+        ④ stage_role 默认补齐（primary/organize/strm）。"""
+        def _span(eps_s):
+            m = re.search(r"S(\d{1,2})\s*E(\d{1,4})(?:\s*-?\s*E(\d{1,4}))?",
+                          str(eps_s or ""), re.I)
+            if m:
+                return (int(m.group(1)), int(m.group(2)),
+                        int(m.group(3) or m.group(2)))
+            return None
+        # 2.6.28 收口：消灭「订阅 #None」幽灵事件——无 sid/无片名的
+        # 订阅事件行同窗匹配真实片名记录，透传其真实 transfer_at 后
+        # 丢弃幽灵行；无法匹配直接过滤不显示，绝不裸标上屏。
+        def _is_ghost(r):
+            t = str(r.get("title") or "").strip()
+            return bool(re.match(r"^订阅\s*#None$", t)) or (
+                r.get("sid") is None and t.startswith("订阅 #"))
+        for _lst in (transfers, downloads):
+            if not isinstance(_lst, list):
+                continue
+            _ghosts = [r for r in _lst if isinstance(r, dict) and _is_ghost(r)]
+            if not _ghosts:
+                continue
+            _reals = [r for r in list(transfers or []) + list(downloads or [])
+                      if isinstance(r, dict) and not _is_ghost(r)
+                      and str(r.get("title") or "").strip()]
+            for g in _ghosts:
+                g_ts = cls._parse_time(g.get("transfer_at") or g.get("at_raw"))
+                best = None
+                best_dt = None
+                for c in _reals:
+                    if str(c.get("source_sub") or "") and str(g.get("source_sub") or "") \
+                            and str(c.get("source_sub")) != str(g.get("source_sub")) \
+                            and not c.get("organize_method"):
+                        continue
+                    c_ts = cls._parse_time(c.get("organize_at")
+                                           or c.get("transfer_at")
+                                           or c.get("at_raw"))
+                    if g_ts is None or c_ts is None:
+                        continue
+                    dt = abs((c_ts - g_ts).total_seconds())
+                    if dt > 4 * 3600:
+                        continue
+                    if best_dt is None or dt < best_dt:
+                        best, best_dt = c, dt
+                if best is not None and not str(best.get("transfer_at") or "").strip() \
+                        and str(g.get("transfer_at") or "").strip():
+                    best["transfer_at"] = str(g["transfer_at"])
+            _lst[:] = [r for r in _lst
+                       if not (isinstance(r, dict) and _is_ghost(r))]
+        # 2.6.28 收官⑦同 ID 严格去重防双胞胎：(channel, id) 唯一，
+        # 同一记录在多路收集/快照合并中重复出现只保留第一条。
+        for _lst in (transfers, downloads):
+            if not isinstance(_lst, list):
+                continue
+            _seen_ids = set()
+            _deduped = []
+            for r in _lst:
+                if isinstance(r, dict) and r.get("id") not in (None, ""):
+                    _k = (str(r.get("channel") or ""), str(r.get("id")))
+                    if _k in _seen_ids:
+                        continue
+                    _seen_ids.add(_k)
+                _deduped.append(r)
+            _lst[:] = _deduped
+        # 2.6.28 收官①溯源归位：无最初来源的存量/分享行，按同标题或
+        # 同 TMDB 的真实证据归位（手动链接/机器人/主动订阅/MP-PT/
+        # 频道监控）；证据不唯一不编造，仍标 115存量。机器人渠道
+        # （bot/Telegram）归「手动链接/机器人」。
+        _ev_by_title: Dict[str, set] = {}
+        _ev_by_tmdb: Dict[str, set] = {}
+        for r in list(transfers or []) + list(downloads or []):
+            if not isinstance(r, dict) or r.get("is_backfill"):
+                continue
+            _cat = str(r.get("source_cat") or "").strip()
+            _sub = str(r.get("source_sub") or "").strip()
+            _blob = " ".join(str(r.get(k) or "") for k in
+                             ("source", "source_cat", "source_sub", "channel"))
+            if re.search(r"bot|机器人|telegram", _blob, re.I):
+                _cat, _sub = "手动链接", "机器人"
+            elif str(r.get("downloader") or "").strip() == "TTD" and _cat not in (
+                    "主动订阅", "手动链接", "MP-PT", "115频道监控"):
+                _cat, _sub = "主动订阅", "TTD"
+            if _cat not in ("主动订阅", "手动链接", "MP-PT",
+                            "115频道监控", "频道监控"):
+                continue
+            if _cat == "频道监控":
+                _cat = "115频道监控"
+            _ym = re.search(r"\((\d{4})\)", str(r.get("torrent_name") or ""))
+            _ev = (_cat, _sub, _ym.group(1) if _ym else "")
+            _t = str(r.get("title") or "").strip()
+            if _t:
+                _ev_by_title.setdefault(_t, set()).add(_ev)
+            _tm = str(r.get("tmdb_id") or r.get("tmdb") or "").strip()
+            if _tm:
+                _ev_by_tmdb.setdefault(_tm, set()).add(_ev)
+        for r in list(transfers or []) + list(downloads or []):
+            if not isinstance(r, dict):
+                continue
+            if str(r.get("origin_source") or "").strip():
+                continue
+            if str(r.get("source_cat") or "") not in ("115存量", "115", ""):
+                continue
+            _evs = set()
+            _t = str(r.get("title") or "").strip()
+            if _t:
+                _evs |= _ev_by_title.get(_t) or set()
+            _tm = str(r.get("tmdb_id") or r.get("tmdb") or "").strip()
+            if _tm:
+                _evs |= _ev_by_tmdb.get(_tm) or set()
+            # 机器人证据优先归手动链接/机器人
+            _ym = re.search(r"\((\d{4})\)", str(r.get("torrent_name") or ""))
+            if _ym:
+                _evs = {e for e in _evs if not e[2] or e[2] == _ym.group(1)}
+            _pairs = {(e[0], e[1]) for e in _evs}
+            if ("手动链接", "机器人") in _pairs:
+                _pairs = {("手动链接", "机器人")}
+            if len(_pairs) != 1:
+                continue
+            _cat, _sub = next(iter(_pairs))
+            r["origin_source"] = f"{_cat} · {_sub}" if _sub else _cat
+            r["source"] = r["origin_source"]
+            r["source_cat"] = _cat
+            r["source_sub"] = _sub
+        all_recs = [r for r in list(transfers or []) + list(downloads or [])
+                    if isinstance(r, dict)]
+        # 整理证据索引：同剧整理/分享行（真实 organize 时间）
+        org_evidence = []
+        for r in all_recs:
+            if r.get("is_ttd_history") or r.get("is_failed"):
+                continue
+            org = str(r.get("organize_method") or "")
+            src = str(r.get("source") or "")
+            if org in ("115/分享整理", "115/网盘整理") or src in (
+                    "115 分享整理", "115 网盘整理"):
+                at = str(r.get("organize_at") or r.get("at_raw") or "")
+                if cls._parse_time(at) is not None:
+                    org_evidence.append((r, at))
+        for rec in all_recs:
+            if str(rec.get("status") or "") == "最新入库":
+                rec["status"] = "已入库"
+            if str(rec.get("final_status") or "") == "最新入库":
+                rec["final_status"] = "已入库"
+            for _fk in ("reason", "pack_note", "decision_reason"):
+                _v = str(rec.get(_fk) or "")
+                if "无冲突" in _v:
+                    rec[_fk] = re.sub(r"^[·，,\s]+|[·，,\s]+$", "",
+                                      _v.replace("无冲突", ""))
+            if not str(rec.get("stage_role") or ""):
+                _org = str(rec.get("organize_method") or "")
+                rec["stage_role"] = ("strm" if _org == "115/分享整理"
+                                     else "organize" if _org == "115/网盘整理"
+                                     and rec.get("stage_hidden_default")
+                                     else "primary")
+            # 存量补录清洗：direct_fallback 历史行无 note 真实时间标记时校正
+            if rec.get("is_ttd_history") and not rec.get("is_backfill") \
+                    and str(rec.get("organized_via") or "") == "direct_fallback" \
+                    and not str(rec.get("real_at") or "").strip():
+                row_at = cls._parse_time(rec.get("at_raw") or "")
+                r_span = _span(rec.get("eps"))
+                best_at = ""
+                for ev, ev_at in org_evidence:
+                    if rec.get("sid") is not None and ev.get("sid") is not None:
+                        if str(rec["sid"]) != str(ev["sid"]):
+                            continue
+                    elif str(rec.get("title") or "").strip() != str(
+                            ev.get("title") or "").strip() \
+                            or not str(rec.get("title") or "").strip():
+                        continue
+                    ev_span = _span(ev.get("eps"))
+                    if r_span and ev_span:
+                        if r_span[0] != ev_span[0] or ev_span[2] < r_span[1] \
+                                or r_span[2] < ev_span[1]:
+                            continue
+                    elif bool(r_span) != bool(ev_span):
+                        continue
+                    ev_dt = cls._parse_time(ev_at)
+                    if ev_dt is None:
+                        continue
+                    # 整理证据不晚于补录行 +1h（批量补录在整理之后生成）
+                    if row_at is not None and (ev_dt - row_at).total_seconds() > 3600:
+                        continue
+                    if not best_at or ev_at > best_at:
+                        best_at = ev_at
+                if best_at:
+                    rec["organize_at"] = best_at
+                    rec["at_raw"] = best_at
+                    rec["real_at"] = best_at
+                elif str(rec.get("emby_at") or "").strip() and \
+                        cls._parse_time(rec.get("emby_at")) is not None:
+                    rec["real_at"] = str(rec.get("emby_at"))
+                    rec["at_raw"] = str(rec.get("emby_at"))
+                else:
+                    rec["is_backfill"] = True
+            # 2.6.28（终极规格#11）：MP-PT 来源理由不标 TTD转存入库。
+            _src_all = " ".join(str(rec.get(_k) or "") for _k in
+                                ("source", "source_cat", "origin_source"))
+            if "MP-PT" in _src_all:
+                for _fk in ("reason", "decision_reason"):
+                    if "TTD转存入库" in str(rec.get(_fk) or ""):
+                        rec[_fk] = str(rec[_fk]).replace(
+                            "TTD转存入库", "MP-PT下载入库")
+            # 2.6.28（终极规格#5）：唯一主时间 display_at——成功终态取
+            # organize_at||at_raw，其余取本条原 at_raw；real_at 与之同值，
+            # 排序/判今日/卡片显示三处共用，杜绝跨日插队。
+            if rec.get("is_backfill"):
+                rec["real_at"] = ""
+                rec["display_at"] = ""
+            else:
+                _eff_st = str(rec.get("final_status")
+                              or rec.get("status") or "")
+                _disp = ""
+                if _eff_st in ("已入库", "最新入库", "洗版入库",
+                               "已洗版", "已整理"):
+                    _disp = str(rec.get("organize_at") or "").strip()
+                if not _disp or cls._parse_time(_disp) is None:
+                    _disp = str(rec.get("at_raw") or "").strip()
+                if _disp and cls._parse_time(_disp) is not None:
+                    rec["display_at"] = _disp
+                    rec["real_at"] = _disp
+
     @staticmethod
     def _annotate_share_origin(transfers: List[Dict[str, Any]],
                                downloads: List[Dict[str, Any]]) -> None:
@@ -8981,21 +9529,68 @@ class MpTtdLink(_PluginBase):
             return {t for t in re.findall(r"[a-z0-9]+", str(name or "").lower())
                     if len(t) >= 3 and not t.isdigit()}
 
+        def _tmdb_of(r: Dict[str, Any]) -> str:
+            # 2.6.30 same_show 兜底：tmdb_id 字段或路径/文件名里的
+            # {tmdb-xxxx}/{tmdb=xxxx} 标记（标题对不上时靠它认同剧）。
+            _t = str(r.get("tmdb_id") or r.get("tmdb") or "").strip()
+            if _t:
+                return _t
+            for _k in ("original_source_path", "source_path",
+                       "target_path", "torrent_name"):
+                _m = re.search(r"tmdb[-=](\d+)", str(r.get(_k) or ""), re.I)
+                if _m:
+                    return _m.group(1)
+            return ""
+
         def _origin_label(r: Dict[str, Any]) -> str:
+            # 2.6.28（终极规格#12）：最初来源统一「大类/子源」，整理阶段
+            # 名称（115 网盘整理/分享整理）绝不当最初来源返回。
+            orig = str(r.get("origin_source") or "").strip()
+            if orig and orig not in ("115 网盘整理", "115/网盘整理",
+                                     "115 分享整理", "115/分享整理"):
+                return orig
             src = str(r.get("source") or "").strip()
             sub = str(r.get("source_sub") or "").strip()
+            cat = str(r.get("source_cat") or "").strip()
+            if src in ("115 网盘整理", "115 分享整理") or cat == "115":
+                return ""
+            if re.match(r"^.+?[（(].+[）)]$", src):
+                return src
+            if cat and sub:
+                return f"{cat}/{sub}"
             if src == "MP-PT":
                 return f"MP-PT/{sub}" if sub else "MP-PT"
             if src == "115 频道监控":
                 return f"115监控/{sub}" if sub else "115监控"
-            # 主动订阅（Re0）等原样保留
             return src
+
+        def _is_share_row(r: Dict[str, Any]) -> bool:
+            # 2.6.28（#16 后）：_fix_record_labels 已把分享行 source 换成
+            # 最初来源，靠 organize_method 认分享阶段行。
+            return (str(r.get("source") or "") == "115 分享整理"
+                    or str(r.get("organize_method") or "") == "115/分享整理")
 
         cands: List[Dict[str, Any]] = []
         for r in list(transfers or []) + list(downloads or []):
             if not isinstance(r, dict):
                 continue
+            # 2.6.30：候选只排除历史补录与整理衍生行，不再一刀切排除
+            # is_ttd_history——TTD 历史行有真实 transfer_at/submit_at
+            # 且早于整理 >120 秒时是有效最初来源证据（见下方时间门）；
+            # 无真实时间/与整理同刻的仍在匹配时被时间门拦下，防
+            # origin_at_raw 被填成整理时刻冒充最初转存时间。
+            if r.get("is_backfill"):
+                continue
             if str(r.get("source") or "") in ("115 网盘整理", "115 分享整理"):
+                continue
+            # 带整理方式的都是加工阶段行（stage_role 此时尚未补齐），
+            # 绝不作最初来源候选，防分享行互认成「115存量」。
+            if str(r.get("organize_method") or "") in (
+                    "115/网盘整理", "115/分享整理"):
+                continue
+            if str(r.get("source_cat") or "") in ("115", "115存量"):
+                continue
+            if not _origin_label(r):
                 continue
             cands.append(r)
         if not cands:
@@ -9003,7 +9598,7 @@ class MpTtdLink(_PluginBase):
         for rec in transfers or []:
             if not isinstance(rec, dict):
                 continue
-            if str(rec.get("source") or "") != "115 分享整理":
+            if not _is_share_row(rec):
                 continue
             if rec.get("origin_source"):
                 continue
@@ -9016,10 +9611,12 @@ class MpTtdLink(_PluginBase):
             best_key = None
             for c in cands:
                 c_sid = c.get("sid")
+                _r_tmdb, _c_tmdb = _tmdb_of(rec), _tmdb_of(c)
                 same_show = (
                     (r_sid is not None and c_sid is not None
                      and str(r_sid) == str(c_sid))
-                    or (r_title and r_title == str(c.get("title") or "").strip()))
+                    or (r_title and r_title == str(c.get("title") or "").strip())
+                    or bool(_r_tmdb and _c_tmdb and _r_tmdb == _c_tmdb))
                 if not same_show:
                     continue
                 c_span = _span(c.get("eps"))
@@ -9034,6 +9631,16 @@ class MpTtdLink(_PluginBase):
                 c_at = MpTtdLink._parse_time(str(c.get("at_raw") or ""))
                 if r_at is not None and c_at is not None and c_at > r_at:
                     continue
+                if c.get("is_ttd_history"):
+                    # 2.6.30 时间门：TTD 历史行作最初来源，origin 时间
+                    # 必须真实且早于整理 >120 秒、非补录（补录已在候选
+                    # 阶段排除）；同刻/无时间的是整理衍生冒充，拦下。
+                    _c_origin = MpTtdLink._parse_time(str(
+                        c.get("transfer_at") or c.get("submit_at")
+                        or c.get("at_raw") or ""))
+                    if (_c_origin is None or r_at is None
+                            or (r_at - _c_origin).total_seconds() <= 120):
+                        continue
                 overlap = len(r_toks & _tokens(c.get("torrent_name")))
                 key = (
                     overlap,
@@ -9048,7 +9655,41 @@ class MpTtdLink(_PluginBase):
             if best is None:
                 continue
             rec["origin_source"] = _origin_label(best)
-            rec["origin_at_raw"] = str(best.get("at_raw") or "")
+            # 2.6.28：溯源成功后来源列回填最初来源（_fix 先行时曾暂标
+            # 115存量），整理方式保留在 organize_method 悬停可见。
+            if str(rec.get("source") or "") in ("115存量", "115 分享整理"):
+                if not str(rec.get("organize_method") or ""):
+                    rec["organize_method"] = "115/分享整理"
+                _cat_b, _sub_b = _split_source_label(rec["origin_source"], "")
+                rec["source"] = rec["origin_source"]
+                if _cat_b:
+                    rec["source_cat"] = _cat_b
+                    rec["source_sub"] = _sub_b
+            # 2.6.28（#12）：最初时间只取真实转存/提交时间；与本行同分钟
+            # 且无真实提交证据时不展示伪最初时间。
+            _o_at = str(best.get("transfer_at") or best.get("submit_at")
+                        or "").strip()
+            if not _o_at:
+                _b_at = str(best.get("at_raw") or "").strip()
+                if _b_at[:16] != str(rec.get("at_raw") or "")[:16]:
+                    _o_at = _b_at
+            if best.get("is_ttd_history") and _o_at:
+                _o_dt = MpTtdLink._parse_time(_o_at)
+                if (_o_dt is None or r_at is None
+                        or (r_at - _o_dt).total_seconds() <= 120):
+                    _o_at = ""
+            rec["origin_at_raw"] = _o_at
+            # 2.6.30：最初来源行的真实提交时间透传为本行显式字段，
+            # 悬停直接显真实下载提交/网盘转存，不再靠 origin_at_raw
+            # 推断（PT 分享行此前 submit_at 空、误显整理时刻）。
+            if not str(rec.get("submit_at") or "").strip() and str(
+                    best.get("submit_at") or "").strip():
+                rec["submit_at"] = str(best["submit_at"]).strip()
+                rec["submit_evidence"] = True
+            if not str(rec.get("transfer_at") or "").strip() and str(
+                    best.get("transfer_at") or "").strip():
+                rec["transfer_at"] = str(best["transfer_at"]).strip()
+                rec["submit_evidence"] = True
             rec["origin_points"] = best.get("points")
             # 继承体积（分享行账本 size 常为空）
             if not str(rec.get("size") or "").strip() and str(best.get("size") or "").strip():
@@ -9089,7 +9730,7 @@ class MpTtdLink(_PluginBase):
         for rec in transfers or []:
             if not isinstance(rec, dict):
                 continue
-            if str(rec.get("source") or "") != "115 分享整理":
+            if not _is_share_row(rec):
                 continue
             if str(rec.get("status") or "") not in ("洗版入库", "已洗版", "已删除"):
                 continue
@@ -9107,15 +9748,21 @@ class MpTtdLink(_PluginBase):
             best = None
             best_at = None
             for c in _all_recs:
-                if c is rec or c.get("is_failed"):
+                if c is rec or c.get("is_failed") or c.get("is_backfill"):
                     continue
                 if str(c.get("status") or "") not in _in_status:
                     continue
+                # 2.6.28（#12）：被洗版本取真实最初来源；整理衍生行无
+                # origin 证据时不作被洗版本（不标 115 网盘整理）。
+                if not _origin_label(c):
+                    continue
                 c_sid = c.get("sid")
+                _r_tmdb2, _c_tmdb2 = _tmdb_of(rec), _tmdb_of(c)
                 same_show = (
                     (r_sid is not None and c_sid is not None
                      and str(r_sid) == str(c_sid))
-                    or (r_title and r_title == str(c.get("title") or "").strip()))
+                    or (r_title and r_title == str(c.get("title") or "").strip())
+                    or bool(_r_tmdb2 and _c_tmdb2 and _r_tmdb2 == _c_tmdb2))
                 if not same_show:
                     continue
                 c_span = _span(c.get("eps"))
@@ -9143,12 +9790,10 @@ class MpTtdLink(_PluginBase):
                     best = c
             if best is None:
                 continue
-            if best.get("origin_source"):
-                rec["prev_origin_source"] = str(best.get("origin_source"))
-                rec["prev_origin_at_raw"] = str(best.get("origin_at_raw") or "")
-            else:
-                rec["prev_origin_source"] = _origin_label(best)
-                rec["prev_origin_at_raw"] = str(best.get("at_raw") or "")
+            rec["prev_origin_source"] = _origin_label(best)
+            rec["prev_origin_at_raw"] = str(
+                best.get("origin_at_raw") or best.get("transfer_at")
+                or best.get("submit_at") or best.get("at_raw") or "")
 
     @staticmethod
     def _extract_media_tags(filename: str) -> Tuple[str, str]:
@@ -9401,12 +10046,12 @@ class MpTtdLink(_PluginBase):
             "failed": ("整理失败", True),
         }
         def _fetch_org_pages(base_path, src_label):
-            return self._snap_fetch_raw_pages(base_path, 60, full=full, label=src_label)
+            return self._snap_fetch_raw_pages(base_path, 120, full=full, label=src_label)
 
         def _fetch_transfer_pages():
             return self._snap_fetch_raw_pages(
                 "/api/transfer-history?source=" + quote_plus("115网盘"),
-                10, full=full, label="频道监控历史")
+                60, full=full, label="频道监控历史")
 
         def _fetch_sub_events():
             """拉取媒体订阅事件原始列表。失败/无事件返回空列表，调用方按无失败事件处理。"""
@@ -9531,16 +10176,30 @@ class MpTtdLink(_PluginBase):
                     reason = msg or "媒体未识别"
                 elif st_raw == "ignored":
                     reason = msg or "已忽略"
-                # 2.4.32：115/分享整理是最终状态，已入库改叫“最新入库”。
-                # 覆盖两处：success 来的已入库，和清理性 deleted 来的已入库
-                # （status_dim=True 的那支，改后仍是暗显的最新入库）。
-                # 115/网盘整理的已入库不动，仍是“已入库”。
-                if src_label == "115 分享整理" and st_text == "已入库":
-                    st_text = "最新入库"
+                # 2.6.26（终稿）：原「最新入库」统一合并为「已入库」，
+                # 前端按存储阶段显示 已入库·STRM/115/本地，不再单独命名。
                 records.append({
                     "id": rid,
                     "title": title,
                     "sid": ref.get("sid"),
+                    "tmdb_id": (str(rec.get("tmdb_id") or "").strip()
+                                or str(ref.get("tmdb_id") or "").strip()
+                                or (re.search(r"tmdb[-=](\d+)", " ".join(
+                                    str(rec.get(_k) or "") for _k in (
+                                        "source_path", "target_path",
+                                        "original_source_path")), re.I)
+                                    .group(1) if re.search(
+                                        r"tmdb[-=](\d+)", " ".join(
+                                            str(rec.get(_k) or "")
+                                            for _k in (
+                                                "source_path",
+                                                "target_path",
+                                                "original_source_path")),
+                                        re.I) else "")),
+                    # 2.6.30 来源归因证据：原始落点路径（链接转存/机器人）
+                    "original_source_path": str(
+                        rec.get("original_source_path")
+                        or rec.get("source_path") or ""),
                     "poster": str(ref.get("poster") or "").strip(),
                     "eps": eps,
                     "at": self._fmt_local_or_iso(at_raw),
@@ -9813,7 +10472,7 @@ class MpTtdLink(_PluginBase):
         merged.sort(key=lambda r: r.get("at_raw") or "", reverse=True)
         # v1.3.33：按大包汇总后存快照（90 天原始记录上万条，直接存快照几 MB；汇总后只剩
         # 几百组）。上限 800 组。
-        res["records"] = _group_pack_records(merged)[:800]
+        res["records"] = _group_pack_records(merged)[:6000]  # 2.6.28 90天留存（最终快照再均衡）
         if filter_sub_dirty:
             # 清掉 90 天前的 key，避免无限增长（TTD 历史只留 90 天）
             try:
@@ -10010,6 +10669,15 @@ class MpTtdLink(_PluginBase):
             except Exception:
                 clf = None
             for r in records:
+                # 2.6.28（终极规格#1）：已删除/主动删除/失败/过滤严禁绑定
+                # Emby 替代版时间与位置（防串台），并清掉收集侧已带入的串台值。
+                if r.get("is_failed") or str(r.get("status") or "").strip() in (
+                        "已删除", "主动删除", "下载失败", "整理失败",
+                        "分享失败", "整理异常", "过滤", "未识别", "超时切源"):
+                    r["emby_at"] = ""
+                    r.pop("emby_path", None)
+                    r.pop("emby_preexisting", None)
+                    continue
                 title = str(r.get("title") or "").strip()
                 eps = str(r.get("eps") or "")
                 base = self._parse_time(r.get("submit_at") or r.get("transfer_at")
@@ -10086,7 +10754,7 @@ class MpTtdLink(_PluginBase):
         _dl_cutoff = datetime.now(timezone.utc) - timedelta(days=90)
         try:
             dl_rows: List[Any] = []
-            for _dl_page in range(1, 11):
+            for _dl_page in range(1, 31):
                 _page_rows = DownloadHistoryOper().list_by_page(page=_dl_page, count=100) or []
                 if not _page_rows:
                     break
@@ -10524,18 +11192,52 @@ class MpTtdLink(_PluginBase):
             # 全部列表里来源正确。today MP-PT 计数亦排除（is_ttd_history）。
             _is_ttd_hist = (_note_source.startswith("MpTtdLink-TTD")
                             or str(getattr(x, "torrent_site", None) or "").strip() == "TTD"
-                            or str(getattr(x, "channel", None) or "").strip() == "TTD")
+                            or str(getattr(x, "channel", None) or "").strip() == "TTD"
+                            # 2.6.28（终极规格#13）：downloadhistory 里
+                            # downloader=TTD 的老电影同样是主动订阅/TTD，
+                            # 不再落未知来源。
+                            or str(getattr(x, "downloader", None) or "").strip() == "TTD")
+            # 2.6.22 生成时落 note 的详细来源优先；sid 缺失时认
+            # note.subscription_id（电影回写行 ref 查不到曾 sid=None，
+            # ctx/证据聚合全断）。无 note 来源的存量行仍走
+            # 115 网盘整理 -> _fix_record_labels 证据聚合。
+            _note_origin = ""
+            _note_cat = ""
+            _note_sub = ""
+            _note_sid = None
+            _note_backfill = False
+            _note_via = ""
+            _note_real_at = ""
+            _note_transfer_at = ""
+            if isinstance(_note, dict):
+                _note_origin = str(_note.get("origin_source") or "").strip()
+                _note_cat = str(_note.get("source_cat") or "").strip()
+                _note_sub = str(_note.get("source_sub") or "").strip()
+                _note_sid = _note.get("subscription_id")
+                _note_backfill = bool(_note.get("is_backfill"))
+                _note_via = str(_note.get("organized_via") or "").strip()
+                _note_real_at = str(_note.get("real_at") or "").strip()
+                _note_transfer_at = str(_note.get("transfer_at") or "").strip()
             out.append({
                 "id": getattr(x, "id", None),
                 "title": title,
-                "sid": ref.get("sid"),
+                "sid": ref.get("sid") if ref.get("sid") is not None else _note_sid,
                 "poster": poster,
                 "eps": eps,
                 "at": at_disp,
                 "at_raw": date_raw,
-                "source": "115 网盘整理" if _is_ttd_hist else "MP-PT",
-                "source_sub": "" if _is_ttd_hist else str(getattr(x, "torrent_site", None) or "").strip(),
+                "source": ((_note_origin or "115 网盘整理")
+                           if _is_ttd_hist else "MP-PT"),
+                "source_cat": _note_cat if _is_ttd_hist else "",
+                "source_sub": (_note_sub if _is_ttd_hist else
+                               str(getattr(x, "torrent_site", None) or "").strip()),
+                "origin_source": _note_origin if _is_ttd_hist else "",
+                "organize_method": "115/网盘整理" if _is_ttd_hist else "",
                 "is_ttd_history": _is_ttd_hist,
+                "is_backfill": _note_backfill,
+                "organized_via": _note_via,
+                "real_at": _note_real_at,
+                "transfer_at": _note_transfer_at,
                 "downloader": downloader,
                 "resolution": res_s,
                 "quality": qual_s,
@@ -10544,10 +11246,20 @@ class MpTtdLink(_PluginBase):
                 "points": None,
                 "status": status_text,
                 # 2.4.89 时间悬浮明细：提交/下载完成/整理完成（Emby 入库在快照组装时补）。
-                "submit_at": date_raw,
+                # 2.6.30：TTD 回写历史行 date 是整理时刻不是 PT 下载提交，
+                # submit_at 置空（真实转存时间走 note.transfer_at/台账），
+                # 防悬停误标「下载提交=整理时刻」；真 PT 行 date 即提交。
+                "submit_at": "" if _is_ttd_hist else date_raw,
+                "submit_evidence": not _is_ttd_hist,
+                "tmdb_id": str(getattr(x, "media_id", None) or ""),
+                "download_hash": dhash,
                 "download_done_at": (datetime.fromtimestamp(int((_qb or {}).get("completion_on") or 0), tz=timezone.utc).isoformat()
                                      if int((_qb or {}).get("completion_on") or 0) > 0 else ""),
-                "organize_at": org_at or fail_at,
+                # TTD 回写历史行无 MP 整理记录，行日期即整理入库时刻，
+                # 不写会已入库却悬停「待整理」（《现在就出发》实证）。
+                "organize_at": org_at or fail_at or (
+                    date_raw if _is_ttd_hist and status_text in (
+                        "已入库", "已洗版") else ""),
                 "warn": warn,
                 "is_failed": is_fail,
                 "error_msg": fail_reason,
@@ -10600,6 +11312,8 @@ class MpTtdLink(_PluginBase):
                 "size": self._fmt_size(_th_size(th)) if _th_size(th) else "",
                 "points": None,
                 "status": "整理失败",
+                "tmdb_id": str(mid or ""),
+                "download_hash": dh,
                 "submit_at": "",
                 "download_done_at": "",
                 "organize_at": date_raw,
@@ -10613,7 +11327,7 @@ class MpTtdLink(_PluginBase):
 
         out.sort(key=lambda r: r.get("at_raw") or "", reverse=True)
         # v1.3.33：PT 记录同样按大包汇总（与 115 一致），上限 800 组。
-        return _group_pack_records(out)[:800], _err_msg
+        return _group_pack_records(out)[:2500], _err_msg
 
     def _snapshot_monitor(self, ttd: Dict[str, Any]) -> Dict[str, Any]:
         """监控块（2.5.10 从 _snapshot_fill_show 抽出，增量缓存复用时现算）。"""
@@ -10749,6 +11463,10 @@ class MpTtdLink(_PluginBase):
             # end 缺失或非法 → 按 start 单集；end<start → 按 start；跨度恰好 2000 保留。
             span = self._expand_episode_range(ep)
             if span is None:
+                # 2.6.26：电影无集数区间，今日转存按 1 部计入，不再漏计。
+                if str(b.get("kind") or "") == "movie":
+                    today_items.add(key or str(item.get("item_key") or ""))
+                    today_eps.add(0)
                 continue
             today_items.add(key or str(item.get("item_key") or ""))
             for ep_no in range(span[0], span[1] + 1):
@@ -10849,6 +11567,8 @@ class MpTtdLink(_PluginBase):
             if _res_msg and _res_msg not in _res_name:
                 _res_name = f"{_res_name} {_res_msg}".strip()
             recent.append({
+                "id": item.get("id") or cand.get("id"),
+                "tmdb_id": b.get("tmdb_id"),
                 "eps": span,
                 "at": f"{_d[5:]} {_t}" if _d and _t else (_t or "—"),
                 "at_raw": tat,
@@ -11421,6 +12141,23 @@ class MpTtdLink(_PluginBase):
         （提交≠转存/入库）、不回写优先级。"""
         if not self._enabled:
             return
+        # 2.6.30 PT 提交时间落盘：DownloadAdded 即真实下载提交时刻，
+        # 写 submit_time_ledger（与整合通知开关无关），整理/分享行
+        # 后续按 sid+集继承 submit_at，悬停显真实下载提交时间。
+        try:
+            _info = self._integrated_download_info(
+                getattr(event, "event_data", None))
+            if _info and _info.get("task_action") != "reused":
+                self._submit_ledger_record(
+                    "pt", _info.get("subscription_id"),
+                    _info.get("episodes") or [1],
+                    _info.get("kind") == "movie",
+                    _info.get("season") or 1,
+                    str(_info.get("title") or ""),
+                    _info.get("tmdb_id"), time.time(),
+                    "PT下载提交", str(_info.get("hash") or ""))
+        except Exception as err:
+            logger.debug(f"MpTtdLink PT提交时间台账忽略异常: {err}")
         try:
             data = getattr(event, "event_data", None) or {}
             context = _ev_get(data, "context")
@@ -11898,6 +12635,8 @@ class MpTtdLink(_PluginBase):
         finally:
             with self._inflight_lock:
                 self._inflight.discard(sid)
+            # 订阅中心更新（改名/年份/状态等）同步白名单对账，不等全量轮询。
+            self._start_background(self._sync_whitelist)
             # 2.4.40：订阅变化同步完立即刷新快照，不等轮询。
             self._request_snapshot_refresh("订阅修改")
 
@@ -12345,18 +13084,23 @@ class MpTtdLink(_PluginBase):
         """advanced 场景同步：MP 订阅增删进 raw_regex，保留手动正则。
 
         实查形态：parse_mode=advanced、rules 由 TTD 从 raw_regex 解析、
-        条目为 ^(?=.*片名)(?=.*年份).*$。只删除插件此前托管且已退订的条目；
-        未托管的既有条目视为手动正则，永不删除。
+        条目为 ^(?=.*片名)(?=.*年份).*$。MP 是唯一订阅源：插件格式的
+        标题(+年份)条目严格按当前 MP 订阅对账，已退订即删除——包括托管
+        台账建立前同步进去的历史残留，不再误判为手动正则；非插件格式的
+        真手动正则保留不动。
         """
         raw = str(current.get("advanced_raw_regex") or current.get("raw_regex") or "")
-        chunks = re.split(r"\|(?=\^\(\?=\.\*)", raw) if raw else []
+        chunks = re.split(r"\|(?=\^)", raw) if raw else []
         chunks = [c for c in chunks if c]
 
         def chunk_key(chunk):
-            found = re.findall(r"\(\?=\.\*([^)]*)\)", chunk)
+            # 2.6.30 括号片名：标题里的转义括号 \( \) 不是 lookahead
+            # 结束符，[^)]+ 会在片名内括号处截断（如「片名 (上)」）；
+            # 改 (?:\\.|[^)])+ 吞转义对，再反转义还原片名。
+            found = re.findall(r"\(\?=\.\*((?:\\.|[^)])*)\)", chunk)
             if not found:
                 return None
-            title = found[0].replace("\\", "")
+            title = re.sub(r"\\(.)", r"\1", found[0])
             year = found[1] if len(found) > 1 and re.fullmatch(r"\d{4}", found[1]) else ""
             return (title, year)
 
@@ -12371,6 +13115,7 @@ class MpTtdLink(_PluginBase):
         managed = {tuple(x) for x in (managed_all.get(scene) or [])
                    if isinstance(x, (list, tuple)) and len(x) == 2}
         kept_chunks, existing_keys, removed = [], set(), 0
+        removed_titles = []
         for chunk in chunks:
             key = chunk_key(chunk)
             if key:
@@ -12379,10 +13124,17 @@ class MpTtdLink(_PluginBase):
                     (k for k in desired_by_key if k[0] == key[0]), None)
                 if match:
                     existing_keys.add(match)
-                elif key in managed:
+                elif key in managed or re.fullmatch(
+                        r"\^\(\?=\.\*(?:\\.|[^)])+\)(?:\(\?=\.\*\d{4}\))?\.\*\$",
+                        chunk.strip()):
                     removed += 1
+                    removed_titles.append(key[0])
                     continue
             kept_chunks.append(chunk)
+        if removed_titles:
+            logger.info(
+                f"MpTtdLink 白名单同步 {scene}（advanced）清理已退订残留："
+                + "、".join(removed_titles))
         added = 0
         for key, want in desired_by_key.items():
             if key in existing_keys:
@@ -13553,6 +14305,247 @@ class MpTtdLink(_PluginBase):
                 out.update(MpTtdLink._tp_norm_eps(batch.get("eps")))
         return sorted(out)
 
+
+    # ---------------- 2.6.30 提交时间台账（submit_time_ledger） ----------------
+    # 直转/补全转存提交（_transfer_pending_mark）与 PT 下载提交
+    # （DownloadAdded + MP 下载历史 date 证据回填）的真实时刻独立落盘，
+    # 不随 transfer_pending 解除删除（失控玩家 07:56 提交 07:57 整理，
+    # pending 解除后 transfer_at 曾永久丢失）。快照整理/分享行按
+    # sid+集继承（tmdb+季兜底、hash 辅助），悬停显真实提交时间；
+    # 存量无证据保持空（前端显 —），绝不拿整理时刻冒充。
+
+    def _submit_ledger_load(self) -> Dict[str, Any]:
+        data = self._load_data(SUBMIT_LEDGER_KEY, {})
+        return data if isinstance(data, dict) else {}
+
+    @staticmethod
+    def _submit_ledger_key(kind: str, sid: Any, tmdb_id: Any,
+                           season: Any, dl_hash: str = "") -> str:
+        if sid not in (None, "", 0, "0"):
+            return f"{kind}:sid:{sid}"
+        if tmdb_id not in (None, "", 0, "0"):
+            try:
+                _season = int(season or 1)
+            except (TypeError, ValueError):
+                _season = 1
+            return f"{kind}:tmdb:{tmdb_id}:s{_season}"
+        if dl_hash:
+            return f"{kind}:hash:{dl_hash}"
+        return ""
+
+    def _submit_ledger_put(self, data: Dict[str, Any], kind: str,
+                           sid: Any, eps: Any, is_movie: bool,
+                           season: Any, title: str, tmdb_id: Any,
+                           submitted_at: Any, via: str,
+                           dl_hash: str = "") -> bool:
+        """往台账 dict 写一条提交证据，返回是否变化（调用方负责落盘）。"""
+        if isinstance(submitted_at, (int, float)) and submitted_at:
+            ts = float(submitted_at)
+        else:
+            _dt = self._parse_time(str(submitted_at or ""))
+            if _dt is None:
+                return False
+            ts = _dt.timestamp()
+        if ts <= 0 or ts > time.time() + 43200:
+            return False
+        key = self._submit_ledger_key(kind, sid, tmdb_id, season, dl_hash)
+        if not key:
+            return False
+        eps_norm = self._tp_norm_eps(eps, is_movie)
+        if not eps_norm:
+            return False
+        at_iso = datetime.fromtimestamp(ts, tz=_CST_TZ).strftime(
+            "%Y-%m-%d %H:%M:%S")
+        entry = data.get(key)
+        if not isinstance(entry, dict):
+            entry = {"kind": kind, "sid": sid, "tmdb_id": tmdb_id,
+                     "season": season, "title": title or "", "eps": {}}
+            data[key] = entry
+        if title and not entry.get("title"):
+            entry["title"] = title
+        if tmdb_id and not entry.get("tmdb_id"):
+            entry["tmdb_id"] = tmdb_id
+        eps_map = entry.setdefault("eps", {})
+        if not isinstance(eps_map, dict):
+            eps_map = {}
+            entry["eps"] = eps_map
+        changed = False
+        for ep in eps_norm:
+            lst = eps_map.get(str(ep))
+            if isinstance(lst, dict):
+                lst = [lst]
+            if not isinstance(lst, list):
+                lst = []
+            if any(isinstance(x, dict)
+                   and abs(float(x.get("ts") or 0) - ts) < 2 for x in lst):
+                eps_map[str(ep)] = lst
+                continue
+            lst.append({"at": at_iso, "ts": ts, "via": via or "",
+                        "hash": dl_hash or ""})
+            lst.sort(key=lambda x: float(x.get("ts") or 0))
+            eps_map[str(ep)] = lst[-5:]
+            changed = True
+        if changed:
+            entry["updated_at"] = time.time()
+        return changed
+
+    def _submit_ledger_record(self, kind: str, sid: Any, eps: Any,
+                              is_movie: bool, season: Any, title: str,
+                              tmdb_id: Any, submitted_at: Any,
+                              via: str, dl_hash: str = "") -> bool:
+        """单条提交证据落盘（直转提交/PT DownloadAdded 入口）。"""
+        try:
+            with self._transfer_pending_lock:
+                data = self._submit_ledger_load()
+                if not self._submit_ledger_put(
+                        data, kind, sid, eps, is_movie, season, title,
+                        tmdb_id, submitted_at, via, dl_hash):
+                    return False
+                self._submit_ledger_prune(data)
+                return self._save_data_safe(SUBMIT_LEDGER_KEY, data)
+        except Exception as err:
+            logger.debug(f"MpTtdLink 提交时间台账落盘忽略异常: {err}")
+            return False
+
+    @staticmethod
+    def _submit_ledger_prune(data: Dict[str, Any]) -> None:
+        cutoff = time.time() - SUBMIT_LEDGER_KEEP_DAYS * 86400
+        for key in list(data.keys()):
+            entry = data.get(key)
+            if not isinstance(entry, dict):
+                data.pop(key, None)
+                continue
+            eps_map = entry.get("eps") or {}
+            if isinstance(eps_map, dict):
+                for ep in list(eps_map.keys()):
+                    lst = eps_map.get(ep)
+                    if isinstance(lst, dict):
+                        lst = [lst]
+                    lst = [x for x in (lst or []) if isinstance(x, dict)
+                           and float(x.get("ts") or 0) >= cutoff]
+                    if lst:
+                        eps_map[ep] = lst
+                    else:
+                        eps_map.pop(ep, None)
+            if not eps_map:
+                data.pop(key, None)
+
+    @staticmethod
+    def _rec_ep_span(eps_s: Any):
+        m = re.search(r"S(\d{1,2})\s*E(\d{1,4})(?:\s*-?\s*E(\d{1,4}))?",
+                      str(eps_s or ""), re.I)
+        if m:
+            return (int(m.group(1)), int(m.group(2)),
+                    int(m.group(3) or m.group(2)))
+        return None
+
+    def _submit_ledger_backfill(self, transfers, downloads) -> None:
+        """存量证据回填：已转存行的 transfer_at 与真 PT 行的 submit_at
+        （MP 下载历史 date）本身是真实提交证据，批量补进台账，
+        之后整理行即使候选行消失也能继承。无证据行不写、不编造。"""
+        try:
+            with self._transfer_pending_lock:
+                data = self._submit_ledger_load()
+                changed = False
+                for r in list(transfers or []):
+                    if not isinstance(r, dict) or r.get("is_backfill"):
+                        continue
+                    at = str(r.get("transfer_at") or "").strip()
+                    if not at or str(r.get("status") or "") not in (
+                            "已转存", "转存失败"):
+                        continue
+                    span = self._rec_ep_span(r.get("eps"))
+                    eps = (list(range(span[1], span[2] + 1)) if span
+                           else [1])
+                    changed |= self._submit_ledger_put(
+                        data, "transfer", r.get("sid"), eps, not span,
+                        span[0] if span else 1, str(r.get("title") or ""),
+                        r.get("tmdb_id"), at, "快照已转存证据回填")
+                for r in list(downloads or []):
+                    if not isinstance(r, dict) or r.get("is_ttd_history") \
+                            or r.get("is_backfill"):
+                        continue
+                    at = str(r.get("submit_at") or "").strip()
+                    if not at:
+                        continue
+                    span = self._rec_ep_span(r.get("eps"))
+                    eps = (list(range(span[1], span[2] + 1)) if span
+                           else [1])
+                    changed |= self._submit_ledger_put(
+                        data, "pt", r.get("sid"), eps, not span,
+                        span[0] if span else 1, str(r.get("title") or ""),
+                        r.get("tmdb_id"), at, "MP下载历史证据回填",
+                        str(r.get("download_hash") or ""))
+                if changed:
+                    self._submit_ledger_prune(data)
+                    self._save_data_safe(SUBMIT_LEDGER_KEY, data)
+        except Exception as err:
+            logger.debug(f"MpTtdLink 提交时间台账回填忽略异常: {err}")
+
+    def _apply_submit_ledger(self, transfers, downloads) -> None:
+        """整理/分享/失败行按 sid+集（tmdb+季兜底）继承台账提交时间：
+        取不晚于整理时刻（容差 60 秒）且 90 天内的最近一条提交证据；
+        已有显式真实时间不覆盖，等于整理时刻的冒充值可被真实值替换。"""
+        try:
+            data = self._submit_ledger_load()
+            if not data:
+                return
+            for r in list(transfers or []) + list(downloads or []):
+                if not isinstance(r, dict) or r.get("is_backfill"):
+                    continue
+                org_dt = self._parse_time(
+                    r.get("organize_at") or r.get("at_raw") or "")
+                org_ts = org_dt.timestamp() if org_dt else None
+                span = self._rec_ep_span(r.get("eps"))
+                season = span[0] if span else 1
+                eps = list(range(span[1], span[2] + 1)) if span else [1]
+                for kind, field in (("transfer", "transfer_at"),
+                                    ("pt", "submit_at")):
+                    if kind == "pt" and r.get("is_ttd_history"):
+                        continue
+                    cur = str(r.get(field) or "").strip()
+                    cur_dt = self._parse_time(cur) if cur else None
+                    if cur and not (org_ts and cur_dt
+                                    and abs(cur_dt.timestamp() - org_ts) <= 2
+                                    and not r.get("submit_evidence")):
+                        continue
+                    best = None
+                    for key in (
+                            self._submit_ledger_key(
+                                kind, r.get("sid"), None, season),
+                            self._submit_ledger_key(
+                                kind, None, r.get("tmdb_id"), season),
+                            self._submit_ledger_key(
+                                kind, None, None, season,
+                                str(r.get("download_hash") or ""))):
+                        if not key:
+                            continue
+                        entry = data.get(key)
+                        if not isinstance(entry, dict):
+                            continue
+                        eps_map = entry.get("eps") or {}
+                        for ep in eps:
+                            lst = eps_map.get(str(ep))
+                            if isinstance(lst, dict):
+                                lst = [lst]
+                            for x in lst or []:
+                                if not isinstance(x, dict):
+                                    continue
+                                ts = float(x.get("ts") or 0)
+                                if not ts:
+                                    continue
+                                if org_ts is not None and (
+                                        ts > org_ts + 60
+                                        or ts < org_ts - 90 * 86400):
+                                    continue
+                                if best is None or ts > best[0]:
+                                    best = (ts, str(x.get("at") or ""))
+                    if best and best[1]:
+                        r[field] = best[1]
+                        r["submit_evidence"] = True
+        except Exception as err:
+            logger.debug(f"MpTtdLink 提交时间台账继承忽略异常: {err}")
+
     def _transfer_pending_load(self) -> Dict[str, Any]:
         data = self._load_data_strict(TRANSFER_PENDING_KEY, {})
         return data if isinstance(data, dict) else {}
@@ -13674,6 +14667,15 @@ class MpTtdLink(_PluginBase):
                     f"MpTtdLink 转存待定记录落盘失败《{record['title']}》"
                     f"sid={sid_int}，本次不登记 P（防无记录孤儿待定）")
                 return False
+            # 2.6.30 提交时间台账：直转/补全提交时刻独立落盘，不随
+            # pending 解除销毁；收养/发现路径无真实提交时刻时不写
+            # （submitted_at 为空且 via 含收养/发现，now 不是提交证据）。
+            if submitted_at or not any(
+                    k in str(via or "") for k in ("收养", "发现")):
+                self._submit_ledger_record(
+                    "transfer", sid_int, eps_norm, is_movie,
+                    record.get("season"), record.get("title") or title,
+                    record.get("tmdb_id"), now, via or "转存提交")
             all_eps = self._tp_all_eps(record)
             first_at = min(
                 (float(b.get("submitted_at") or now)
@@ -13837,6 +14839,8 @@ class MpTtdLink(_PluginBase):
                 f"sid={sid_int} 已解除集={clear_eps} 剩余集={remaining}"
                 f"（{reason}），继续待定")
             return True
+        # 2.6.30：解除只删 pending，submit_time_ledger 提交证据保留，
+        # 整理行后续快照仍能继承真实 transfer_at。
         sent = self._transfer_pending_send_event(
             "transfer_pending_clear", sid_int, clear_eps,
             float(record_copy.get("created_at") or 0), "", reason)
@@ -21716,6 +22720,46 @@ class MpTtdLink(_PluginBase):
             pass
         return info
 
+
+    @staticmethod
+    def _note_origin_fields(cands, sid=None) -> Dict[str, Any]:
+        """2.6.22 回写建下载历史时把详细来源落进 note：候选渠道字段
+        （cand_source/source/channel_title/provider/resource_url/
+        trigger_type/org_source_path）为证据，生成时就定大类+渠道，
+        快照收集时直接读 note，不再靠事后 ctx 猜、更不裸标。
+        无渠道证据时 sub=直转兜底（标明生成路径，不编造渠道）。"""
+        if isinstance(cands, dict):
+            cand_list = [cands]
+        else:
+            cand_list = [c for c in (cands or []) if isinstance(c, dict)]
+        chans = []
+        origin = ""
+        for cand in cand_list:
+            if not origin:
+                _o = _origin_label(
+                    cand, str(cand.get("org_source_path") or ""), sid)
+                if _o in ("主动订阅", "频道监控", "手动链接"):
+                    origin = _o
+            _ch = _channel_label(
+                cand.get("cand_source") or cand.get("source"),
+                cand.get("channel_title"),
+                " ".join(str(cand.get(k) or "") for k in
+                         ("provider", "provider_label")),
+                cand.get("resource_url"))
+            if _ch and len(_ch) <= 24 and "http" not in _ch.lower() \
+                    and _ch not in chans:
+                chans.append(_ch)
+        origin = origin or "主动订阅"
+        if len(chans) == 1:
+            sub = chans[0]
+        elif len(chans) > 1:
+            sub = "多渠道"
+        else:
+            sub = "直转兜底"
+        return {"origin_source": f"{origin} · {sub}",
+                "source_cat": origin, "source_sub": sub,
+                "origin_detail": "、".join(chans)}
+
     def _record_ttd_movie_history(self, mp_sid: int, subscribe: Any, title: str,
                                   tmdb_id: int, cand: Dict[str, Any], pri: Any,
                                   emby_item: Any, via: str) -> bool:
@@ -21745,8 +22789,17 @@ class MpTtdLink(_PluginBase):
             torrent_name = str((cand or {}).get("title") or title)
             if not path:
                 path = f"TTD://115/{torrent_name}"
-            date_raw = str((cand or {}).get("transferred_at") or "")
-            parsed = self._parse_time(date_raw) if date_raw else None
+            # 2.6.26 回写补建下载历史时间：organize_at > transfer_at > emby_at，
+            # 禁用 now 冒充真实发生时间；无真实时间标 is_backfill（历史补录），
+            # date 仅作 MP 历史行占位，快照侧排除最新记录/今日快筛。
+            _cand_d = cand or {}
+            _emby_at = ""
+            if isinstance(emby_item, dict):
+                _emby_at = str(emby_item.get("DateCreated") or emby_item.get("date_created") or "")
+            _real_raw = str(_cand_d.get("organize_at") or _cand_d.get("transferred_at")
+                            or _cand_d.get("transfer_at") or _emby_at or "")
+            parsed = self._parse_time(_real_raw) if _real_raw else None
+            _is_backfill = parsed is None
             date_text = (parsed.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
                          if parsed is not None
                          else datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
@@ -21762,7 +22815,14 @@ class MpTtdLink(_PluginBase):
                 note={"source": "MpTtdLink-TTD",
                       "subscription_id": mp_sid,
                       "organized_via": via,
-                      "media": info})
+                      "is_backfill": _is_backfill,
+                      "real_at": date_text if not _is_backfill else "",
+                      "organize_at": str(_cand_d.get("organize_at") or ""),
+                      "transfer_at": str(_cand_d.get("transferred_at") or _cand_d.get("transfer_at") or ""),
+                      "emby_at": _emby_at,
+                      "media": info,
+                      # 2.6.22 详细来源生成时落 note（见 _note_origin_fields）
+                      **self._note_origin_fields(cand, mp_sid)})
             logger.info(f"MpTtdLink 已补 TTD 来源下载历史《{title}》"
                         f"（入库确认={via}，媒体信息={info}）")
             return True
@@ -22049,6 +23109,29 @@ class MpTtdLink(_PluginBase):
             if not missing:
                 return False
             cand = (ready or {}).get(missing[0]) or {}
+            _origin_fields = self._note_origin_fields(
+                [(ready or {}).get(e) or {} for e in missing], mp_sid)
+            # 2.6.26 真实时间优先级 organize_at > transfer_at > emby_at，禁用 now；
+            # 直转兜底候选 transferred_at 即整理事件时间（organize_at 同源）。
+            _real_cands = []
+            for _e in missing:
+                _c = (ready or {}).get(_e) or {}
+                for _k in ("organize_at", "transferred_at", "transfer_at", "emby_at"):
+                    _v = str(_c.get(_k) or "").strip()
+                    if _v and self._parse_time(_v) is not None:
+                        _real_cands.append((_k, _v))
+                        break
+            _real_raw = ""
+            for _want in ("organize_at", "transferred_at", "transfer_at", "emby_at"):
+                _hit = [v for k, v in _real_cands if k == _want]
+                if _hit:
+                    _real_raw = max(_hit)
+                    break
+            _parsed_real = self._parse_time(_real_raw) if _real_raw else None
+            _is_backfill = _parsed_real is None
+            _date_text = (_parsed_real.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+                          if _parsed_real is not None
+                          else datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
             torrent_name = str(cand.get("title") or title)
             _poster = self._poster_url(getattr(subscribe, "poster", "") or "")
             ep_text = ",".join("E%02d" % e for e in missing)
@@ -22061,12 +23144,19 @@ class MpTtdLink(_PluginBase):
                 downloader="TTD", torrent_name=torrent_name,
                 torrent_site="TTD", username="MpTtdLink",
                 channel="TTD",
-                date=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                date=_date_text,
                 note={"source": "MpTtdLink-TTD",
                       "subscription_id": mp_sid,
                       "season": season,
                       "episodes": missing,
-                      "organized_via": "direct_fallback"})
+                      "organized_via": "direct_fallback",
+                      "is_backfill": _is_backfill,
+                      "real_at": _date_text if not _is_backfill else "",
+                      "organize_at": str(cand.get("organize_at") or cand.get("transferred_at") or ""),
+                      "transfer_at": str(cand.get("transfer_at") or ""),
+                      "emby_at": str(cand.get("emby_at") or ""),
+                      # 2.6.22 详细来源生成时落 note
+                      **_origin_fields})
             logger.info(f"MpTtdLink 已补 TTD 来源下载历史《{title}》"
                         f"S{season} {missing}")
             return True
@@ -22190,6 +23280,25 @@ class MpTtdLink(_PluginBase):
                         _have_note_e = {int(x) for x in _note_list_e if isinstance(x, int) or (isinstance(x, str) and x.isdigit())}
                         _need_backfill_e = [e for e in _emby_eps if e not in _have_note_e]
                         if _need_backfill_e:
+                            # 2.6.23：light=True 不拉 paths，纯手动入库新集
+                            # （无整理记录 file_name）会回退 priority=1。
+                            # 仅当存在这类集时按需补查一次 light=False
+                            # 取 Emby 实文件 path 定档，兼顾性能与覆盖。
+                            _missing_fn_e = [
+                                _e for _e in _need_backfill_e
+                                if not str((organized.get((season, _e)) or {}).get("file_name") or "")
+                                and not _emby_paths.get(_e)]
+                            if _missing_fn_e:
+                                try:
+                                    _emby_q_full = self._ledger_query_emby(
+                                        _emby_svc, int(tmdb_id), season, title,
+                                        getattr(subscribe, "year", None), light=False)
+                                    for _k, _v in (_emby_q_full.get("paths") or {}).items():
+                                        if str(_k).isdigit() and _v:
+                                            _emby_paths.setdefault(int(_k), str(_v))
+                                except Exception as _full_err:
+                                    logger.debug(
+                                        f"MpTtdLink Emby path 补查跳过订阅 {mp_sid}《{title}》: {_full_err}")
                             # 2.6.21 P1-4：按整理记录/Emby 实文件画质定档，
                             # 不再硬编码 priority=1 误触发 MP 洗版重下；
                             # 解析不到才回退基础档位 1。按档位分组 backfill。
@@ -22255,6 +23364,13 @@ class MpTtdLink(_PluginBase):
                     "title": _fname or title,
                     "transferred_at": str(_rec.get("event_time")
                                           or _rec.get("created_at") or ""),
+                    "organize_at": str(_rec.get("event_time")
+                                       or _rec.get("created_at") or ""),
+                    # 2.6.22 整理落点目录随兜底候选保留，供来源判定
+                    # （监控转存=频道监控、自动转存=主动订阅），
+                    # 此前丢弃致整季包无任何渠道证据只能裸标。
+                    "org_source_path": str(_rec.get("source_path") or ""),
+                    "org_source": str(_rec.get("source") or ""),
                     "_direct_fallback": True,
                     "_direct_priority": _pri if _pri > 0 else 1,
                 })
