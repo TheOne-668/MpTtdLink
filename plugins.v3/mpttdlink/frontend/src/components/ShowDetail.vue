@@ -284,13 +284,13 @@
                 <td class="text-center text-no-wrap" style="width: 11%; padding: 0 8px">{{ recDisplayText(r) }}</td>
                 <td class="text-center text-no-wrap font-weight-medium" style="width: 14%; padding: 0 8px">
                   <!-- 2.5.18（哥哥定）：来源仍写 115/分享整理，悬停来源字体显示最初来源与时间 -->
-                  <span><span :style="{ color: r._srcColors.catColor }">{{ r._srcParts.cat }}</span><span v-if="r._srcParts.sub" :style="{ color: r._srcColors.subColor, fontWeight: String(r._srcParts.sub || '').includes('Re0') ? '600' : '400' }">{{ String(r._srcParts.sub).startsWith('→') ? ' ' + r._srcParts.sub : '/' + r._srcParts.sub }}</span><v-tooltip v-if="r._originTip" activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 240px; font-size: 10px; line-height: 1.7; white-space: pre-line; word-break: break-word; overflow-wrap: anywhere">{{ r._originTip }}</div></v-tooltip></span>
+                  <span><span :style="{ color: r._srcColors.catColor }">{{ dispSourceCat(r._srcParts.cat) }}</span><span v-if="r._srcParts.sub" :style="{ color: r._srcColors.subColor, fontWeight: String(r._srcParts.sub || '').includes('Re0') ? '600' : '400' }">{{ String(r._srcParts.sub).startsWith('→') ? ' ' + r._srcParts.sub : '/' + r._srcParts.sub }}</span><v-tooltip v-if="r._originTip" activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 240px; font-size: 10px; line-height: 1.7; white-space: pre-line; word-break: break-word; overflow-wrap: anywhere">{{ r._originTip }}</div></v-tooltip></span>
                 </td>
                 <td class="text-center text-no-wrap" style="width: 23%; padding: 0 8px">
                   <!-- 2.4.25：与 RecordsCard 统一——格子画质过滤 WEB-DL（_qual），悬浮窗画质完整含 WEB-DL（_qualTip）；activator 只挂文字 span（2.4.22 同款）。2.4.26（U-S2）：原生 title 气泡已删。 -->
                   <span>
                   <template v-if="r._qual.pts !== null">
-                    <span v-if="r._qual.q">{{ r._qual.q }} · </span>
+                    <span v-if="r._qual.q">{{ r._qual.q }} · </span><span v-if="r._qual.size">{{ r._qual.size }} · </span>
                     <span :style="{ color: r._qual.isPaid ? 'var(--mpt-gold)' : 'var(--mpt-text-3)', fontWeight: r._qual.isPaid ? '600' : '400' }">{{ r._qual.pts }}</span>
                   </template>
                   <template v-else>{{ r._qual.text }}</template>
@@ -343,7 +343,7 @@ import {
   fmtEpRanges, countEps, shortEps, shortReason,
   parseRecTime, movieSets, qualAndTip, sourceColors,
   latestAirDate, nextAirDate, normStatusText, statusBadgeStyle,
-  splitSource, normRecEps, fmtRecTime, recTimeTip,
+  splitSource, dispSourceCat, dispRecordCat, dispRecordSub, normRecEps, fmtRecTime, recTimeTip,
   mpSearchUrl, ttdSearchUrl, rewriteInnerHost, normalizeRecord, originTip, posterStateMap, posterTopBadge, stageLabel, recSortTs, recDisplayText
 } from '../utils/helpers.js'
 
@@ -676,7 +676,7 @@ const recs = computed(() => {
     // 2.6.26 详情页子行缩进标注：↳ 115整理 / ↳ 分享STRM；主行保留最初来源
     nr._srcParts = (nr.organize_method && nr.stage_hidden_default)
       ? { cat: `↳ ${stageLabel(nr)}`, sub: '' }
-      : splitSource(nr.source, nr.source_cat, nr.source_sub)
+      : { cat: dispRecordCat(nr), sub: dispRecordSub(nr) }
     nr._srcColors = sourceColors(nr._srcParts.cat, nr._srcParts.sub)
     nr._originTip = originTip(nr)
     nr._qual = showQual(nr)

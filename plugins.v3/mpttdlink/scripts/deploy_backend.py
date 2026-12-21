@@ -19,13 +19,13 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-UGR = os.path.expanduser("~/.workbuddy/skills/ugreen-nas/scripts/ugr.py")
+UGR = os.path.expanduser("~/.local/bin/nas-ssh-helper.py")
 SRC_PY = os.path.join(ROOT, "__init__.py")
 SRC_PKG = os.path.join(ROOT, "package.v3.json")
 
-REPO_DIR = "/volume2/docker/源码库/mpttdlink"
-HOST_DIR = "/volume2/docker/moviepilot/config/local-plugins/MpTtdLink/plugins.v3/mpttdlink"
-HOST_PKG = "/volume2/docker/moviepilot/config/local-plugins/MpTtdLink/package.v3.json"
+REPO_DIR = os.environ.get("MPTTDLINK_SRC", "<源码目录>")
+HOST_DIR = os.environ.get("MPTTDLINK_HOST_DIR", "<MP配置目录>/local-plugins/MpTtdLink/plugins.v3/mpttdlink")
+HOST_PKG = os.environ.get("MPTTDLINK_HOST_PKG", "<MP配置目录>/local-plugins/MpTtdLink/package.v3.json")
 CONTAINER = "moviepilot-v3"
 CONTAINER_DIR = "/app/app/plugins/mpttdlink"
 

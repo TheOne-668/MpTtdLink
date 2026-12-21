@@ -184,7 +184,7 @@ class FrontendContractTest(unittest.TestCase):
         self.assertIn("chipPredicate", c)                   # #9 同谓词
         self.assertIn("近7日失败", c)                        # #9 口径
         self.assertIn("overflow-wrap: anywhere", c)         # #6 防裁字
-        self.assertIn("recDisplayText(r)", c)               # #5
+        self.assertIn("recModeText(r, sortMode)", c)        # #5 2.6.40 左侧口径时间
         self.assertIn("_reasonDisp", c)                     # #8
         self.assertIn("originLabel(r)", c)                  # 收口纯最初来源
 

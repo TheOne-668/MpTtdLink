@@ -33,7 +33,7 @@ class MovieCtx2544(unittest.TestCase):
         self.assertTrue(cand["is_unlocked"])
         label = P._integrated_source_label(
             {"path_kind": "ttd115"}, cand, {}, {}, 900)
-        self.assertEqual(label, "TTD·115网盘整理（主动订阅 · Re0）")
+        self.assertEqual(label, "TTD·115网盘整理（TTD搜索 · Re0）")
 
     def test_movie_cand_ignores_untransferred(self):
         plugin = new_plugin(MOD)
@@ -53,7 +53,7 @@ class MovieCtx2544(unittest.TestCase):
         self.assertEqual(out[0]["points"], 0)
         label = P._integrated_source_label(
             {"path_kind": "ttd115"}, out[0], {}, {}, out[0].get("sid"))
-        self.assertEqual(label, "TTD·115网盘整理（主动订阅 · Re0）")
+        self.assertEqual(label, "TTD·115网盘整理（TTD搜索 · Re0）")
 
 if __name__ == "__main__":
     unittest.main()

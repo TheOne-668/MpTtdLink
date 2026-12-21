@@ -82,6 +82,9 @@ class SubmissionGateway:
         title: str = "",
         purpose: str = "gapfill",
         baseline: Optional[Dict[str, Any]] = None,
+        origin_channel: str = "unknown",
+        trigger_type: str = "unknown",
+        trigger_detail: str = "触发方式：未知",
     ) -> Dict[str, Any]:
         """处理 MP `ChainEventType.ResourceDownload` 链式拦截。
 
@@ -126,9 +129,14 @@ class SubmissionGateway:
                 season=0 if kind == "movie" else int(season or 1), episode=ep,
                 sid=sid, purpose=purpose, engine="mp_qb", channel="mp", owner="mp_download",
                 resource_fingerprint=fp,
-                version_snapshot={"origin": f"MP · {site_name}" if site_name else "MP · 站点下载", "title": title},
+                version_snapshot={"origin": f"MP · {site_name}" if site_name else "MP · 站点下载", "title": title, "origin_channel": origin_channel if origin_channel in ("mp_search", "mp_rss", "unknown") else "unknown", "trigger_type": trigger_type or "unknown", "trigger_detail": trigger_detail or "触发方式：未知", "origin_detail": site_name or ""},
                 decision_reason=f"MP 站点下载认领（{site_name or '站点'}）",
                 baseline=baseline or {},
+                # 2.6.41：MP 长下载认领窗与 DownloadAdded 确认后一致
+                # 48h——原默认 2h，确认事件漏接/插件重启时下载还在
+                # qB 里 claim 先被 sweep 成 TIMED_OUT，在途误显 0
+                # 且认领锁提前释放（家在澳门 E01-E04 实证）。
+                ttl_seconds=48 * 3600,
             )
             if ok:
                 claimed_ids.append(info["claim_id"])
@@ -193,6 +201,10 @@ class SubmissionGateway:
                 resource_fingerprint=fp,
                 version_snapshot={
                     "origin": f"115 · Re0" if "re0" in source.lower() else f"115 · {source}",
+                    "origin_channel": "ttd_search",
+                    "trigger_type": "ttd_search",
+                    "trigger_detail": "TTD 搜索转存",
+                    "origin_detail": "Re0" if "re0" in source.lower() else source,
                     "slug": slug, "title": title, "points": pts,
                 },
                 decision_reason=str(data.get("decision_reason") or ("免费 0 分认领" if pts == 0 else f"付费 {pts} 分缺集解锁")),

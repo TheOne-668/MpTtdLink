@@ -3,7 +3,7 @@
 """把本地若干文件打包上传到 NAS 指定目录（gzip+base64 分块，规避单条命令长度上限）。
 
 用法:
-    python3 scripts/upload_files.py --dest /volume2/docker/源码库/mpttdlink \
+    python3 scripts/upload_files.py --dest <源码目录> \
         --files README.md scripts/deploy.sh tests/test_static_invariants.py
 """
 import argparse
@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tarfile
 
-UGR = os.path.expanduser("~/.workbuddy/skills/ugreen-nas/scripts/ugr.py")
+UGR = os.path.expanduser("~/.local/bin/nas-ssh-helper.py")
 CHUNK = 16000
 REMOTE = "/tmp/_upload.tar.gz.b64"
 

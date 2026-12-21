@@ -160,7 +160,7 @@
       <GapfillCard ref="gapfillCardRef" :api="apiProp" :plugin-id="pluginId" :today-spent="todaySpent" :daily-cap="Number(quickCfg.daily_points_cap) || 100" :snapshot="snapshot" :on-show="goDetail" />
       <WashCard ref="washCardRef" :api="apiProp" :plugin-id="pluginId" :today-spent="todaySpent" :daily-cap="Number(quickCfg.daily_points_cap) || 100" :wash-excludes="{ iso: quickCfg.wash_exclude_iso !== false, bdmv: quickCfg.wash_exclude_bdmv !== false, strm_no_info: !!quickCfg.wash_exclude_strm_no_info, wash_protect: quickCfg.wash_exclude_protect !== false, sensitive: quickCfg.wash_exclude_sensitive !== false }" :snapshot="snapshot" :on-show="goDetail" />
       <PosterWall :snapshot="snapshot" :api="mptApi" :on-show="goDetail" :on-notice="showNotice" :on-refresh="pollSnapshotUntilFresh" />
-      <RecordsCard :snapshot="snapshot" :on-show="goDetail" />
+      <RecordsCard :snapshot="snapshot" :on-show="goDetail" :api="mptApi" />
       <v-row class="mb-4">
         <v-col cols="12" lg="6" class="d-flex align-stretch">
           <v-card class="plugin-card" style="flex: 1 1 auto; width: 100%; margin-bottom: 0">
@@ -288,7 +288,7 @@
                     <td class="qc-td-name" style="width: 116px; padding: 0 8px 0 20px">分享STRM台账</td>
                     <td class="qc-td-opts" style="padding: 0 6px">
                       <v-btn size="x-small" variant="outlined" :class="shareLedgerOpen ? 'qc-pill qc-pill--on' : 'qc-pill'" :loading="shareLedgerLoading" @click="toggleShareLedger">{{ shareLedgerOpen ? '隐藏失败台账' : '显示失败台账' }}</v-btn>
-                      <span v-if="shareLedger" class="text-caption ml-2" :style="{ color: shareLedger.red ? 'var(--mpt-red)' : 'var(--mpt-text-3)', fontWeight: shareLedger.red ? '700' : '400' }">真失败 {{ shareLedger.total || 0 }} · 红项 {{ shareLedger.red || 0 }}</span>
+                      <span v-if="shareLedger" class="text-caption ml-2"><span :style="{ color: (shareLedger.total || 0) > 0 ? 'var(--mpt-red)' : 'var(--mpt-text-3)', fontWeight: (shareLedger.total || 0) > 0 ? '700' : '400' }">真失败 {{ shareLedger.total || 0 }} 条</span><span :style="{ color: shareLedger.red ? 'var(--mpt-red)' : 'var(--mpt-text-3)', fontWeight: shareLedger.red ? '700' : '400' }"> · 红项 {{ shareLedger.red || 0 }}</span></span>
                     </td>
                     <td class="qc-td-note"><span>只显真失败<v-tooltip activator="parent" location="top" :open-delay="120" :max-width="320"><div style="padding: 2px; font-size: 10px; line-height: 1.7">ttd-toolbox share_ledger 台账：只显示违规/失效/未解释/未识别/提取失败，删新留旧不算失败；备注库里是否已有 STRM 版，违规且库里没有标红。</div></v-tooltip></span></td>
                   </tr>
@@ -771,18 +771,24 @@ export default defineComponent({
     const shareLedgerOpen = ref(false)
     const shareLedgerLoading = ref(false)
     const shareLedger = ref(null)
-    async function toggleShareLedger() {
-      shareLedgerOpen.value = !shareLedgerOpen.value
-      if (!shareLedgerOpen.value) return
+    async function loadShareLedger(notifyErr) {
       shareLedgerLoading.value = true
       try {
         shareLedger.value = await mptApi.get('/share_ledger_failures')
       } catch (e) {
-        showNotice(e instanceof Error ? e.message : '台账读取失败', false)
+        if (notifyErr) showNotice(e instanceof Error ? e.message : '台账读取失败', false)
       } finally {
         shareLedgerLoading.value = false
       }
     }
+    async function toggleShareLedger() {
+      shareLedgerOpen.value = !shareLedgerOpen.value
+      if (!shareLedgerOpen.value) return
+      await loadShareLedger(true)
+    }
+    // 2.6.40（哥哥定）：页面加载即读台账条数，有真失败时条数标红
+    // 显示，不必先点开台账才看得见；失败静默不打扰。
+    onMounted(() => { loadShareLedger(false) })
     function toggleProvider(p) {
       if (!p.ok) return
       saveQuickCfg({ ['use_' + p.key]: !p.on }, `${p.label} ${p.on ? '弃用' : '启用'}`)
@@ -1365,7 +1371,8 @@ export default defineComponent({
       { title: '7. Emby 实查才算真入库', pts: ['下载/转存成功 ≠ 整理成功 ≠ 真入库；一律以 **Emby 实时 MediaSource 识别结果** 为唯一真入库标准。', '整理成功即解除待定(P)恢复在追(R)并回写进洗版，不等 Emby 扫到；115 实文件整理后自动先刷 **CD2 目录缓存**，再延迟 60 秒 / 900 秒精准通知 Emby 扫单库，Emby 未扫到时 **20 分钟内标待 Emby 验真**，超 20 分钟仍未入库挂出 **入库告警** 并支持一键重刷验真。'], icon: 'mdi-check-decagram-outline', accent: 'var(--mpt-green)' },
       { title: '8. 最初来源 + 最终状态 · 中间阶段按需展开', pts: ['同一文件默认只显示 **1 行：最初来源 + 最终状态**（已入库·本地/115/STRM），不是每条必经的固定流水线；115 整理、分享 STRM 等中间阶段默认隐藏，查看全部/筛选展开/详情页才显示。', '最初来源（如 MP 某站点或 115/Re0）永久锁定，绝不被午夜上云或分享 STRM 覆盖；**双源须验两个不同版本实文件同时真实存在**，同文件演进（实文件→分享 STRM、源已删）不标双源。'], icon: 'mdi-timeline-clock-outline', accent: 'var(--mpt-blue)' },
       { title: '9. 手动暂停最高权 · 不再互相覆盖', pts: ['支持在 MP 订阅页或本控制台剧集详情页一键 **手动暂停(S)**；手动暂停后所有插件与 Re0 全部停手（免费与付费一律阻断），绝不会自动恢复。', '只有 **订阅助手（自用版）** 因全集待播自动触发的 **系统暂停(S)**，才会在开播日自动恢复为 **在追(R)**。'], icon: 'mdi-pause-circle-outline', accent: 'var(--mpt-gold)' },
-      { title: '10. 删种冷却与下载耐心兜底', pts: ['手动删种记为 **主动删除**（不算红色失败），并自动对同指纹进入 **7 天冷却期**（可自定义）防反复重下。', 'MP 站点下载享动态耐心监控：**3 小时死种** 自动切换兜底，**活种慢速** 最多宽限 **48 小时** 不误杀。', '转存 **失败 3 次或 2 小时超时**（含未识别）解除待定(P)恢复在追(R)；**SAP 3 小时孤儿待定**兜底防永久卡 P；近 **48 小时整理失败**且 Emby 确认未入库才回收释放重补。'], icon: 'mdi-timer-sand', accent: 'var(--mpt-green)' }
+      { title: '10. 删种冷却与下载耐心兜底', pts: ['手动删种记为 **主动删除**（不算红色失败），并自动对同指纹进入 **7 天冷却期**（可自定义）防反复重下。', 'MP 站点下载享动态耐心监控：**3 小时死种** 自动切换兜底，**活种慢速** 最多宽限 **48 小时** 不误杀。', '转存 **失败 3 次或 2 小时超时**（含未识别）解除待定(P)恢复在追(R)；**SAP 3 小时孤儿待定**兜底防永久卡 P；近 **48 小时整理失败**且 Emby 确认未入库才回收释放重补。'], icon: 'mdi-timer-sand', accent: 'var(--mpt-green)' },
+      { title: '11. 渠道与来源划分（2.6.44 定稿）', pts: ['渠道只认最初获取证据：**MP搜索 / MP-RSS / TTD搜索 / 频道监控 / 手动链接 / 115网盘**，后续传 115 与分享整理只是阶段、不覆盖渠道；悬浮写全称 MP-PT 主动搜索 / RSS 监控，MP 无触发证据只显 MP-PT/站点。', '状态筛选无「扣分」，扣分经 TTD搜索 来源末位「扣积分」查找；验真 20 分钟展示、60 分钟 VERIFY_WARN 告警。'], icon: 'mdi-source-branch', accent: 'var(--mpt-blue)' }
     ]
     const richSpans = (text, accent) => {
       const out = []
@@ -1386,7 +1393,7 @@ export default defineComponent({
         { t: '第 1 层：网盘 0 分免费最优秒转', d: '含 115 免费 / Re0 免费 / 已解锁 0 分（积分未知默认按 0 分尝试并服务端 max_points=0 硬顶）；秒转期间 MP 置 **待入库(P)** 防撞车；**整理成功即解除 P 恢复在追(R)** 并回写转洗版（不等 Emby 扫到），由 MP 免费升级。', time: '⏱ 秒级转存先看', tag: '0 分优先' },
         { t: '第 2 层：MP 免费站点下载', d: '无网盘免费源（或 MP 有跨档快热种）时走 MP 免费站点；动态耐心监控：**3 小时死种**切兜底，**活种慢速**宽限至 **48 小时**。', time: '⏱ 免费高画质', tag: 'MP 站点' },
         { t: '第 3 层：Re0 付费性价比兜底', d: '仅在真缺 + 无免费 + MP 无源/超时时触发；新播集先观望 **35 分钟**；按 **省分/均衡/画质** 三档与单集/日上限原子预留预算。', time: '⏱ 单集 ≤10 分', tag: '付费兜底' },
-        { t: 'CD2 刷新 + Emby 验真', d: '整理成功已解除待定并回写；再刷 CD2 目录缓存，延迟 60s/900s 精准通知 Emby 扫库；Emby 未扫到时 20 分钟内标 **待 Emby 验真**，实查识别后发 **真入库** 通知。', time: '⏱ 20 分钟未扫到自动告警', tag: 'Emby 验真' }
+        { t: 'CD2 刷新 + Emby 验真', d: '整理成功已解除待定并回写；再刷 CD2 目录缓存，延迟 60s/900s 精准通知 Emby 扫库；Emby 未扫到时 20 分钟内标 **待 Emby 验真**（展示窗）、整理超 60 分钟转 **VERIFY_WARN** 告警，实查识别后发 **真入库** 通知。', time: '⏱ 20 分钟未扫到自动告警', tag: 'Emby 验真' }
       ] },
       { title: '日常追更与多渠道防重', sub: '实时推送 + 定时补漏', desc: '新集播出后 MP、Re0 频道与定时补搜协同不撞车', icon: 'mdi-sync', accent: 'var(--mpt-green)', steps: [
         { t: '新集开播进入追更范围', d: '系统暂停(S) 的待播剧由 **订阅助手（自用版）** 到开播日自动恢复 **在追(R)**；手动暂停(S) 绝不自动恢复。', time: '⏱ 开播自动唤醒', tag: '状态控制' },

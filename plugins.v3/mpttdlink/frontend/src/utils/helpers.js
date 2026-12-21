@@ -619,14 +619,14 @@ function computeQualPts(r) {
     if (pts !== null && pts !== void 0) {
       const ptsS = Number(pts) === 0 ? "0 分" : `${pts} 分`;
       const txt = [q, sz, ptsS].filter(Boolean).join(" · ") || "—";
-      return { q, pts: ptsS, isPaid: Number(pts) > 0, text: txt };
+      return { q, size: sz, pts: ptsS, isPaid: Number(pts) > 0, text: txt };
     }
     const txt = [q, sz].filter(Boolean).join(" · ") || "—";
-    return { q, pts: null, isPaid: false, text: txt };
+    return { q, size: sz, pts: null, isPaid: false, text: txt };
   }
   // 2.6.28（终极规格#14）：画质为空显 —，绝不拿 downloader（如 TTD）当画质。
   const txt = [q, sz].filter(Boolean).join(" · ") || "—";
-  return { q, pts: null, isPaid: false, text: txt };
+  return { q, size: sz, pts: null, isPaid: false, text: txt };
 }
 // 2.4.21：画质紧凑显示默认不显示 WEB-DL（用户 2026-12-11 定）。
 // quality 字段实际写法有 WEB-DL / WEBDL / WEB DL / WEB（独立词）等变体；WEBRip 不动
@@ -665,10 +665,10 @@ function sourceColors(cat, sub) {
   const WHITE = "rgba(255, 255, 255, 0.65)";
   const RE0 = "var(--mpt-gold)";
   let catColor;
-  if (c === "主动订阅") catColor = "var(--mpt-blue)";
-  else if (c === "MP-PT" || c === "MP") catColor = "var(--mpt-purple-2)";
+  if (c === "主动订阅" || c === "TTD搜索") catColor = "var(--mpt-blue)";
+  else if (["MP-PT", "MP", "MP搜索", "MP-RSS"].includes(c)) catColor = "var(--mpt-purple-2)";
   else if (c.includes("频道监控")) catColor = "var(--mpt-blue-2)";
-  else if (c === "115") catColor = "var(--mpt-blue)";
+  else if (c === "115" || c === "115网盘" || c === "115存量") catColor = "var(--mpt-blue)";
   else catColor = "var(--mpt-text-3)";
   if (c.includes("Re0")) catColor = RE0;
   return {
@@ -773,6 +773,83 @@ function statusBadgeStyle(statusText, isFailed = false) {
   if (st.startsWith("已洗版") || st.startsWith("洗版入库")) return ["var(--mpt-purple)", true];
   return ["var(--mpt-text-3)", false];
 }
+// 2.6.42 哥哥定：记录展示层「主动订阅」改名「TTD搜索」——该大类
+// 实为 TTD 订阅搜索检查（定时/手动检查、自动转存、观影/Re0/
+// SeedHub 等渠道）触发的转存，与「首次订阅自动补全/新增订阅」
+// 行为区分。仅展示映射，内部 source_cat 仍为「主动订阅」，
+// 筛选谓词/快筛/claims 锁定口径不变。
+// 2.6.44 渠道定稿：按钮紧凑 全部|MP搜索|MP-RSS|TTD搜索|频道监控|
+// 手动链接|115网盘；悬浮/TG 全称 MP-PT 主动搜索/MP-PT RSS 监控；
+// MP 历史无触发证据记录列只显 MP-PT/站点，悬浮写触发方式：未知。
+const CHANNEL_COMPACT = { mp_search: "MP搜索", mp_rss: "MP-RSS", ttd_search: "TTD搜索", channel_monitor: "频道监控", manual_link: "手动链接", pan115_stock: "115网盘", unknown: "MP-PT" };
+const CHANNEL_FULL = { mp_search: "MP-PT 主动搜索", mp_rss: "MP-PT RSS 监控", ttd_search: "TTD 搜索", channel_monitor: "频道监控", manual_link: "手动链接", pan115_stock: "115 网盘", unknown: "MP-PT" };
+function channelCodeOf(r) {
+  const code = String((r && r.origin_channel) || "").trim();
+  if (CHANNEL_COMPACT[code]) return code;
+  const cat = String((r && r.source_cat) || "").trim();
+  const src = `${String((r && r.source) || "")} ${String((r && r.origin_source) || "")}`;
+  if (src.includes("MP-RSS") || src.includes("RSS 监控")) return "mp_rss";
+  if (src.includes("MP搜索") || src.includes("主动搜索")) return "mp_search";
+  if (src.includes("TTD搜索")) return "ttd_search";
+  if (cat === "手动链接" || src.includes("手动链接")) return "manual_link";
+  if (cat.includes("频道监控") || src.includes("频道监控")) return "channel_monitor";
+  if (cat === "主动订阅" || src.includes("主动订阅") || (r && r.is_ttd_history)) return "ttd_search";
+  if (cat === "MP-PT" || cat === "MP" || src.includes("MP-PT") || (r && r.channel === "pt")) {
+    if (r && (r.plugin_direct || String(r.note_source || "") === "Manual")) return "mp_search";
+    return "unknown";
+  }
+  if (["115", "115存量", "115网盘"].includes(cat) || src.includes("115存量")) return "pan115_stock";
+  return "unknown";
+}
+function dispRecordCat(r) {
+  return String((r && r.display_cat) || "").trim() || CHANNEL_COMPACT[channelCodeOf(r)];
+}
+function dispRecordSub(r) {
+  let sub = String((r && r.source_sub) || "").trim();
+  if (sub === "多渠道") sub = "多来源";
+  if (sub === "115频道") sub = "频道未知";
+  if (!sub) {
+    const om = String((r && r.origin_source) || "").match(/[·/]([^·/]+)$/);
+    if (om && om[1].trim() && !["TTD", "MP-PT"].includes(om[1].trim())) sub = om[1].trim();
+  }
+  if (!sub) {
+    const d = String((r && r.origin_detail) || "").trim();
+    if (d && !d.includes("构成") && !d.includes("详细来源") && d.length <= 40) sub = d;
+  }
+  const code = channelCodeOf(r);
+  if (!sub && code === "channel_monitor") sub = "频道未知";
+  if (!sub && code === "pan115_stock") sub = "115存量";
+  if (!sub && code === "manual_link") sub = "机器人";
+  return sub;
+}
+function channelFullOf(r) {
+  return String((r && r.channel_full) || "").trim() || CHANNEL_FULL[channelCodeOf(r)];
+}
+function triggerTextOf(r) {
+  const d = String((r && r.trigger_detail) || "").trim();
+  if (d) return d;
+  const code = channelCodeOf(r);
+  if (code === "mp_rss") return "RSS 推送";
+  if (code === "mp_search") return "定期/手动搜索";
+  if (code === "unknown") return "触发方式：未知";
+  return "";
+}
+function cleanOriginDetail(s) {
+  return String(s ?? "").replace(/主动订阅\//g, "TTD搜索/").replace(/主动订阅·/g, "TTD搜索·")
+    .replace(/多渠道构成/g, "多来源构成").replace(/多渠道/g, "多来源");
+}
+function dispSourceCat(cat) {
+  const c = String(cat ?? "").trim();
+  if (c === "主动订阅") return "TTD搜索";
+  if (c.startsWith("主动订阅·") || c.startsWith("主动订阅/")) return "TTD搜索" + c.slice(4);
+  if (c === "115频道监控" || c === "频道监控") return "频道监控";
+  if (c === "115存量" || c === "115") return "115网盘";
+  return c;
+}
+function dispSourceText(s) {
+  return cleanOriginDetail(String(s ?? "").replace(/主动订阅/g, "TTD搜索")
+    .replace(/115频道监控/g, "频道监控"));
+}
 function splitSource(source, sourceCat, sourceSub) {
   const cat = String(sourceCat ?? "").trim();
   const sub = String(sourceSub ?? "").trim();
@@ -787,7 +864,7 @@ function splitSource(source, sourceCat, sourceSub) {
   }
   if (src.startsWith("MP-PT/")) return { cat: "MP-PT", sub: src.slice(6).trim() || sub };
   if (src.startsWith("115监控/") || src.startsWith("115频道监控/")) return { cat: "115频道监控", sub: src.split("/").slice(1).join("/").trim() || sub };
-  const dotM = src.match(/^(主动订阅|频道监控|手动链接)\s*·\s*(.+)$/);
+  const dotM = src.match(/^(主动订阅|频道监控|手动链接|MP搜索|MP-RSS|TTD搜索|115网盘)\s*·\s*(.+)$/);
   if (dotM) return { cat: dotM[1] === "频道监控" ? "115频道监控" : dotM[1], sub: dotM[2].trim() || sub };
   if (src.includes("主动订阅")) {
     const m = src.match(/[（(]([^）)]+)[）)]/);
@@ -962,14 +1039,10 @@ function recTimeTip(r) {
     || _originBlob.includes("MP-PT"));
   // #3：最初来源只显示渠道名，不拼时间；裸 TTD 不是来源渠道，
   // 归一为「主动订阅 / TTD」，不把下载器名当最初来源展示。
-  const _origRaw = String(r.origin_source || "").trim();
-  if (_origRaw && _origRaw !== "TTD") {
-    rows.push({ label: "最初来源", value: _origRaw.replace(/\s*·\s*/g, " / ") });
-  } else if (_origRaw === "TTD" || String(r.downloader || "") === "TTD") {
-    rows.push({ label: "最初来源", value: "主动订阅 / TTD" });
-  } else if (r.source && String(r.source) !== "TTD") {
-    rows.push({ label: "最初来源", value: r.source_sub ? `${r.source_cat || r.source} / ${r.source_sub}` : String(r.source) });
-  }
+  const _subDisp = dispRecordSub(r);
+  rows.push({ label: "最初来源", value: _subDisp ? `${channelFullOf(r)} / ${_subDisp}` : channelFullOf(r) });
+  const _trig = triggerTextOf(r);
+  if (_trig) rows.push({ label: "触发方式", value: _trig.replace(/^触发方式：/, "") });
   if (isAborted) {
     if (stDisp === "已删除" || stDisp === "主动删除") {
       rows.push({ label: "当前位置", value: "已删除" });
@@ -991,7 +1064,7 @@ function recTimeTip(r) {
   }
   if (hasPackBreakdown) {
     for (const pb of r.pack_breakdown) {
-      if (pb && pb.label && pb.value) rows.push({ label: pb.label, value: pb.value });
+      if (pb && pb.label && pb.value) rows.push({ label: pb.label, value: dispSourceText(pb.value) });
     }
   }
   // 2.6.30 校验前置：初始/整理/Emby 时间先全部校验完，再 rows.push，
@@ -1081,24 +1154,36 @@ function originTip(r) {
   const org = String((r && r.organize_method) || "").trim();
   // 2.6.28 收口：悬停只写来源与整理方式，不拼整理/来源时间；
   // stage_chain 按阶段+来源去重。
-  if (!src && !prev) return org ? `整理方式：${org}` : "";
+  if (!src && !prev && !(r && (r.origin_channel || r.source_cat || r.source))) return org ? `整理方式：${org}` : "";
   const st = String((r && r.status) || "").trim();
   if (st === "洗版入库" || st === "已洗版") {
     const rows = [];
-    if (src) rows.push(`洗版版本：${src}`);
-    if (prev) rows.push(`被洗版本：${prev}`);
+    if (src) rows.push(`洗版版本：${dispSourceText(src)}`);
+    const _d1 = String((r && r.origin_detail) || "").trim();
+    if (_d1) rows.push(dispSourceText(_d1));
+    if (prev) rows.push(`被洗版本：${dispSourceText(prev)}`);
     if (org) rows.push(`整理方式：${org}`);
     return rows.join("\n");
   }
   if (st === "已删除") {
     const rows = [];
-    if (src) rows.push(`删除版本：${src}`);
-    if (prev) rows.push(`保留版本：${prev}`);
+    if (src) rows.push(`删除版本：${dispSourceText(src)}`);
+    if (prev) rows.push(`保留版本：${dispSourceText(prev)}`);
     if (org) rows.push(`整理方式：${org}`);
     return rows.join("\n");
   }
   const rows2 = [];
-  if (src) rows2.push(`最初来源：${src}`);
+  const _sub2 = dispRecordSub(r);
+  rows2.push(`最初来源：${channelFullOf(r)}${_sub2 ? " / " + _sub2 : ""}`);
+  const _trig2 = triggerTextOf(r);
+  if (_trig2) rows2.push(_trig2.startsWith("触发方式") ? _trig2 : `触发方式：${_trig2}`);
+  const _srcDisp = dispSourceText(src).replace(/\s*·\s*/g, " / ");
+  if (src && _srcDisp !== rows2[0].slice(5)
+      && !rows2[0].includes(_srcDisp.split(" / ")[0])) rows2.push(dispSourceText(src));
+  // 2.6.41 哥哥定：多站/多来源悬浮详细表述——后端 origin_detail
+  // 按来源列明集数构成（哪几集来自哪），原样逐行展示。
+  const detail = String((r && r.origin_detail) || "").trim();
+  if (detail) rows2.push(dispSourceText(detail));
   if (org) rows2.push(`整理方式：${org}`);
   const chain = Array.isArray(r.stage_chain) ? r.stage_chain : [];
   const seen = new Set();
@@ -1108,7 +1193,7 @@ function originTip(r) {
     if (seen.has(key)) continue;
     seen.add(key);
     if (String(c.stage) === org || String(c.source || "") === src) continue;
-    rows2.push(`${c.stage}：${c.source || ""}`);
+    rows2.push(`${c.stage}：${dispSourceText(c.source || "")}`);
   }
   return rows2.join("\n");
 }
@@ -1152,6 +1237,14 @@ function normalizeRecord(r, channel, fallbacks = {}) {
       storage_stage: String(r.storage_stage || "").trim(),
       decision_reason: String(r.decision_reason || "").trim(),
       origin_source: String(r.origin_source || "").trim(),
+      origin_detail: cleanOriginDetail(String(r.origin_detail || "").trim()),
+      origin_channel: String(r.origin_channel || "").trim(),
+      trigger_type: String(r.trigger_type || "").trim(),
+      trigger_detail: String(r.trigger_detail || "").trim(),
+      display_cat: String(r.display_cat || "").trim(),
+      channel_full: String(r.channel_full || "").trim(),
+      note_source: String(r.note_source || "").trim(),
+      plugin_direct: !!r.plugin_direct,
       organize_method: String(r.organize_method || "").trim(),
       stage_chain: Array.isArray(r.stage_chain) ? r.stage_chain : [],
       stage_hidden_default: !!r.stage_hidden_default,
@@ -1194,6 +1287,14 @@ function normalizeRecord(r, channel, fallbacks = {}) {
     // 2.5.18：分享整理最初来源（后端标注），来源列仍写 115/分享整理，
     // 悬停来源字体 tooltip 显示最初来源与时间。
     origin_source: String(r.origin_source || "").trim(),
+    origin_detail: cleanOriginDetail(String(r.origin_detail || "").trim()),
+    origin_channel: String(r.origin_channel || "").trim(),
+    trigger_type: String(r.trigger_type || "").trim(),
+    trigger_detail: String(r.trigger_detail || "").trim(),
+    display_cat: String(r.display_cat || "").trim(),
+    channel_full: String(r.channel_full || "").trim(),
+    note_source: String(r.note_source || "").trim(),
+    plugin_direct: !!r.plugin_direct,
       organize_method: String(r.organize_method || "").trim(),
       stage_chain: Array.isArray(r.stage_chain) ? r.stage_chain : [],
       stage_hidden_default: !!r.stage_hidden_default,
@@ -1240,15 +1341,14 @@ function normalizeRecord(r, channel, fallbacks = {}) {
 // 2.6.26 来源子阶段标注：最初来源标签（大类/具体源）与阶段名。
 function originLabel(r) {
   const orig = String((r && r.origin_source) || "").trim();
-  if (orig) return orig.replace(/\s*·\s*/g, "/");
+  if (orig) return dispSourceText(orig).replace(/\s*·\s*/g, "/");
   const cat = String((r && r.source_cat) || "").trim();
-  const sub = String((r && r.source_sub) || "").trim();
-  if (cat && sub && cat !== "115") return `${cat}/${sub}`;
-  if (cat && cat !== "115") return cat;
+  const sub = dispRecordSub(r);
+  if (cat && cat !== "115") return sub ? `${dispRecordCat(r)}/${sub}` : dispRecordCat(r);
   // 2.6.28（#13）：无上游证据的存量分享行标 115存量，不叫未知来源。
   if (String((r && r.organize_method) || "") === "115/分享整理"
       || String((r && r.stage_role) || "") === "strm") return "115存量";
-  return String((r && r.source) || "").trim() || "115存量";
+  return dispSourceText(String((r && r.source) || "").trim()) || "115存量";
 }
 // 2.6.28（#14）：混排表子行紧凑写法（观影 → STRM / Re0 → 115整理 /
 // 115存量 → STRM），适配 13% 列宽不截断；详情页仍用 ↳ 分享STRM。
@@ -1272,6 +1372,91 @@ function recSortTs(r) {
   // 2.6.28（#5）：排序与卡片显示/判今日共用同一主时间 display_at。
   return parseRecTime(recDisplayAt(r) || r.at) || 0;
 }
+// 2.6.38 双排序口径（哥哥定稿）：
+// 口径 A 按首次获取 first_at = 第一次下载提交/网盘转存真实时间
+// （submit_at/transfer_at/origin_at_raw 取最早真实值；全缺时退回
+// 本条原时间 at_raw/real_at 只作排序键，不冒充展示时间）；
+// 口径 B 按最终入库 final_at = 最新整理完成/Emby 入库真实时间
+// （organize_at/emby_at 取最晚；全缺退回 display_at/first）。
+// 补录恒排末尾。原地演进同一行只随所选口径时间排序。
+function _recTsList(r, fields) {
+  const out = [];
+  for (const f of fields) {
+    const raw = String((r && r[f]) || "").trim();
+    const ts = parseRecTime(raw);
+    if (ts) out.push({ raw, ts });
+  }
+  return out;
+}
+// 2.6.40 左侧时间与排序键同源（哥哥截图：两种口径左侧都不严格
+// 倒序）：根因是左侧恒显 display_at（整理时间），排序键却是
+// first_at/final_at，显示≠排序必然乱序。改定：按首次获取左侧
+// 显首次提交转存/下载时间（submit/transfer/origin 最早真实值），
+// 按最终入库左侧显入库时间（organize/emby 最晚真实值）；排序键
+// 直接 parse 同一 raw，左侧严格倒序。真实值全缺时退回本条原
+// 时间 at_raw/real_at（first）或 display_at/at_raw（final）作
+// 显示与排序同源兜底，不跨行借时间；补录恒末尾显历史补录。
+function recFirstAt(r) {
+  if (!r || r.is_backfill) return "";
+  const ts = _recTsList(r, ["submit_at", "transfer_at", "origin_at_raw"]);
+  if (ts.length) return ts.reduce((a, b) => (b.ts < a.ts ? b : a)).raw;
+  return String(r.at_raw || r.real_at || "").trim() || recDisplayAt(r);
+}
+function recFinalAt(r) {
+  if (!r || r.is_backfill) return "";
+  const ts = _recTsList(r, ["organize_at", "emby_at"]);
+  if (ts.length) return ts.reduce((a, b) => (b.ts > a.ts ? b : a)).raw;
+  return recDisplayAt(r) || String(r.at_raw || r.real_at || "").trim();
+}
+function recModeAt(r, mode) {
+  return mode === "final" ? recFinalAt(r) : recFirstAt(r);
+}
+function recModeText(r, mode) {
+  if (r && r.is_backfill) return "历史补录";
+  return fmtRecTime(recModeAt(r, mode), "");
+}
+function recFirstTs(r) {
+  if (!r || r.is_backfill) return 0;
+  return parseRecTime(recFirstAt(r)) || 0;
+}
+function recFinalTs(r) {
+  if (!r || r.is_backfill) return 0;
+  return parseRecTime(recFinalAt(r)) || 0;
+}
+function recSortTsMode(r, mode) {
+  return mode === "final" ? recFinalTs(r) : recFirstTs(r);
+}
+// 2.6.39 明细显隐完全由双排序口径控制（哥哥改定，无手动开关）：
+// 「按最终入库」=显示各阶段明细，「按首次获取」=只显示最初来源
+// 主行；localStorage 恢复口径时明细状态随口径（同此函数派生）。
+function stageDetailForSortMode(mode) {
+  return mode === "final";
+}
+// 2.6.40 明细平排严格倒序（哥哥改定）：2.6.39 同文件成组锚定
+// 会让组内旧阶段行排在下一组新行之前，左侧时间全局不倒序；
+// 改为全部行按当前口径时间（=左侧显示时间）平排倒序，阶段行
+// 按各自入库/整理时间落位，同刻主行在前、原序兜底。
+function sortStageDetailRows(rows, mode) {
+  return (rows || []).map((r, idx) => ({ r, idx })).sort((a, b) =>
+    recSortTsMode(b.r, mode) - recSortTsMode(a.r, mode)
+    || (a.r.stage_hidden_default ? 1 : 0) - (b.r.stage_hidden_default ? 1 : 0)
+    || a.idx - b.idx).map((x) => x.r);
+}
+// 2.6.39 海报右下「⬇相对时间」：last_update 距今文案，无时间/未来
+// 时间不显（返回空串）；nowMs 可注入供单测。
+function downloadRelText(lastUpdate, nowMs) {
+  const ts = parseRecTime(String(lastUpdate || "").trim());
+  if (!ts) return "";
+  const diffSec = (Number(nowMs) || Date.now()) / 1000 - ts; // parseRecTime 返回秒
+  if (diffSec < 0) return "";
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return "⬇刚刚";
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `⬇${hr}小时前`;
+  const day = Math.floor(hr / 24);
+  if (day === 1) return "⬇昨天";
+  return `⬇${day}天前`;
+}
 const posterStateMap = { R: "在追(R)", S: "已暂停(S)", P: "待入库(P)", N: "初始化(N)" };
 // 2.4.26（F-S4）：海报右上角角标统一入口（原 PosterWall 与 ShowDetail 各写一份，且“已暂停”文字色
 // 一处 '#e2e8f0'、一处 'var(--mpt-text-2)'；统一用 PosterWall 的 '#e2e8f0'，深色徽标底上两主题都可读）。
@@ -1280,20 +1465,32 @@ const posterStateMap = { R: "在追(R)", S: "已暂停(S)", P: "待入库(P)", N
 // 只有今日新播集本身还没入库（todayMissN>0）才显示文字「缺 N 集」（N=今日播出未入库集数）；
 // 其他缺集不再显示文字，由 PosterWall 在右上角叠黄色小点。已完结但缺集时状态角标照常
 // 显示「已完结」再叠黄点；暂停/待定/未开始同理（黄点在 PosterWall 叠加）。
-function posterTopBadge({ state = "", isMovie = false, missN = 0, unairedN = 0, posterWall = false, todayMissN = 0 } = {}) {
+function posterTopBadge({ state = "", isMovie = false, missN = 0, unairedN = 0, posterWall = false, todayMissN = 0, bestVersion = 0, obtained = false, priority = 0, haveN = 0 } = {}) {
   const s = String(state || "");
   if (s === "S") return ["已暂停", "rgba(51, 65, 85, 0.86)", "#e2e8f0"];
   if (s === "P") return ["待定", "rgba(58, 110, 165, 0.78)", "#dbeafe"];
   if (s === "N") return ["未开始", "rgba(71, 85, 105, 0.75)", "#cbd5e1"];
-  if (isMovie) return null;
+  // 2.6.39 海报角标（哥哥定）：电影 已暂停/待定/未开始 > 顶档
+  // （绿，best_version=1 且已入库且 priority>=100）> 洗版（紫，
+  // best_version=1 且已入库未顶档）；未开洗版/未入库留白。
+  if (isMovie) {
+    if (posterWall && Number(bestVersion) === 1 && obtained) {
+      if (Number(priority) >= 100) return ["顶档", "rgba(22, 163, 74, 0.88)", "#ffffff"];
+      return ["洗版", "rgba(124, 58, 237, 0.88)", "#ffffff"];
+    }
+    return null;
+  }
   if (posterWall) {
+    // 剧集链：已暂停/待定/未开始 > 今日缺N集 > 已完结 > 洗版
+    // （best_version=1 且已有入库集数）；历史缺集黄点由墙叠加贴边。
     if (Number(todayMissN) > 0) return [`缺 ${Number(todayMissN)} 集`, "rgba(217, 119, 6, 0.90)", "#fffbeb"];
-    if (Number(unairedN) > 0) return null;
-    return ["已完结", "rgba(71, 85, 105, 0.86)", "#e2e8f0"];
+    if (Number(unairedN) === 0) return ["已完结", "rgba(71, 85, 105, 0.86)", "#e2e8f0"];
+    if (Number(bestVersion) === 1 && Number(haveN) > 0) return ["洗版", "rgba(124, 58, 237, 0.88)", "#ffffff"];
+    return null;
   }
   if (Number(missN) > 0) return [`缺 ${Number(missN)} 集`, "rgba(217, 119, 6, 0.90)", "#fffbeb"];
   if (Number(unairedN) > 0) return null;
   return ["已完结", "rgba(71, 85, 105, 0.86)", "#e2e8f0"];
 }
 
-export { SEL_ON_STYLE, fmtEpRanges, mergeRanges, countEps, shortEps, shortReason, parseRecTime, groupPackRecords, movieSets, weekdayZh, weekOffset, todayCst, cstDateOffset, qualityWithTags, computeQualPts, stripWebDl, qualAndTip, sourceColors, latestAirDate, nextAirDate, normStatusText, statusBadgeStyle, splitSource, normRecEps, epsTitleWithCount, fmtRecTime, fmtCstDate, fmtCstHm, mpSearchUrl, ttdSearchUrl, rewriteInnerHost, normalizeRecord, originTip, recTimeTip, posterStateMap, posterTopBadge, compressEps, originLabel, stageLabel, compactStageSub, recSortTs, recDisplayAt, recDisplayText };
+export { SEL_ON_STYLE, fmtEpRanges, mergeRanges, countEps, shortEps, shortReason, parseRecTime, groupPackRecords, movieSets, weekdayZh, weekOffset, todayCst, cstDateOffset, qualityWithTags, computeQualPts, stripWebDl, qualAndTip, sourceColors, latestAirDate, nextAirDate, normStatusText, statusBadgeStyle, splitSource, dispSourceCat, dispSourceText, channelCodeOf, dispRecordCat, dispRecordSub, channelFullOf, triggerTextOf, cleanOriginDetail, normRecEps, epsTitleWithCount, fmtRecTime, fmtCstDate, fmtCstHm, mpSearchUrl, ttdSearchUrl, rewriteInnerHost, normalizeRecord, originTip, recTimeTip, posterStateMap, posterTopBadge, compressEps, originLabel, stageLabel, compactStageSub, recSortTs, recFirstTs, recFinalTs, recSortTsMode, recFirstAt, recFinalAt, recModeAt, recModeText, stageDetailForSortMode, sortStageDetailRows, downloadRelText, recDisplayAt, recDisplayText };

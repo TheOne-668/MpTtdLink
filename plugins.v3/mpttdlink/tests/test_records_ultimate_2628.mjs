@@ -17,7 +17,7 @@ const aborted = {
 const t1 = tipText(aborted)
 assert.ok(!/待整理|待入库|总耗时|已等待|分享 STRM/.test(t1), t1)
 assert.ok(t1.includes('当前位置:已删除'), t1)
-assert.ok(t1.includes('最初来源:主动订阅 / Re0'), t1)
+assert.ok(t1.includes('最初来源:TTD 搜索 / Re0'), t1)
 assert.ok(!t1.includes('12-20 01:00') || t1.includes('网盘转存'), t1)
 
 // #4 emby 空不抄 organize_at；总耗时 max(org,emby)-初始

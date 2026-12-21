@@ -64,7 +64,7 @@
         <span>本周待播 <b>{{ weekPendingEps }}</b> 集</span>
       </div>
       <template v-if="groups.length">
-        <section v-for="g in groups" :key="g.key" class="poster-group">
+        <section v-for="g in groups" :key="g.key" class="poster-group" @click="onGroupBlankClick(g, $event)">
           <div class="poster-group-head">
             <span class="poster-group-bar" :style="{ background: g.color }"></span>
             <span class="poster-group-title">{{ g.title }}</span>
@@ -129,7 +129,7 @@
 
 <script setup>
 import { computed, defineComponent, h, ref } from 'vue'
-import { latestAirDate, nextAirDate, todayCst, weekdayZh, weekOffset, posterStateMap, posterTopBadge } from '../utils/helpers.js'
+import { latestAirDate, nextAirDate, todayCst, weekdayZh, weekOffset, posterStateMap, posterTopBadge, downloadRelText } from '../utils/helpers.js'
 
 const props = defineProps({
   snapshot: {},
@@ -257,7 +257,7 @@ const groups = computed(() => {
     { key: 'today', title: '今日更新', color: '#38bdf8', note: '' },
     { key: 'week', title: '本周更新', color: '#a78bfa', note: '按下一集播出日排' },
     { key: 'missing', title: '已播缺集', color: '#fb923c', note: '播完还没补齐' },
-    { key: 'paused', title: '暂停 · 完结', color: '#94a3b8', note: '' } // 2.4.96（老板 01:12）：删分组头标注文案，降饱和效果本身保留
+    { key: 'paused', title: '电影 · 暂停与完结', color: '#94a3b8', note: '' } // 2.6.39 分组标题改名（哥哥定） // 2.4.96（老板 01:12）：删分组头标注文案，降饱和效果本身保留
   ]
   return defs
     .map((d) => ({ ...d, items: filteredShows.value.filter((s) => groupKeyOf(s, today) === d.key) }))
@@ -292,6 +292,16 @@ function visibleGroupItems(g) {
     return g.items.slice(0, pausedLimit.value)
   }
   return g.items
+}
+// 2.6.39 点空白快速收起（哥哥截图）：展开的「电影·暂停与完结」
+// 分组下方大片空白，点空白即收起，不必滚到底部收起钮。只认空白
+// 本身：点海报卡片/按钮/链接/输入框一律不误触（closest 拦截）。
+function onGroupBlankClick(g, e) {
+  if (!g || g.key !== 'paused' || !pausedExpanded.value) return
+  const el = e && e.target
+  if (el && typeof el.closest === 'function'
+      && el.closest('.poster-card-item, button, a, input, select, textarea, [role="button"]')) return
+  pausedExpanded.value = false
 }
 function onUnlinkedToggle(e) {
   unlinkedOpen.value = e.target.open
@@ -397,7 +407,7 @@ const PosterItem = defineComponent({
         ([ep, date]) => String(date || '').trim().slice(0, 10) === today && !haveSet.has(Number(ep))
       ).length
       const showTodayMissText = !isMovie && st !== 'S' && st !== 'P' && st !== 'N' && todayMissN > 0
-      const topR = posterTopBadge({ state: st, isMovie, missN, unairedN, posterWall: true, todayMissN: showTodayMissText ? todayMissN : 0 })
+      const topR = posterTopBadge({ state: st, isMovie, missN, unairedN, posterWall: true, todayMissN: showTodayMissText ? todayMissN : 0, bestVersion: Number(b.best_version || 0), obtained: !!b.movie_obtained, priority: Number(b.current_priority || 0), haveN })
       if (topR) {
         badges.push(
           h(
@@ -448,15 +458,33 @@ const PosterItem = defineComponent({
           )
         )
       }
-      if (!isMovie && maxAired > maxHave) {
+      // 2.6.39 右下角标：剧集「新E{N}」优先；已追齐且 7 天内入库
+      // 才显「⬇相对时间」（last_update），超 7 天隐藏。电影已入库
+      // 显「⬇相对时间」，无时间不显。左下库/未入库定稿不变。
+      const relText = downloadRelText(b.last_update)
+      const relDays = (() => {
+        const ts = Date.parse(String(b.last_update || '').replace(' ', 'T'))
+        return Number.isFinite(ts) ? (Date.now() - ts) / 86400000 : Infinity
+      })()
+      const bottomRight = (!isMovie && maxAired > maxHave)
+        ? { text: `新 E${maxAired}`, title: `TMDB 最新已播：E${maxAired}`, color: '#FBBF24' }
+        : (isMovie && b.movie_obtained && relText)
+          ? { text: relText, title: `最近入库：${b.last_update}`, color: 'rgba(248, 250, 252, 0.92)' }
+          : (!isMovie && maxHave > 0 && maxHave >= maxAired && missN === 0 && relText && relDays <= 7)
+            ? { text: relText, title: `最近入库：${b.last_update}`, color: 'rgba(248, 250, 252, 0.92)' }
+            : null
+      if (bottomRight) {
         badges.push(
           h(
             'div',
             {
-              title: `TMDB 最新已播：E${maxAired}`,
-              style: 'position: absolute; bottom: 10px; right: 6px; padding: 2px 5px; border-radius: 5px; font-size: 11px; font-weight: 600; line-height: 1.3; background: rgba(15, 23, 42, 0.76); backdrop-filter: blur(4px); color: #FBBF24; z-index: 3;'
+              title: bottomRight.title,
+              // 深底前景保留字面量（主题令牌铁律4）：新E亮黄 color: #FBBF24
+              style: bottomRight.color === '#FBBF24'
+                ? 'position: absolute; bottom: 10px; right: 6px; padding: 2px 5px; border-radius: 5px; font-size: 11px; font-weight: 600; line-height: 1.3; background: rgba(15, 23, 42, 0.76); backdrop-filter: blur(4px); color: #FBBF24; z-index: 3; pointer-events: none;'
+                : `position: absolute; bottom: 10px; right: 6px; padding: 2px 5px; border-radius: 5px; font-size: 11px; font-weight: 600; line-height: 1.3; background: rgba(15, 23, 42, 0.76); backdrop-filter: blur(4px); color: ${bottomRight.color}; z-index: 3; pointer-events: none;`
             },
-            `新 E${maxAired}`
+            bottomRight.text
           )
         )
       }
@@ -731,14 +759,14 @@ const PosterItem = defineComponent({
   backdrop-filter: blur(6px); color: #ffffff;
   box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
 }
-/* 2.4.96：电影标识（只电影，左上角小胶囊，与今日蓝标同尺寸、紫色区分，不与右上状态标冲突）。 */
+/* 2.4.96：电影标识（只电影，左上角小胶囊，与今日蓝标同尺寸，不与右上状态标冲突）。2.6.41 哥哥定黑色系（半透明黑底+白字，压海报不抢眼）。 */
 .poster-badge-movie {
   position: absolute; top: 6px; left: 6px; z-index: 3; pointer-events: none;
   padding: 1.5px 7px; border-radius: 6px;
   font-size: 10.5px; font-weight: 700; line-height: 1.35;
-  background: rgba(109, 40, 217, 0.78); border: 1px solid rgba(196, 181, 253, 0.3);
-  backdrop-filter: blur(6px); color: #f5f3ff;
-  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.32);
+  background: rgba(17, 17, 20, 0.78); border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(6px); color: #f5f5f7;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 /* 2.4.97（老板 01:37）：未入库明显标识——左下橙色实心角标，白字加粗，扫一眼能认出。 */
 .poster-badge-unobtained {

@@ -3,10 +3,10 @@
 Covers the v1.3.1 fixes: target-scoped in_emby counting in _ledger_build_show
 (vs _ledger_apply_emby counting all rows of the show)."""
 import sys, threading
-sys.path.insert(0, "/home/hatch/workspace/ttd-phase1")
+sys.path.insert(0, "~/workspace/ttd-phase1")
 import importlib.util
 
-spec = importlib.util.spec_from_file_location("mpttdlink", "/home/hatch/workspace/ttd-phase1/__init__.py")
+spec = importlib.util.spec_from_file_location("mpttdlink", "~/workspace/ttd-phase1/__init__.py")
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 P = mod.MpTtdLink

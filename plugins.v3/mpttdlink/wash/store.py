@@ -123,20 +123,27 @@ class WashCandidateStore:
 
     def upsert_plan(self, mode: str, plan: Dict[str, Any], *, choice: Optional[str] = None,
                     now: Optional[float] = None) -> str:
+        with self._db.transaction() as tx:
+            return self._upsert_plan_tx(tx, mode, plan, choice=choice, now=now)
+
+    def _upsert_plan_tx(self, tx, mode: str, plan: Dict[str, Any], *,
+                        choice: Optional[str] = None,
+                        now: Optional[float] = None) -> str:
         slim = slim_plan(plan)
         cand_key = _plan_cand_key(mode, slim)
         ts = now if now is not None else time.time()
         rec = str(slim.get("recommended") or "skip")
         ch = str(choice if choice is not None else (slim.get("choice") or rec))
-        meta = {
-            k: slim.get(k) for k in (
-                "key", "year", "poster", "current_quality", "missing_eps", "missing_count",
-                "missing_ranges", "notes", "collected_at", "erotic", "erotic_tmdb_checked",
-                "wash_reasons_by_channel", "wash_reasons", "auto_scan", "auto_origin",
-                "exclude_tags", "decision_reason",
-            ) if k in slim
-        }
-        with self._db.transaction() as tx:
+        # 2.6.35 阶段2 无损往返：除已落列字段与 mp/ttd/existing
+        # 三块 JSON 外，其余键（year/poster/missing_*/notes/
+        # collected_at/erotic/organized_not_in_emby_* 及未来新字段）
+        # 全部进 decision_meta_json，list_plans 原样还原，
+        # 退役 plugindata.wash_plans 不丢任何字段。
+        _col_keys = {"sid", "tmdb_id", "kind", "season", "title",
+                     "library", "choice", "recommended",
+                     "existing_detail", "mp_plan", "ttd_plan"}
+        meta = {k: v for k, v in slim.items() if k not in _col_keys}
+        if True:
             tx.execute(
                 """
                 INSERT INTO mpttd_v2_wash_candidates (
@@ -173,6 +180,28 @@ class WashCandidateStore:
             )
         return cand_key
 
+    def count_mode(self, mode: str) -> int:
+        with self._db.transaction() as tx:
+            row = tx.fetchone(
+                "SELECT COUNT(*) AS n FROM mpttd_v2_wash_candidates "
+                "WHERE mode = :m", {"m": str(mode)})
+        return int((row or {}).get("n") or 0)
+
+    def replace_mode(self, mode: str,
+                     plans: List[Dict[str, Any]]) -> int:
+        """2.6.35 阶段2：整表替换单事务（删本 mode 旧行 + 批量
+        upsert），替代 plugindata.wash_plans 整块 JSON 读写；
+        分批落表/收尾保存都走这里，避免 1300 次独立事务。"""
+        rows = [p for p in (plans or []) if isinstance(p, dict)]
+        with self._db.transaction() as tx:
+            tx.execute(
+                "DELETE FROM mpttd_v2_wash_candidates WHERE mode = :m",
+                {"m": str(mode)})
+            for idx, p in enumerate(rows):
+                # 保留整表顺序（执行/展示顺序不漂移）
+                self._upsert_plan_tx(tx, mode, dict(p, _seq=idx))
+        return len(rows)
+
     def list_plans(self, mode: str) -> List[Dict[str, Any]]:
         with self._db.transaction() as tx:
             rows = tx.fetchall(
@@ -198,6 +227,12 @@ class WashCandidateStore:
                 "ttd_plan": json.loads(r["ttd_plan_json"] or "{}"),
             })
             out.append(plan)
+        # 整表替换时写入的 _seq 还原原始顺序（旧行无 _seq 保持
+        # updated_at DESC 相对序排后）。
+        def _seq_key(plan):
+            seq = plan.pop("_seq", None)
+            return (0, int(seq)) if seq is not None else (1, 0)
+        out.sort(key=_seq_key)
         return out
 
     def clear_mode(self, mode: str) -> int:
