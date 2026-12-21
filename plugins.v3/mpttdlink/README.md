@@ -2,8 +2,10 @@
 
 **MpTtdLink 插件（MP-TTD联动）**（MoviePilot × TgtoDrive 联动，插件 ID 不变）的前端部分，与 TTD 侧 **ttd-toolbox（MP-TTD联动工具箱）** 成对使用。
 
-> 现行口径（2026-12-21）：MP 侧 **v2.6.47**、TTD 侧 **v2.4.4**、订阅助手自用版 **v1.1.0**；后端已重构为模块化包（`core/`、`db/`、`ledger/`、`wash/`、`scoring/`、`funnel/`、`gateway/`、`verifier/`、`notify/`），前端完整 Vue 源码在 `frontend/src`（Vue/Vite 工程），构建产物同步到插件根 `dist/`（served）。所有私服/路径均已通用化，支持在 `Config.vue` 中自由自定义，开箱即用。
+> 现行口径（2026-12-21）：MP 侧 **v2.6.49**、TTD 侧 **v2.4.4**、订阅助手自用版 **v1.1.0**；后端已重构为模块化包（`core/`、`db/`、`ledger/`、`wash/`、`scoring/`、`funnel/`、`gateway/`、`verifier/`、`notify/`），前端完整 Vue 源码在 `frontend/src`（Vue/Vite 工程），构建产物同步到插件根 `dist/`（served）。所有私服/路径均已通用化，支持在 `Config.vue` 中自由自定义，开箱即用。
 
+> **v2.6.49 修复批（2026-12-21，框架不变）**：来源选项改扫 90 天历史与列表同源（旧站点不漏）、渠道「全部」隐藏来源行；电影直转整理/VERIFIED 事件触发快照刷新；同 claim 同文件去重（保留带画质行）；MP 下载证据优先于 115 整理阶段、纯 MP-PT 不再误标 TTD搜索；来源选项按渠道白名单（TTD 只观影/Re0/扣积分末位）；记录旧称「主动订阅」同步 TTD搜索；终态默认隐藏、筛选可见。
+>
 > **v2.6.47 发布（2026-12-21）**：本批合并 v2.6.31–v2.6.47 全部升级——`mpttd_v2_*` ClaimLedger/WashStore 状态机闭环（认领→提交→整理→Emby 验真、有 claim 来源终身锁定、无 claim 只读兜底不反向覆盖）；6 大渠道与来源统一口径（全部|MP搜索|MP-RSS|TTD搜索|频道监控|手动链接|115网盘，定期搜索归 MP搜索、RSS 推送归 MP-RSS、频道监控独立、MP 下载上传 115 仍认最初来源、115 网盘只留非联动存量/自分享、状态删「扣分」/「扣积分」末位、历史无证据不猜）；最新记录双排序（按首次获取/按最终入库，左侧时间与排序键同源）；90 天分页与快照瘦身；海报墙角标（顶档/洗版/缺集/相对时间）；框架 5 条红线归档 `docs/architecture.md`；搜索框在左、115/MP 计数在右、重置在状态筛选行最右侧。ttd-toolbox v2.4.4 与订阅助手 SubscribeAssistantPlus v1.1.0 无新改动，保持现行版本。
 
 ---
@@ -93,7 +95,7 @@ v2.6.47 修复（框架不变）：转存记录搜索框与 115/MP 计数徽章�
 ## 后端（Python）说明
 
 插件后端由入口 `__init__.py` 与 9 个职责清晰的子包组成（`core/`、`db/`、`ledger/`、`wash/`、`scoring/`、`funnel/`、`gateway/`、`verifier/`、`notify/`）。
-当前版本 `2.6.47`（与 `package.v3.json` 的 `version` 对碰，单测守卫）。**前端与后端分离**：
+当前版本 `2.6.49`（与 `package.v3.json` 的 `version` 对碰，单测守卫）。**前端与后端分离**：
 - 改界面 → 只动 `frontend/src/`，构建同步 dist 后不用重启 MP
 - 改接口/数据 → 改 `__init__.py`，**必须重启 `moviepilot-v3` 容器**
 
