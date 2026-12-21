@@ -413,6 +413,61 @@
                   </div>
                 </v-col>
               </v-row>
+              <!-- 2.6.26 联动规则同步优化：全链路架构流程图 + 记录标注终稿完整原图 -->
+              <div style="margin-top: 20px; font-size: 16px; font-weight: 700; color: var(--mpt-text-1)">全链路联动架构流程图（完整原图）</div>
+              <div style="font-size: 13px; color: var(--mpt-text-2); margin: 4px 0 12px">MoviePilot × MpTtdLink × TgtoDrive/TTD × ttd-toolbox × CloudDrive2 × Emby × SubscribeAssistantPlus 全链路协作、选片、认领、回写、洗版与门控流程，与 docs/architecture.md 同源。</div>
+              <details v-for="f in architectureFlows" :key="f.title" class="fold-box" style="margin-bottom: 10px">
+                <summary class="fold-summary" style="font-size: 13.5px">{{ f.title }}</summary>
+                <div style="padding: 12px 14px; border-top: 1px solid var(--mpt-w-006)">
+                  <div v-if="f.desc" style="font-size: 13px; color: var(--mpt-text-2); line-height: 1.65; margin-bottom: 10px">{{ f.desc }}</div>
+                  <div class="mpt-flow-svg" v-html="f.svg" />
+                </div>
+              </details>
+              <details v-if="architectureTable" class="fold-box" style="margin-bottom: 10px">
+                <summary class="fold-summary" style="font-size: 13.5px">{{ architectureTable.title }}</summary>
+                <div style="padding: 12px 14px; border-top: 1px solid var(--mpt-w-006); overflow-x: auto">
+                  <v-table density="compact" class="rec-table">
+                    <tbody>
+                      <tr v-for="(row, ri) in architectureTable.rows" :key="ri">
+                        <td v-for="(cell, ci) in row" :key="ci" :style="{ fontWeight: ri === 0 ? '700' : '400', fontSize: '13px', whiteSpace: 'normal', minWidth: '140px' }">{{ cell }}</td>
+                      </tr>
+                    </tbody>
+                  </v-table>
+                </div>
+              </details>
+              <div style="margin-top: 20px; font-size: 16px; font-weight: 700; color: var(--mpt-text-1)">转存与下载记录标注判定规则（终极规格完整原图）</div>
+              <div style="font-size: 13px; color: var(--mpt-text-2); margin: 4px 0 12px">端到端流水线总览、来源列与子阶段、状态词与颜色与悬停隔离、时间一致与集数压缩与今日快筛、多阶段折叠与 5 大视图五图，及全状态机矩阵与各区域显示规格（与 docs/records-rules.md、docs/records-labeling-rules.md 同源）。</div>
+              <details v-for="f in labelingFlows" :key="f.title" class="fold-box" style="margin-bottom: 10px">
+                <summary class="fold-summary" style="font-size: 13.5px">{{ f.title }}</summary>
+                <div style="padding: 12px 14px; border-top: 1px solid var(--mpt-w-006)">
+                  <div v-if="f.desc" style="font-size: 13px; color: var(--mpt-text-2); line-height: 1.65; margin-bottom: 10px">{{ f.desc }}</div>
+                  <div class="mpt-flow-svg" v-html="f.svg" />
+                </div>
+              </details>
+              <details v-if="labelingContract" class="fold-box" style="margin-bottom: 10px">
+                <summary class="fold-summary" style="font-size: 13.5px">{{ labelingContract.title }}</summary>
+                <div style="padding: 12px 14px; border-top: 1px solid var(--mpt-w-006); overflow-x: auto">
+                  <v-table density="compact" class="rec-table">
+                    <tbody>
+                      <tr v-for="(row, ri) in labelingContract.rows" :key="ri">
+                        <td v-for="(cell, ci) in row" :key="ci" :style="{ fontWeight: ri === 0 ? '700' : '400', fontSize: '13px', whiteSpace: 'normal', minWidth: '140px' }">{{ cell }}</td>
+                      </tr>
+                    </tbody>
+                  </v-table>
+                </div>
+              </details>
+              <details v-if="labelingAreas" class="fold-box" style="margin-bottom: 10px">
+                <summary class="fold-summary" style="font-size: 13.5px">{{ labelingAreas.title }}</summary>
+                <div style="padding: 12px 14px; border-top: 1px solid var(--mpt-w-006); overflow-x: auto">
+                  <v-table density="compact" class="rec-table">
+                    <tbody>
+                      <tr v-for="(row, ri) in labelingAreas.rows" :key="ri">
+                        <td v-for="(cell, ci) in row" :key="ci" :style="{ fontWeight: ri === 0 ? '700' : '400', fontSize: '13px', whiteSpace: 'normal', minWidth: '140px' }">{{ cell }}</td>
+                      </tr>
+                    </tbody>
+                  </v-table>
+                </div>
+              </details>
             </div>
           </details>
         </v-card-text>
@@ -438,6 +493,7 @@ import GapfillCard from './components/GapfillCard.vue'
 import WashCard from './components/WashCard.vue'
 import LogCard from './components/LogCard.vue'
 import VNodes from './components/VNodes.vue'
+import { labelingFlows, labelingContract, labelingAreas, architectureFlows, architectureTable } from './rulesFlows.js'
 
 // 承载 richSpans / flowCard / flowGridAligned 的 VNode 数组输出（VNodes 见 ./components/VNodes.vue）。
 export default defineComponent({
@@ -1301,15 +1357,15 @@ export default defineComponent({
     const v2WarnN = computed(() => Number(snapshot.value?.v2_summary?.verify_warn_count || 0))
     const ruleItems = [
       { title: '1. 唯一指挥与防重账本', pts: ['**MpTtdLink** 是统一认领与裁决大脑；TTD 订阅降级为纯搜索发现池（默认停用自动转存），**ttd-toolbox** 负责 Re0 监控并接入 MP 统一认领账本。', '无论免费还是付费、MP 还是网盘，提交前都先经过统一认领账本，从源头杜绝跨渠道重复下载与重复扣分。'], icon: 'mdi-shield-lock-outline', accent: 'var(--mpt-purple)' },
-      { title: '2. 免费秒转先行，站点后台洗版', pts: ['缺集时先看网盘 **0 分免费 / 已解锁** 最优源，立即秒转先看；同时 MP 设为待入库(P)不撞车，真入库后自动回写画质并转洗版，MP 若有更好免费资源再后台静默升级。', '不设 **1080p** 死门槛，480p/720p 珍稀老片同样自动入库；仅当 MP 存在显著跨档健康热种时才直接走站点。'], icon: 'mdi-flash-outline', accent: 'var(--mpt-blue)' },
+      { title: '2. 免费秒转先行，站点后台洗版', pts: ['缺集时先看网盘 **0 分免费 / 已解锁** 最优源，立即秒转先看；同时 MP 设为待入库(P)不撞车；**整理成功即解除 P 恢复在追(R)**、回写画质并转洗版（不等 Emby 扫到），MP 若有更好免费资源再后台静默升级。', '不设 **1080p** 死门槛，480p/720p 珍稀老片同样自动入库；仅当 MP 存在显著跨档健康热种时才直接走站点。'], icon: 'mdi-flash-outline', accent: 'var(--mpt-blue)' },
       { title: '3. 积分未知按 0 分尝试（硬顶防误扣）', pts: ['Re0 积分字段未知时，默认按 **0 分/免费** 正常尝试选片和洗版，并在转存时强制向 TTD 传 **`max_points=0`** 硬顶。', '真免费直接转存成功；若服务端核对实际需扣分则直接硬拦截，**0 积分误扣**（也可在配置页切回直接跳过）。'], icon: 'mdi-shield-check-outline', accent: 'var(--mpt-green)' },
       { title: '4. 付费兜底与预算硬顶', pts: ['花积分只为解决「有没有」：仅在真正缺集、无免费网盘且 MP 无源（或下载超时失败）时触发。', '单集上限默认 **10 分**、全系统共享日上限默认 **100 分**（均可自定义）；新播 2 小时内剧集默认先观望 **35 分钟** 等免费源，付费选片支持 **省分优先 / 均衡 / 画质优先** 三档。'], icon: 'mdi-coins', accent: 'var(--mpt-gold)' },
-      { title: '5. 洗版铁律：零积分 + 三尺合一', pts: ['任何已有资源的升级/洗版 **强制 0 积分**，绝不花积分买升级；自动扫库只产候选，绝不未经确认自动执行。', '唯一主尺用 MP 规则组顺序（去除站内促销假象），副尺按 **片源 → 杜比视界/HDR → 分辨率 → HQ** 严格比对。'], icon: 'mdi-swap-horizontal-bold', accent: 'var(--mpt-pink)' },
+      { title: '5. 洗版铁律：零积分 + 三尺合一', pts: ['任何已有资源的升级/洗版 **强制 0 积分**，绝不花积分买升级；自动扫库只产候选，绝不未经确认自动执行。', '唯一主尺用 MP 规则组顺序（去除站内促销假象），副尺按 **片源 → 动态范围（杜比视界/HDR，HQ 标签排 10bit 前）→ 分辨率 → 高码 → 单集平均大小** 严格比对（来源只比到 WEB-DL，未识别等同 WEB-DL）。'], icon: 'mdi-swap-horizontal-bold', accent: 'var(--mpt-pink)' },
       { title: '6. 只升不降 · 同规格体积门槛可自定', pts: ['升分辨率、升片源、升杜比视界/HDR、补中字/特效字幕 **不卡体积差**，绝不误杀补字幕或升画质。', '分辨率/片源/HDR/中字全一致的同规格换压制组，须体积大出 **≥ 自定义阈值（默认 20%）** 才允许洗版，拒绝微弱差异来回折腾。'], icon: 'mdi-scale-balance', accent: 'var(--mpt-purple)' },
-      { title: '7. Emby 实查才算真入库', pts: ['下载/转存成功 ≠ 整理成功 ≠ 真入库；一律以 **Emby 实时 MediaSource 识别结果** 为唯一真入库标准。', '115 实文件整理后自动先刷 **CD2 目录缓存**，再延迟 60 秒 / 900 秒精准通知 Emby 扫单库；若 15 分钟仍未入库则挂出 **入库告警** 并支持一键重刷验真。'], icon: 'mdi-check-decagram-outline', accent: 'var(--mpt-green)' },
-      { title: '8. 5 阶段全可见 · 最初来源永久锁定', pts: ['一条版本记录全程原地更新状态：**下载/转存中 → 待 Emby 验真 → 已入库·本地 → 已入库·115 → 已入库·STRM**。', '最初来源（如 MP 某站点或 115/Re0）永久锁定，悬浮随时查看前世今生，绝不被午夜上云或分享 STRM 覆盖。'], icon: 'mdi-timeline-clock-outline', accent: 'var(--mpt-blue)' },
+      { title: '7. Emby 实查才算真入库', pts: ['下载/转存成功 ≠ 整理成功 ≠ 真入库；一律以 **Emby 实时 MediaSource 识别结果** 为唯一真入库标准。', '整理成功即解除待定(P)恢复在追(R)并回写进洗版，不等 Emby 扫到；115 实文件整理后自动先刷 **CD2 目录缓存**，再延迟 60 秒 / 900 秒精准通知 Emby 扫单库，Emby 未扫到时 **20 分钟内标待 Emby 验真**，超 20 分钟仍未入库挂出 **入库告警** 并支持一键重刷验真。'], icon: 'mdi-check-decagram-outline', accent: 'var(--mpt-green)' },
+      { title: '8. 最初来源 + 最终状态 · 中间阶段按需展开', pts: ['同一文件默认只显示 **1 行：最初来源 + 最终状态**（已入库·本地/115/STRM），不是每条必经的固定流水线；115 整理、分享 STRM 等中间阶段默认隐藏，查看全部/筛选展开/详情页才显示。', '最初来源（如 MP 某站点或 115/Re0）永久锁定，绝不被午夜上云或分享 STRM 覆盖；**双源须验两个不同版本实文件同时真实存在**，同文件演进（实文件→分享 STRM、源已删）不标双源。'], icon: 'mdi-timeline-clock-outline', accent: 'var(--mpt-blue)' },
       { title: '9. 手动暂停最高权 · 不再互相覆盖', pts: ['支持在 MP 订阅页或本控制台剧集详情页一键 **手动暂停(S)**；手动暂停后所有插件与 Re0 全部停手（免费与付费一律阻断），绝不会自动恢复。', '只有 **订阅助手（自用版）** 因全集待播自动触发的 **系统暂停(S)**，才会在开播日自动恢复为 **在追(R)**。'], icon: 'mdi-pause-circle-outline', accent: 'var(--mpt-gold)' },
-      { title: '10. 删种冷却与下载耐心兜底', pts: ['手动删种记为 **主动删除**（不算红色失败），并自动对同指纹进入 **7 天冷却期**（可自定义）防反复重下。', 'MP 站点下载享动态耐心监控：**3 小时死种** 自动切换兜底，**活种慢速** 最多宽限 **48 小时** 不误杀。'], icon: 'mdi-timer-sand', accent: 'var(--mpt-green)' }
+      { title: '10. 删种冷却与下载耐心兜底', pts: ['手动删种记为 **主动删除**（不算红色失败），并自动对同指纹进入 **7 天冷却期**（可自定义）防反复重下。', 'MP 站点下载享动态耐心监控：**3 小时死种** 自动切换兜底，**活种慢速** 最多宽限 **48 小时** 不误杀。', '转存 **失败 3 次或 2 小时超时**（含未识别）解除待定(P)恢复在追(R)；**SAP 3 小时孤儿待定**兜底防永久卡 P；近 **48 小时整理失败**且 Emby 确认未入库才回收释放重补。'], icon: 'mdi-timer-sand', accent: 'var(--mpt-green)' }
     ]
     const richSpans = (text, accent) => {
       const out = []
@@ -1325,33 +1381,33 @@ export default defineComponent({
     }
     const flowDiagrams = [
       { title: '新订阅创建与首次入库（三层漏斗）', sub: '电影 / 剧集通用', desc: '从新建订阅到 Emby 真入库的全自动闭环', icon: 'mdi-rocket-launch-outline', accent: 'var(--mpt-blue)', steps: [
-        { t: 'MP 创建订阅 & 同步白名单', d: 'MP 是唯一订阅源；立即单向同步至 TTD 纯搜索发现池（默认停用自动转存），电影/剧集分键隔离。', time: '⏱ **立即**', tag: 'MP 源头' },
+        { t: 'MP 创建订阅 & 同步白名单', d: 'MP 是唯一订阅源；**同步挂 45 秒首轮探源锁**（MP 首轮命中 PT 最多等 25 秒，超时暂缓 PT、补全结束交回重搜，防 MP 抢跑撞车）；立即单向同步至 TTD 纯搜索发现池（默认停用自动转存），电影/剧集分键隔离。', time: '⏱ **立即**', tag: 'MP 源头' },
         { t: 'Emby 实查缺集 & 统一认领', d: '以 Emby 在库为唯一基准算出真实已播缺集；提交前原子写入统一认领账本防重。', time: '⏱ 先验库再选片', tag: '防重账本' },
-        { t: '第 1 层：网盘 0 分免费最优秒转', d: '含 115 免费 / Re0 免费 / 已解锁 0 分（积分未知默认按 0 分尝试并服务端 max_points=0 硬顶）；秒转期间 MP 置 **待入库(P)** 防撞车，真入库后转洗版由 MP 免费升级。', time: '⏱ 秒级转存先看', tag: '0 分优先' },
+        { t: '第 1 层：网盘 0 分免费最优秒转', d: '含 115 免费 / Re0 免费 / 已解锁 0 分（积分未知默认按 0 分尝试并服务端 max_points=0 硬顶）；秒转期间 MP 置 **待入库(P)** 防撞车；**整理成功即解除 P 恢复在追(R)** 并回写转洗版（不等 Emby 扫到），由 MP 免费升级。', time: '⏱ 秒级转存先看', tag: '0 分优先' },
         { t: '第 2 层：MP 免费站点下载', d: '无网盘免费源（或 MP 有跨档快热种）时走 MP 免费站点；动态耐心监控：**3 小时死种**切兜底，**活种慢速**宽限至 **48 小时**。', time: '⏱ 免费高画质', tag: 'MP 站点' },
         { t: '第 3 层：Re0 付费性价比兜底', d: '仅在真缺 + 无免费 + MP 无源/超时时触发；新播集先观望 **35 分钟**；按 **省分/均衡/画质** 三档与单集/日上限原子预留预算。', time: '⏱ 单集 ≤10 分', tag: '付费兜底' },
-        { t: 'CD2 刷新 + Emby 三阶段验真', d: '整理后先刷 CD2 目录缓存，延迟 60s/900s 精准通知 Emby 扫库；实查 Emby 识别后才回写画质与发 **真入库** 通知。', time: '⏱ 15 分钟未扫到自动告警', tag: 'Emby 验真' }
+        { t: 'CD2 刷新 + Emby 验真', d: '整理成功已解除待定并回写；再刷 CD2 目录缓存，延迟 60s/900s 精准通知 Emby 扫库；Emby 未扫到时 20 分钟内标 **待 Emby 验真**，实查识别后发 **真入库** 通知。', time: '⏱ 20 分钟未扫到自动告警', tag: 'Emby 验真' }
       ] },
       { title: '日常追更与多渠道防重', sub: '实时推送 + 定时补漏', desc: '新集播出后 MP、Re0 频道与定时补搜协同不撞车', icon: 'mdi-sync', accent: 'var(--mpt-green)', steps: [
         { t: '新集开播进入追更范围', d: '系统暂停(S) 的待播剧由 **订阅助手（自用版）** 到开播日自动恢复 **在追(R)**；手动暂停(S) 绝不自动恢复。', time: '⏱ 开播自动唤醒', tag: '状态控制' },
         { t: '多渠道发现资源，统一过认领门控', d: '', cols: [
           { label: 'MP 站点监控', text: '进入 ResourceDownload 链式网关校验认领锁与删种冷却。', color: '#c084fc' },
-          { label: 'Re0 频道 gate', text: '每 5 分钟拉帖，先过统一认领与单集/日预算接口再转存。', color: '#fbbf24' }
+          { label: 'Re0 频道 gate', text: '每 5 分钟拉帖，电影+剧集都认；免费直转（先过统一认领），付费须四条件全满（无已有/无下载/无转存/最先到达）+单集/日预算，待定(P)/暂停(S) 不付费。', color: '#fbbf24' }
         ], note: '谁先抢到统一认领锁谁执行，其余渠道自动避让，零重复扣分。', time: '⏱ 原子互斥', tag: '统一网关' },
-        { t: '转存待入库(P) → 真入库回写', d: '网盘先拿到时 MP 暂置待入库(P)；Emby 实查确认入库后立即回写画质优先级并恢复 **在追(R)** 洗版。', time: '⏱ 实时同步', tag: '闭环回写' },
-        { t: '超时自愈与手动删种冷却', d: '转存 2 小时未整理自动释放重选；手动删种记为 **主动删除** 并进入 7 天冷却不重复拉取。', time: '⏱ 异常可恢复', tag: '异常自愈' }
+        { t: '转存待入库(P) → 整理成功回写', d: '网盘先拿到时 MP 暂置待入库(P)；**整理成功进媒体库即解除 P 恢复在追(R)**、回写画质优先级进洗版，不等 Emby 扫到（未扫到 20 分钟内标待 Emby 验真）。', time: '⏱ 实时同步', tag: '闭环回写' },
+        { t: '超时自愈与手动删种冷却', d: '转存失败 3 次或 2 小时超时解除待定释放重选；SAP 3 小时孤儿待定兜底；近 48 小时整理失败且 Emby 未入库才回收；手动删种记为 **主动删除** 并进入 7 天冷却不重复拉取。', time: '⏱ 异常可恢复', tag: '异常自愈' }
       ] }
     ]
     const extraFlowDiagrams = [
       { title: '零分洗版与三尺合一', sub: '自动扫库 + 手动确认', desc: '只升不降、严禁花积分、同规格体积增幅可自定', icon: 'mdi-auto-fix', accent: 'var(--mpt-purple)', steps: [
         { t: '全库静默扫库 / 手动一键洗版', d: '每月一轮静默扫库（忙时自动让路 MP/Emby），新入库插队小扫；只产候选入 PG 表，绝不自动执行。', time: '⏱ 断点持久化', tag: '扫描发现' },
-        { t: '三尺合一严格比对', d: '主尺用 MP 规则组（去站内免费促销假象），副尺比片源 → 杜比视界/HDR → 分辨率 → HQ。', time: '⏱ 旧实文件 vs 新候选', tag: '统一标尺' },
+        { t: '三尺合一严格比对', d: '主尺用 MP 规则组（去站内免费促销假象），副尺比片源 → 动态范围（杜比视界/HDR，HQ 标签排 10bit 前）→ 分辨率 → 高码 → 单集平均大小。', time: '⏱ 旧实文件 vs 新候选', tag: '统一标尺' },
         { t: '双层升级守卫', d: '升分辨率/片源/杜比视界/补中字不卡体积差；同规格换压制组须体积大出 **≥ 自定义阈值（默认 20%）**，绝不降档、绝不花积分。', time: '⏱ 配置页可自定 %', tag: '硬守卫' },
         { t: '人工筛选与确认执行', d: '候选表支持按跨分辨率 / 杜比视界 / 补中字筛选，确认后走统一认领执行并对照洗版前基线完成 Emby 验真。', time: '⏱ 可单条或批量执行', tag: '人工确认' }
       ] },
-      { title: '5 阶段存储追踪与暂停控制', sub: '本地 → 115 → 分享 STRM', desc: '记录前世今生全程可见，来源永不丢失', icon: 'mdi-timeline-check-outline', accent: 'var(--mpt-gold)', steps: [
+      { title: '最初来源 + 最终状态与暂停控制', sub: '中间阶段按需展开', desc: '默认 1 行初源+终态，展开看全阶段，来源永不丢失', icon: 'mdi-timeline-check-outline', accent: 'var(--mpt-gold)', steps: [
         { t: '锁定最初来源（Origin）', d: '认领成功即永久锁定最初来源（MP 站点 / 115 Re0 等），后续上云或生成 STRM 绝不覆盖。', time: '⏱ 永久留痕', tag: '溯源锁定' },
-        { t: '原地更新 5 阶段状态', d: '下载/转存中 → 待 Emby 验真 → **已入库·本地** → **已入库·115** → **已入库·STRM**（实文件与 STRM 并存自动标 **·双源**）。', time: '⏱ 悬浮看全时间线', tag: '5 阶段' },
+        { t: '默认合并 1 行，展开看阶段', d: '同一文件默认显示 **最初来源 + 最终状态**（已入库·本地/115/STRM），不是固定流水线；115 整理/分享 STRM 中间阶段查看全部/筛选展开/详情页才显示。**双源须验两个不同版本实文件同时真实存在**，同文件演进不标。', time: '⏱ 悬浮看全时间线', tag: '初源+终态' },
         { t: '通用路径前缀自动识别', d: '`.strm` 扩展名全平台自动识别，本地/网盘/STRM 路径前缀均可在插件配置页自由定制，零硬编码。', time: '⏱ 开箱即用', tag: '开源通用' },
         { t: '手动暂停(S) 最高优先级', d: 'MP 订阅页或本页详情顶栏均可一键 **暂停/恢复订阅**；手动暂停同时阻断免费与付费，且系统绝不自动恢复。', time: '⏱ 边界清晰', tag: '控制权' }
       ] }
@@ -1359,7 +1415,7 @@ export default defineComponent({
     // 联动规则条数（2.4.45 用户定图片计入）：文字规则 + 流程图（电影/电视剧 2 张
     // + 新增 4 张）。2.4.48 新增自动扫库文字条目：15 + 6 = 21 条。
     // 后端 JSON 备份 render 同步同一口径（len(rule_items) + 6）。
-    const ruleTotal = ruleItems.length + flowDiagrams.length + extraFlowDiagrams.length
+    const ruleTotal = ruleItems.length + flowDiagrams.length + extraFlowDiagrams.length + architectureFlows.length + labelingFlows.length + 3
     // 备份里 flowCard / flowStepCard / flowGridAligned 定义在 render 函数内；
     // 此处移到 setup 内，用 h()/createElementVNode 实现，经 VNodes 组件在模板里渲染。
     const flowPalette = [
@@ -1454,7 +1510,7 @@ export default defineComponent({
       connSub, connSubHtml, connSubFull, hdrDotColor, genHhmm, genDateTime, snapshotWarn,
       runningProgress, runningProgresses, togglePause,
       bgTasks, runtimeSummary, inFlightTipRows, bgStatus, bgLast, bgNext, runBgTask,
-      ruleItems, richSpans, flowDiagrams, extraFlowDiagrams, ruleTotal, flowCard, flowGridAligned
+      ruleItems, richSpans, flowDiagrams, extraFlowDiagrams, ruleTotal, flowCard, flowGridAligned, labelingFlows, labelingContract, labelingAreas, architectureFlows, architectureTable
     }
   }
 })
@@ -1850,6 +1906,8 @@ html[data-glass-color-scheme="light"] .qc-td-note {
 }
 
 .flow-desk { display: block; }
+.mpt-flow-svg { width: 100%; overflow-x: auto; }
+.mpt-flow-svg svg { width: 100%; height: auto; display: block; }
 .flow-mob { display: none; }
 @media (max-width: 960px) {
   .flow-desk { display: none; }

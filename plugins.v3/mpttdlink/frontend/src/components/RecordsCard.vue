@@ -38,7 +38,7 @@
               <v-icon size="small" style="color: var(--mpt-blue)">mdi-history</v-icon>
               <span style="font-size: 14px; font-weight: 700">最新记录</span>
             </div>
-            <v-chip size="x-small" variant="tonal">最新 {{ preview.length }} / 共 {{ mergedTotal }} 条</v-chip>
+            <v-chip size="x-small" variant="tonal">{{ latestAll.length >= 20 ? `今日 ${latestAll.length} 条` : `今日 ${latestAll.length} 条 · 共展 ${preview.length} 条` }}</v-chip>
           </div>
           <div v-for="r in leftItems" :key="recKey(r)">
           <RecItemCard
@@ -67,7 +67,10 @@
           </div>
         </v-col>
       </v-row>
-      <v-alert v-else type="info" variant="tonal" density="compact">暂无转存或下载记录（快照范围内无最新记录）。</v-alert>
+      <div v-if="latestAll.length > 20" class="d-flex justify-center mt-1 mb-2">
+        <v-btn size="small" variant="tonal" color="primary" @click="latestExpanded = !latestExpanded">{{ latestExpanded ? '收起当日记录' : `展开当日剩余 ${latestAll.length - 20} 条` }}</v-btn>
+      </div>
+      <v-alert v-if="!preview.length" type="info" variant="tonal" density="compact">暂无转存或下载记录（快照范围内无最新记录）。</v-alert>
       <div ref="recBoxRef" class="rec-table-box">
         <div class="rec-table-summary" role="button" tabindex="0" :style="showFullTable ? { 'border-bottom': '1px solid var(--mpt-w-007)' } : undefined" @click="showFullTable = !showFullTable" @keydown="onRecSummaryKeydown">
           <div class="d-flex align-center flex-wrap">
@@ -132,6 +135,7 @@
                 @click="setChannel(o.value)"
               >{{ o.label }}</v-btn>
               <v-btn v-if="filterToday" size="small" class="rec-filter-btn" variant="outlined" color="primary" @click="filterToday = false">今天 ×</v-btn>
+              <v-switch v-model="showStageDetail" label="显示各阶段明细" density="compact" hide-details color="primary" style="flex: 0 0 auto" />
               <v-text-field
                 v-model="keywordInput"
                 class="rec-search"
@@ -188,24 +192,25 @@
                 </thead>
                 <tbody>
                   <tr v-for="r in tableRows" :key="recKey(r)" style="height: 38px; border-bottom: 1px solid var(--mpt-w-005)">
-                    <td class="text-center text-no-wrap" style="width: 10%; padding: 0 8px">{{ r.at || '—' }}</td>
+                    <td class="text-center text-no-wrap" style="width: 10%; padding: 0 8px">{{ recDisplayText(r) }}</td>
                     <td class="text-center font-weight-medium" style="width: 15%; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
                       <span>
                         《{{ r.title || '—' }}》
                         <v-tooltip v-if="r.error_msg || r.torrent_name || r.size || r.source" activator="parent" location="top" :open-delay="120" :max-width="480">
-                          <div style="padding: 4px 2px; min-width: 200px; font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-all">{{ String(r.error_msg || r.torrent_name || r.size || r.source || '') }}</div>
+                          <div style="padding: 4px 2px; min-width: 200px; font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-word; overflow-wrap: anywhere; overflow-wrap: anywhere">{{ String(r.error_msg || r.torrent_name || r.size || r.source || '') }}</div>
                         </v-tooltip>
                       </span>
                     </td>
                     <td class="text-center text-no-wrap font-weight-medium" style="width: 13%; padding: 0 8px">
                       <!-- 2.5.18（哥哥定）：来源仍写 115/分享整理，悬停来源字体显示最初来源与时间 -->
-                      <span><span :style="{ color: r._catColor }">{{ r.source_cat || '—' }}</span><span v-if="r.source_sub" :style="{ color: r._subColor, fontWeight: String(r.source_sub || '').includes('Re0') ? '600' : '400' }">/{{ r.source_sub }}</span><v-tooltip v-if="originTip(r)" activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 240px; font-size: 10px; line-height: 1.7; white-space: pre-line">{{ originTip(r) }}</div></v-tooltip></span>
+                      <span><span :style="{ color: r._catColor }">{{ r.source_cat || '—' }}</span><span v-if="r.source_sub" :style="{ color: r._subColor, fontWeight: String(r.source_sub || '').includes('Re0') ? '600' : '400' }">{{ String(r.source_sub).startsWith('→') ? ' ' + r.source_sub : '/' + r.source_sub }}</span><v-tooltip v-if="originTip(r)" activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 240px; font-size: 10px; line-height: 1.7; white-space: pre-line; word-break: break-word; overflow-wrap: anywhere">{{ originTip(r) }}</div></v-tooltip></span>
                     </td>
                     <td class="text-center text-no-wrap" style="width: 13%; padding: 0 22px 0 8px">
                       <span>
-                        {{ r._epsDisp }}
+                        <!-- 2.6.28 补充：转存表集数列多集只显共N集，悬停看完整集数；单集/电影直显 -->
+                        <span v-if="r._epsCount > 1" style="font-weight: 600; color: var(--mpt-text-2c); white-space: nowrap">共{{ r._epsCount }}集</span><span v-else :style="{ color: r._epsCount >= 1 ? 'var(--mpt-text-3)' : 'inherit' }">{{ r._epsDetail }}</span>
                         <v-tooltip v-if="r._epsTitle" activator="parent" location="top" :open-delay="120" :max-width="480">
-                          <div style="padding: 4px 2px; font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-word">{{ r._epsTitle }}</div>
+                          <div style="padding: 4px 2px; font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-word; overflow-wrap: anywhere">{{ r._epsTitle }}</div>
                         </v-tooltip>
                       </span>
                     </td>
@@ -219,10 +224,10 @@
                       </template>
                       <template v-else>{{ r._qual.text }}</template>
                       <v-tooltip activator="parent" location="top" :max-width="480">
-                        <div style="padding: 4px 2px; min-width: 240px">
+                        <div style="padding: 4px 2px; min-width: 240px; white-space: normal; word-break: break-word; overflow-wrap: anywhere">
                           <div v-for="row in r._qualTip" :key="row.label" style="display: flex; gap: 8px; font-size: 10px; line-height: 1.7">
                             <span style="color: var(--mpt-text-3); flex-shrink: 0">{{ row.label }}</span>
-                            <span :style="row.tone === 'gold' ? 'color: var(--mpt-gold); font-weight: 600;' : 'color: var(--mpt-text-1);'">{{ row.value }}</span>
+                            <span :style="(row.tone === 'gold' ? 'color: var(--mpt-gold); font-weight: 600;' : 'color: var(--mpt-text-1);') + ' min-width: 0; white-space: normal; word-break: break-word; overflow-wrap: anywhere;'">{{ row.value }}</span>
                           </div>
                         </div>
                       </v-tooltip>
@@ -232,10 +237,10 @@
                       <span>
                         {{ r._statusText }}
                         <v-tooltip activator="parent" location="top" :max-width="480">
-                          <div style="padding: 4px 2px; min-width: 240px">
+                          <div style="padding: 4px 2px; min-width: 240px; white-space: normal; word-break: break-word; overflow-wrap: anywhere">
                             <div v-for="row in r._timeTip" :key="row.label" style="display: flex; gap: 8px; font-size: 10px; line-height: 1.7">
                               <span style="color: var(--mpt-text-3); flex-shrink: 0">{{ row.label }}</span>
-                              <span :style="row.tone === 'warn' ? 'color: var(--mpt-orange);' : 'color: var(--mpt-text-1);'">{{ row.value }}</span>
+                              <span :style="(row.tone === 'warn' ? 'color: var(--mpt-orange);' : 'color: var(--mpt-text-1);') + ' min-width: 0; white-space: normal; word-break: break-word; overflow-wrap: anywhere;'">{{ row.value }}</span>
                             </div>
                           </div>
                         </v-tooltip>
@@ -245,9 +250,9 @@
                          其余状态理由直写不变。warn 警示与整包洗版摘要仍直写。 -->
                     <td class="text-center text-medium-emphasis rec-reason-td" style="width: 19%; padding: 0 8px 0 4px; white-space: pre-line">
                       <span>
-                        <span v-if="r.warn" :style="{ color: 'var(--mpt-gold)', fontWeight: '600' }">{{ r.warn }}</span><template v-if="String(r._statusText || '').startsWith('已入库')"><span v-if="r.pack_note" :style="{ color: 'var(--mpt-purple-2)' }">{{ r.warn ? ' · ' : '' }}{{ r.pack_note }}</span></template><template v-else><span v-if="r.warn && (r.reason || r.error_msg)"> · </span><span class="rec-reason-short">{{ shortReason(String(r.reason || r.error_msg || '')) }}</span><span class="rec-reason-full">{{ String(r.reason || r.error_msg || '') }}</span></template>
-                        <v-tooltip v-if="(String(r._statusText || '').startsWith('已入库') ? String(r.warn || r.pack_note || '') : String(r.warn || r.reason || r.error_msg || '')).trim()" activator="parent" location="top" :open-delay="120" :max-width="480">
-                          <div style="padding: 4px 2px; font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-word">{{ String(r._statusText || '').startsWith('已入库') ? String(r.warn || r.pack_note || '') : String(r.warn || r.reason || r.error_msg || '') }}</div>
+                        <span v-if="r.warn" :style="{ color: 'var(--mpt-gold)', fontWeight: '600' }">{{ r.warn }}</span><template v-if="String(r._statusText || '').startsWith('已入库')"><span v-if="r.pack_note" :style="{ color: 'var(--mpt-purple-2)' }">{{ r.warn ? ' · ' : '' }}{{ r.pack_note }}</span></template><template v-else><span v-if="r.warn && r._reasonDisp"> · </span><span class="rec-reason-short">{{ shortReason(r._reasonDisp) }}</span><span class="rec-reason-full">{{ r._reasonDisp }}</span></template>
+                        <v-tooltip v-if="(String(r._statusText || '').startsWith('已入库') ? String(r.warn || r.pack_note || '') : String(r.warn || r._reasonDisp || '')).trim()" activator="parent" location="top" :open-delay="120" :max-width="480">
+                          <div style="padding: 4px 2px; font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-word; overflow-wrap: anywhere">{{ String(r._statusText || '').startsWith('已入库') ? String(r.warn || r.pack_note || '') : String(r.warn || r._reasonDisp || '') }}</div>
                         </v-tooltip>
                       </span>
                     </td>
@@ -269,7 +274,8 @@ import {
   SEL_ON_STYLE, countEps, shortEps, shortReason,
   parseRecTime, groupPackRecords, movieSets, todayCst, cstDateOffset, fmtCstDate,
   qualityWithTags, qualAndTip, stripWebDl, sourceColors,
-  normStatusText, statusBadgeStyle, splitSource, normRecEps, epsTitleWithCount, normalizeRecord, originTip, recTimeTip
+  normStatusText, statusBadgeStyle, splitSource, normRecEps, epsTitleWithCount, normalizeRecord, originTip, recTimeTip,
+  originLabel, stageLabel, compactStageSub, recSortTs, recDisplayAt, recDisplayText
 } from '../utils/helpers.js'
 
 const props = defineProps({
@@ -295,15 +301,15 @@ function normPtRec(r) {
   return normalizeRecord(r, 'pt', { posterByTitle: posterByTitle.value })
 }
 const cloudItems = computed(
-  () => (props.snapshot.recent_transfers || []).filter((x) => x && typeof x === 'object').map(normCloudRec).sort((a, b) => (parseRecTime(b.at_raw || b.at) || 0) - (parseRecTime(a.at_raw || a.at) || 0))
+  () => (props.snapshot.recent_transfers || []).filter((x) => x && typeof x === 'object').map(normCloudRec).sort((a, b) => recSortTs(b) - recSortTs(a))
 )
 const ptItems = computed(
-  () => (props.snapshot.recent_downloads || []).filter((x) => x && typeof x === 'object').map(normPtRec).sort((a, b) => (parseRecTime(b.at_raw || b.at) || 0) - (parseRecTime(a.at_raw || a.at) || 0))
+  () => (props.snapshot.recent_downloads || []).filter((x) => x && typeof x === 'object').map(normPtRec).sort((a, b) => recSortTs(b) - recSortTs(a))
 )
 const merged = computed(
   () => groupPackRecords(
-    [...cloudItems.value, ...ptItems.value].sort((a, b) => (parseRecTime(b.at_raw || b.at) || 0) - (parseRecTime(a.at_raw || a.at) || 0))
-  )
+    [...cloudItems.value, ...ptItems.value].sort((a, b) => recSortTs(b) - recSortTs(a))
+  ).sort((a, b) => recSortTs(b) - recSortTs(a))
 )
 // 2.5.17：后端 api_snapshot 将 recent_transfers/recent_downloads 各截最近 200 条，
 // 并下发 recent_*_total（存储总数）；标题计数改读 total，缺失/非法回退已下发列表长度，
@@ -337,60 +343,117 @@ function isOrganizeRow(x) {
   return String(x.source_cat || '') === '115' || ['115/分享整理', '115/网盘整理'].includes(String(x.organize_method || ''))
 }
 function isSubscribedLibraryRecord(x) {
-  return Boolean(x && x.sid) && ['已入库', '洗版入库', '最新入库'].includes(String(x.status || ''))
+  return Boolean(x && x.sid) && ['已入库', '洗版入库', '已洗版'].includes(String(x.status || ''))
 }
-const preview = computed(() => {
-  // 与转存记录「全部」一致：默认不显示无订阅的 115网盘整理/分享整理、过滤数据
-  // 2.6.19 来源列只显示最初来源，115 整理行靠 organize_method 识别降噪
-  // 2.6.19 默认视图隐藏中间阶段（115/分享整理等 stage_hidden_default），
-  // 只显示最初来源那条（带最终状态）；无最初行可显示的整理行仍按订阅成果口径。
+// 2.6.26 最新记录终稿：当日 00:00 起全部真实记录（同文件多阶段合并 1 行、
+ // 洗版分开、历史补录不进）；首屏 20 条两列各 10，超出展开剩余；
+ // 当日 0 条回退最近 6 条并标注「今日暂无，展示最近记录」。
+const latestExpanded = ref(false)
+const latestBase = computed(() => {
   const fKeys = finalStageKeys(merged.value)
-  const base = merged.value.filter((x) => !x.stage_hidden_default && !isDuplicateIntermediate(x, fKeys) && (!isOrganizeRow(x) || isSubscribedLibraryRecord(x)) && String(x.status || '') !== '过滤')
+  // 2.6.28（终极规格#7）：最新记录过滤主动删除/已删除/过滤/补录/中间行。
+  return merged.value.filter((x) => !x.is_backfill && !x.stage_hidden_default && !isDuplicateIntermediate(x, fKeys) && (!isOrganizeRow(x) || isSubscribedLibraryRecord(x)) && String(x.status || '') !== '过滤' && !['已删除', '主动删除'].includes(String(x.final_status || x.status || '')) && normStatusText(x.final_status || x.status, x) !== '主动删除')
     .map((x) => x.final_status ? { ...x, status: x.final_status, storage_stage: x.final_storage_stage || x.storage_stage } : x)
-  const head = base.slice(0, 20)
-  // 第 3 项方案 A：仅置顶 24h 内未解决的真实失败（排除「源文件和目标文件相同」等良性跳过）
-  if (!head.some((x) => x.is_failed)) {
-    const nowSec = Date.now() / 1e3
-    const firstFail = base.slice(20).find((x) => {
-      if (!x.is_failed) return false
-      const rs = String(x.reason || x.error_msg || '')
-      if (rs.includes('源文件和目标文件相同')) return false
-      const fTs = parseRecTime(x.at_raw || x.at)
-      if (fTs === null || nowSec - fTs > 86400) return false
-      const resolved = base.some((y) => !y.is_failed && y.title === x.title && (y.eps === x.eps || !x.eps) && (parseRecTime(y.at_raw || y.at) || 0) > fTs)
-      return !resolved
-    })
-    if (firstFail) head.splice(19, 1, firstFail)
+})
+const latestAll = computed(() => latestBase.value.filter((x) => isTodayRec(x)))
+const latestFallback = computed(() => latestAll.value.length === 0)
+const preview = computed(() => {
+  // 2.6.28（#7）：固定首屏 20 条（左右各 10）；今日不足顺延历史补满，
+  // 今日超 20 条展开当日剩余。
+  if (latestAll.value.length >= 20) {
+    return latestExpanded.value ? latestAll.value : latestAll.value.slice(0, 20)
   }
-  return head
+  const todaySet = new Set(latestAll.value)
+  const fill = latestBase.value.filter((x) => !todaySet.has(x))
+  return [...latestAll.value, ...fill].slice(0, 20)
 })
 // 2.5.26（哥哥定）：双列固定一列 10 个（共 20 个），不再按实测高度
 // 分列偏离 10/10；不足 20 条时左右按条数对半均衡，右列为空时模板隐藏。
-const splitIdx = computed(() => Math.min(10, Math.ceil(preview.value.length / 2)))
+const splitIdx = computed(() => latestExpanded.value && latestAll.value.length > 20
+  ? Math.ceil(preview.value.length / 2)
+  : Math.min(10, Math.ceil(preview.value.length / 2)))
 const leftItems = computed(() => preview.value.slice(0, splitIdx.value))
 const rightItems = computed(() => preview.value.slice(splitIdx.value))
 const hint = computed(
   () => `115 网盘 ${cloudTotal.value} 条 · MP 下载 ${ptTotal.value} 条`
 )
+// 2.6.26 今日网盘转存谓词：快筛数字与点击明细严格同一口径（含电影、按条、补录不计）。
+function isTransferTodayRow(r) {
+  if (!r || r.is_backfill || r.channel !== 'cloud') return false
+  if (r.stage_hidden_default) return false
+  const s = String(r.status || '')
+  if (s === '过滤' || r.is_failed) return false
+  const raw = String(r.transfer_at || '').trim()
+  if (raw) return isTodayRaw(raw)
+  if (String(r.origin_at_raw || '').trim()) return isTodayRaw(String(r.origin_at_raw))
+  // 2.6.28（#9）：transfer_at 为空的主动订阅/频道监控今日入库
+  // （含电影）同样计入今日网盘转存，不再漏算成 0。
+  const cat = dispCat(r)
+  if (['主动订阅', '115频道监控'].includes(cat)
+      && ['已入库', '洗版入库', '已洗版', '已整理', '待Emby验真'].includes(String(r.final_status || s))
+      && String(r.organize_at || '').trim()) {
+    return isTodayRaw(String(r.organize_at))
+  }
+  return (s === '已转存' || s === '转存待整理') && isTodayRec(r)
+}
+function isTodayRaw(raw) {
+  const todayStr = todayCst()
+  if (/T|\+|Z$/.test(raw)) {
+    const d = new Date(raw)
+    return !Number.isNaN(d.getTime()) && fmtCstDate(d) === todayStr
+  }
+  return raw.slice(0, 10) === todayStr
+}
+// 2.6.28（终极规格#9）：5 枚快筛芯片与点击明细共用同一谓词
+// chipPredicate，数字与明细条数严格相等（含电影、补录不计）。
+function chipPredicate(preset, r, fKeys) {
+  if (!r || r.is_backfill) return false
+  const s = String(r.status || '')
+  if (preset === 'organize_today') {
+    // 今日 115 整理：整理阶段行（含默认隐藏中间行）今日整理完成。
+    if (r.channel !== 'cloud') return false
+    if (!isOrganizeRow(r) && !stageLabel(r)) return false
+    const orgAt = String(r.organize_at || '').trim()
+    return orgAt ? isTodayRaw(orgAt) : (isTodayRec(r) && ['已入库', '洗版入库', '已洗版', '已删除'].includes(s))
+  }
+  if (r.stage_hidden_default || isDuplicateIntermediate(r, fKeys)) return false
+  if (preset === 'pt_today') {
+    return dispCat(r) === 'MP-PT' && !r.is_ttd_history && isTodayRec(r)
+  }
+  if (preset === 'monitor_today') {
+    return dispCat(r) === '115频道监控' && isTodayRec(r)
+  }
+  if (preset === 'transfer_today') {
+    return isTransferTodayRow(r)
+  }
+  if (preset === 'failed') {
+    // 近 7 日失败（口径标清）：is_failed 且主时间在近 7 日内。
+    if (!r.is_failed) return false
+    const d = String(recDisplayAt(r) || '').slice(0, 10)
+    return !!d && d >= cstDateOffset(-6)
+  }
+  return false
+}
+function chipRows(preset) {
+  const fKeys = finalStageKeys(merged.value)
+  return merged.value.filter((r) => chipPredicate(preset, r, fKeys))
+}
+const transferTodayRows = computed(() => chipRows('transfer_today'))
 const topChips = computed(() => {
-  const t = props.snapshot.totals
-  const trToday = Number(t.transferred_today_eps || 0)
-  const orgToday = Number(t.today_cloud_organize_count ?? t.organized_today_eps ?? 0)
-  const scanned = Number(t.today_monitor_scanned || 0)
-  const filteredN = Number(t.today_monitor_filtered || 0)
-  const todayPt = Number(t.today_pt_count || 0)
-  const deliveredFail = cloudItems.value.filter((x) => x.is_failed).length + ptItems.value.filter((x) => x.is_failed).length
-  const backendFail = Number(t.cloud_failed_count) + Number(t.pt_failed_count)
-  const failTotal = (cloudTotal.value > cloudItems.value.length || ptTotal.value > ptItems.value.length) && Number.isFinite(backendFail)
-    ? Math.max(backendFail, deliveredFail) : deliveredFail
-  const chips = [
-    { text: `今日 MP-PT ${todayPt} 条`, preset: 'pt_today' },
-    { text: filteredN ? `今日频道监控 ${scanned} 条(过滤 ${filteredN})` : `今日频道监控 ${scanned} 条`, preset: 'monitor_today' },
-    { text: `今日网盘转存 ${trToday} 集`, preset: 'transfer_today' },
-    { text: `今日 115 整理 ${orgToday} 条`, preset: 'organize_today' }
+  const ptN = chipRows('pt_today').length
+  const monRows = chipRows('monitor_today')
+  const monFiltered = monRows.filter((r) => String(r.status || '') === '过滤').length
+  const trToday = transferTodayRows.value.length
+  const orgToday = chipRows('organize_today').length
+  const failN = chipRows('failed').length
+  return [
+    { text: `今日 MP-PT ${ptN} 条`, preset: 'pt_today' },
+    { text: monFiltered ? `今日频道监控 ${monRows.length} 条(含过滤 ${monFiltered})` : `今日频道监控 ${monRows.length} 条`, preset: 'monitor_today' },
+    { text: `今日网盘转存 ${trToday} 条`, preset: 'transfer_today' },
+    { text: `今日 115 整理 ${orgToday} 条`, preset: 'organize_today' },
+    // 失败标口径，>0 柔和红显。
+    { text: `近7日失败 ${failN} 条`, preset: 'failed', color: failN > 0 ? 'error' : undefined }
   ]
-  if (failTotal > 0) chips.push({ text: `失败 ${failTotal} 条`, preset: 'failed' })
-  return chips
 })
 const statusOptions = [
   { label: '全部', value: 'all' },
@@ -462,7 +525,9 @@ function onRecSummaryKeydown(e) {
   }
 }
 function isTodayRec(r) {
-  const raw = String(r.at_raw || '').trim()
+  if (!r || r.is_backfill) return false
+  // 2.6.28（#5）：判今日与排序/卡片显示共用 display_at。
+  const raw = String(recDisplayAt(r) || '').trim()
   if (!raw) return false
   const todayStr = todayCst()
   if (/T|\+|Z$/.test(raw)) {
@@ -482,6 +547,7 @@ const filterChannel = ref('all')
 const filterChannelSub = ref('all')
 const filterPoints = ref('all')
 const filterToday = ref(false)
+const showStageDetail = ref(false)
 const chipPreset = ref('')
 const keyword = ref('')
 const keywordInput = ref('')
@@ -499,28 +565,17 @@ function resetFilter() {
   filterChannelSub.value = 'all'
   filterPoints.value = 'all'
   filterToday.value = false
+  showStageDetail.value = false
   chipPreset.value = ''
   keyword.value = ''
   keywordInput.value = ''
 }
 function applyChipFilter(preset) {
   resetFilter();      showFullTable.value = true
-  if (preset === 'failed') {
-    filterStatus.value = '失败'
-  } else if (preset === 'pt_today') {
-    filterChannel.value = 'MP-PT'
-    filterToday.value = true
-  } else if (preset === 'monitor_today') {
-    filterChannel.value = '115频道监控'
-    filterToday.value = true
-  } else if (preset === 'organize_today') {
-    chipPreset.value = 'cloud_org'
-    filterChannel.value = '115网盘'
-    filterToday.value = true
-  } else if (preset === 'transfer_today') {
-    chipPreset.value = 'cloud_transfer'
-    filterToday.value = true
-  }
+  // 2.6.28（#9）：五芯片统一 chipPreset 谓词，明细与数字同源。
+  chipPreset.value = preset
+  showStageDetail.value = preset === 'organize_today'
+  filteredLimit.value = 100000
   // 自动滚到转存记录表格（等展开渲染完）
   nextTick(() => {
     nextTick(() => {
@@ -545,10 +600,19 @@ const filtered = computed(() => {
   const kw = keyword.value.toLowerCase()
   const fKeys = finalStageKeys(merged.value)
   return merged.value.filter((r) => {
+    // 2.6.28（#9）：快筛明细与芯片数字同一谓词。
+    if (chipPreset.value) {
+      if (!chipPredicate(chipPreset.value, r, fKeys)) return false
+      if (kw) {
+        const hay = ['title', 'reason', 'error_msg', 'eps', 'source'].map((k) => String(r[k] || '')).join(' ').toLowerCase()
+        if (!hay.includes(kw)) return false
+      }
+      return true
+    }
     const s = String(r.status || '')
     const stDisp = normStatusText(r.status, r)
     if (st === '入库') {
-      if (!stDisp.startsWith('已入库') && !stDisp.startsWith('最新入库') && !stDisp.startsWith('已洗版') && !['已入库', '已整理', '洗版入库', '最新入库', '已洗版'].includes(s)) return false
+      if (!stDisp.startsWith('已入库') && !stDisp.startsWith('已洗版') && !['已入库', '已整理', '洗版入库', '已洗版'].includes(s)) return false
     } else if (st === '待验真') {
       if (!['待 Emby 验真', '入库告警', '转存待整理', '整理超时'].includes(stDisp)) return false
     } else if (st === '已下载') {
@@ -562,31 +626,24 @@ const filtered = computed(() => {
     } else if (st === '扣分') {
       if (!(Number(r.points) > 0)) return false
     }
+    // 2.6.26 五视图：转存记录（近7日）与筛选默认隐藏中间阶段；
+    // 查看全部或筛选开启「显示各阶段明细」才展开全部阶段行。
+    const stagesVisible = showAllRows.value || showStageDetail.value
+    if (!stagesVisible) {
+      if (r.stage_hidden_default || isDuplicateIntermediate(r, fKeys)) return false
+      if (st === 'all' && ch === 'all' && !chipPreset.value && isOrganizeRow(r) && !isSubscribedLibraryRecord(r)) return false
+      if (st === 'all' && ch === 'all' && !chipPreset.value && String(r.status || '') === '过滤') return false
+    }
     if (ch !== 'all') {
       const orgSub = String(r.organize_method || '').replace('115/', '')
-      const catHit = dispCat(r) === ch || (ch === '115网盘' && isOrganizeRow(r))
+      // 渠道按最初来源匹配；选「115网盘」同时匹配含 115 整理/分享STRM 阶段的记录
+      const catHit = dispCat(r) === ch || (ch === '115网盘' && (isOrganizeRow(r) || !!stageLabel(r)))
       if (!catHit) return false
       if (ch === '主动订阅' && chSub === '扣积分') {
         if (!(Number(r.points) > 0)) return false
       } else if (chSub !== 'all' && String(r.source_sub || '') !== chSub && orgSub !== chSub) return false
-    } else if (st === 'all' && !showAllRows.value) {
-      // 仅状态与渠道都为「全部」且未点「查看全部」时隐藏 115网盘整理/分享整理与过滤数据；点了「查看全部」就是全口径，不再隐藏；
-      // 明确筛某状态（如失败）时不过滤渠道，避免 chip 数字与列表对不上
-      // 默认列表隐藏中间阶段；查看全部（showAllRows）/任一筛选激活时显示全部阶段
-      if (r.stage_hidden_default || isDuplicateIntermediate(r, fKeys)) return false
-      if (isOrganizeRow(r) && !isSubscribedLibraryRecord(r)) return false
-      // 默认不显示过滤数据
-      if (String(r.status || '') === '过滤') return false
     }
     if (todayOnly && !isTodayRec(r)) return false
-    if (chipPreset.value === 'cloud_org') {
-      if (r.channel !== 'cloud') return false
-      // 2.4.32：加进“最新入库”与“已洗版”。
-      if (!['已入库', '洗版入库', '已删除', '最新入库', '已洗版'].includes(s)) return false
-    } else if (chipPreset.value === 'cloud_transfer') {
-      if (r.channel !== 'cloud') return false
-      if (s !== '已转存') return false
-    }
     if (ptsF === 'paid') {
       const p = r.points
       if (p === null || p === undefined || Number(p) <= 0) return false
@@ -607,9 +664,9 @@ const recentRows = computed(() => {
 })
 watch([filterStatus, filterChannel, filterChannelSub, filterPoints,
        filterToday, chipPreset, keyword],
-      () => { filteredLimit.value = 120 })
+      () => { if (!chipPreset.value) filteredLimit.value = 120 })
 const displayRows = computed(() => {
-  const showStages = showAllRows.value || isFiltered.value
+  const showStages = showAllRows.value || showStageDetail.value
   const rows = showAllRows.value ? filtered.value.slice(0, allLimit.value)
     : isFiltered.value ? filtered.value.slice(0, filteredLimit.value)
     : recentRows.value.rows
@@ -618,9 +675,12 @@ const displayRows = computed(() => {
       // 默认只显示最初来源那条 + 最终状态
       return { ...r, status: r.final_status, storage_stage: r.final_storage_stage || r.storage_stage }
     }
-    if (showStages && r.organize_method) {
-      // 查看全部/筛选显示全部阶段，中间阶段行来源列标整理方式以区分阶段
-      return { ...r, source_cat: '115', source_sub: String(r.organize_method).replace('115/', '') }
+    if (showStages && r.organize_method && r.stage_hidden_default) {
+      // 2.6.28 收口：总表来源只显纯最初来源，不拼「→STRM」箭头尾巴；
+      // 子阶段在悬停（整理方式）可见。
+      const orig = originLabel(r)
+      const parts = splitSource(orig, '', '')
+      return { ...r, source_cat: parts.cat, source_sub: parts.sub }
     }
     return r
   })
@@ -641,8 +701,14 @@ const tableRows = computed(() => displayRows.value.map((r) => {
     _subColor: colors.subColor,
     _epsFull: normRecEps(r, movieSids.value, movieTitles.value),
     _epsTitle: epsTitleWithCount(r, movieSids.value, movieTitles.value),
-    // 2.6.19 集数与共X集同行合并（如 S01 E165-E166 · 共2集）
-    _epsDisp: (() => { const full = normRecEps(r, movieSids.value, movieTitles.value); const sh = shortEps(full); const n = countEps(full); return n > 1 && !sh.includes('共') ? `${sh} · 共${n}集` : sh })()
+    // 2.6.25（哥哥定）：共X集放具体集数前面（如 共2集 · S01E165,E166），共X集标亮、具体集数暗色，同行不单独起行。
+    _epsCount: countEps(normRecEps(r, movieSids.value, movieTitles.value)),
+    _epsDetail: shortEps(normRecEps(r, movieSids.value, movieTitles.value)),
+    // 2.6.28（#8）：原因与状态词相同时隐藏（不重复两遍主动删除）。
+    _reasonDisp: (() => {
+      const full = String(r.reason || r.error_msg || '')
+      return (full.trim() === stText || shortReason(full) === stText) ? '' : full
+    })()
   }
 }))
 function recKey(r) {
@@ -675,7 +741,9 @@ const RecItemCard = defineComponent({
       const epDisp = shortEps(epFull, 40)
       // 2.4.21：卡片第三行的画质同样默认不显示 WEB-DL（与表格格子同一规则）。
       const qualText = stripWebDl(qualityWithTags(r))
-      const reasonFull = String(r.reason || r.error_msg || '').trim()
+      const reasonFull0 = String(r.reason || r.error_msg || '').trim()
+      // 2.6.28（#8）：副行与状态词相同（如两遍主动删除）直接隐藏。
+      const reasonFull = (reasonFull0 === stDisp || shortReason(reasonFull0) === stDisp) ? '' : reasonFull0
       const reason = reasonFull ? shortReason(reasonFull) : ''
       // 2.4.21：已下载超 24 小时未整理的 warn，金色显示（优先于原因）。
       const warnText = String(r.warn || '').trim()
@@ -688,16 +756,16 @@ const RecItemCard = defineComponent({
       const go = () => {
         if (clickable) props2.onShow?.(r.sid)
       }
-      // 2.6.19 集数与共X集合并同行显示（如 S01 E165-E166 · 共2集），不单独起行。
+      // 2.6.25（哥哥定）：共X集放具体集数前面（如 共2集 · S01E165,E166），共X集标亮、具体集数暗色，同行不单独起行。
       const epTotal = countEps(epFull)
       const midSpans = []
       const epTipTxt = epTotal > 0 ? `${epFull}（共 ${epTotal} 集）` : epFull
-      const epMerged = epTotal > 1 && !epDisp.includes('共') ? `${epDisp} · 共${epTotal}集` : epDisp
       midSpans.push(
-        h('span', { style: 'font-size: 12.5px; font-weight: 600; color: var(--mpt-text-2c); white-space: nowrap;' }, [
-          epMerged,
+        h('span', { style: 'font-size: 12.5px; white-space: nowrap;' }, [
+          epTotal > 1 ? h('span', { style: 'font-weight: 600; color: var(--mpt-text-2c);' }, `共${epTotal}集 · `) : null,
+          h('span', { style: epTotal >= 1 ? 'color: var(--mpt-text-3);' : 'font-weight: 600; color: var(--mpt-text-2c);' }, epDisp),
           epTipTxt ? h(resolveComponent('v-tooltip'), { activator: 'parent', location: 'top', openDelay: 120, maxWidth: 480 }, {
-            default: () => [h('div', { style: 'padding: 4px 2px; font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-word;' }, epTipTxt)]
+            default: () => [h('div', { style: 'padding: 4px 2px; font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-word; overflow-wrap: anywhere;' }, epTipTxt)]
           }) : null
         ])
       )
@@ -745,7 +813,7 @@ const RecItemCard = defineComponent({
                     h('span', null, [
                       `《${rTitle}》`,
                       hoverTip ? h(resolveComponent('v-tooltip'), { activator: 'parent', location: 'top', openDelay: 120, maxWidth: 480 }, {
-                        default: () => [h('div', { style: 'padding: 4px 2px; min-width: 200px; font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-all;' }, hoverTip)]
+                        default: () => [h('div', { style: 'padding: 4px 2px; min-width: 200px; font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-word; overflow-wrap: anywhere; overflow-wrap: anywhere;' }, hoverTip)]
                       }) : null
                     ])
                   ]
@@ -756,10 +824,10 @@ const RecItemCard = defineComponent({
                   h('span', { style: `font-size: 12px; font-weight: ${r.status_dim ? '400' : '600'}; color: ${stFg}; white-space: nowrap;` }, [
                     stDisp,
                     h(resolveComponent('v-tooltip'), { activator: 'parent', location: 'top', maxWidth: 480 }, {
-                      default: () => [h('div', { style: 'padding: 4px 2px; min-width: 240px;' }, recTimeTip(r).map((row) =>
+                      default: () => [h('div', { style: 'padding: 4px 2px; min-width: 240px; white-space: normal; word-break: break-word; overflow-wrap: anywhere;' }, recTimeTip(r).map((row) =>
                         h('div', { style: 'display: flex; gap: 8px; font-size: 10px; line-height: 1.7;' }, [
                           h('span', { style: 'color: var(--mpt-text-3); flex-shrink: 0;' }, row.label),
-                          h('span', { style: row.tone === 'warn' ? 'color: var(--mpt-orange);' : 'color: var(--mpt-text-1);' }, row.value)
+                          h('span', { style: (row.tone === 'warn' ? 'color: var(--mpt-orange);' : 'color: var(--mpt-text-1);') + ' min-width: 0; white-space: normal; word-break: break-word; overflow-wrap: anywhere;' }, row.value)
                         ])
                       ))]
                     })
@@ -780,7 +848,7 @@ const RecItemCard = defineComponent({
                     return [
                       rDisp,
                       rTip ? h(resolveComponent('v-tooltip'), { activator: 'parent', location: 'top', openDelay: 120, maxWidth: 480 }, {
-                        default: () => [h('div', { style: 'padding: 4px 2px; font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-word;' }, rTip)]
+                        default: () => [h('div', { style: 'padding: 4px 2px; font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-word; overflow-wrap: anywhere;' }, rTip)]
                       }) : null
                     ]
                   })()
@@ -805,17 +873,17 @@ const RecItemCard = defineComponent({
                     tailSpans.length ? h('span', { style: 'display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;' }, [
                       ...tailSpans,
                       h(resolveComponent('v-tooltip'), { activator: 'parent', location: 'top', maxWidth: 480 }, {
-                        default: () => [h('div', { style: 'padding: 4px 2px; min-width: 240px;' }, recQualTip(r).map((row) =>
+                        default: () => [h('div', { style: 'padding: 4px 2px; min-width: 240px; white-space: normal; word-break: break-word; overflow-wrap: anywhere;' }, recQualTip(r).map((row) =>
                           h('div', { style: 'display: flex; gap: 8px; font-size: 10px; line-height: 1.7;' }, [
                             h('span', { style: 'color: var(--mpt-text-3); flex-shrink: 0;' }, row.label),
-                            h('span', { style: row.tone === 'gold' ? 'color: var(--mpt-gold); font-weight: 600;' : 'color: var(--mpt-text-1);' }, row.value)
+                            h('span', { style: (row.tone === 'gold' ? 'color: var(--mpt-gold); font-weight: 600;' : 'color: var(--mpt-text-1);') + ' min-width: 0; white-space: normal; word-break: break-word; overflow-wrap: anywhere;' }, row.value)
                           ])
                         ))]
                       })
                     ]) : null,
                   ]
                 ),
-                h('span', { class: 'text-no-wrap flex-shrink-0', style: 'color: var(--mpt-text-4);' }, String(r.at || ''))
+                h('span', { class: 'text-no-wrap flex-shrink-0', style: 'color: var(--mpt-text-4);' }, recDisplayText(r))
               ])
             ])
           ])

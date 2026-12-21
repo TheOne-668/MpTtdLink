@@ -279,12 +279,12 @@
             <tbody>
               <tr v-for="r in recs" :key="recKey(r)" style="height: 38px; border-bottom: 1px solid rgba(128,128,128,0.12)">
                 <td class="font-weight-medium text-no-wrap" style="width: calc(15% + 40px); padding: 0 10px">
-                  {{ r._epsShort }}<span v-if="r._epsCount > 1 && !r._epsShort.includes('共')" class="mpt-ep-total" style="color: var(--mpt-text-3); white-space: nowrap"> · 共{{ r._epsCount }}集</span>
+                  <span v-if="r._epsCount > 1" class="mpt-ep-total" style="font-weight: 600; color: var(--mpt-text-2c); white-space: nowrap">共{{ r._epsCount }}集 · </span><span :style="{ color: r._epsCount >= 1 ? 'var(--mpt-text-3)' : 'inherit' }">{{ r._epsShort }}</span>
                 </td>
-                <td class="text-center text-no-wrap" style="width: 11%; padding: 0 8px">{{ fmtRecTime(r.at_raw, String(r.at || '')) }}</td>
+                <td class="text-center text-no-wrap" style="width: 11%; padding: 0 8px">{{ recDisplayText(r) }}</td>
                 <td class="text-center text-no-wrap font-weight-medium" style="width: 14%; padding: 0 8px">
                   <!-- 2.5.18（哥哥定）：来源仍写 115/分享整理，悬停来源字体显示最初来源与时间 -->
-                  <span><span :style="{ color: r._srcColors.catColor }">{{ r._srcParts.cat }}</span><span v-if="r._srcParts.sub" :style="{ color: r._srcColors.subColor, fontWeight: String(r._srcParts.sub || '').includes('Re0') ? '600' : '400' }">/{{ r._srcParts.sub }}</span><v-tooltip v-if="r._originTip" activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 240px; font-size: 10px; line-height: 1.7; white-space: pre-line">{{ r._originTip }}</div></v-tooltip></span>
+                  <span><span :style="{ color: r._srcColors.catColor }">{{ r._srcParts.cat }}</span><span v-if="r._srcParts.sub" :style="{ color: r._srcColors.subColor, fontWeight: String(r._srcParts.sub || '').includes('Re0') ? '600' : '400' }">{{ String(r._srcParts.sub).startsWith('→') ? ' ' + r._srcParts.sub : '/' + r._srcParts.sub }}</span><v-tooltip v-if="r._originTip" activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 240px; font-size: 10px; line-height: 1.7; white-space: pre-line; word-break: break-word; overflow-wrap: anywhere">{{ r._originTip }}</div></v-tooltip></span>
                 </td>
                 <td class="text-center text-no-wrap" style="width: 23%; padding: 0 8px">
                   <!-- 2.4.25：与 RecordsCard 统一——格子画质过滤 WEB-DL（_qual），悬浮窗画质完整含 WEB-DL（_qualTip）；activator 只挂文字 span（2.4.22 同款）。2.4.26（U-S2）：原生 title 气泡已删。 -->
@@ -295,10 +295,10 @@
                   </template>
                   <template v-else>{{ r._qual.text }}</template>
                   <v-tooltip activator="parent" location="top" :max-width="480">
-                    <div style="padding: 4px 2px; min-width: 240px">
+                    <div style="padding: 4px 2px; min-width: 240px; white-space: normal; word-break: break-word; overflow-wrap: anywhere">
                       <div v-for="row in r._qualTip" :key="row.label" style="display: flex; gap: 8px; font-size: 10px; line-height: 1.7">
                         <span style="color: var(--mpt-text-3); flex-shrink: 0">{{ row.label }}</span>
-                        <span :style="row.tone === 'gold' ? 'color: var(--mpt-gold); font-weight: 600;' : 'color: var(--mpt-text-1);'">{{ row.value }}</span>
+                        <span :style="(row.tone === 'gold' ? 'color: var(--mpt-gold); font-weight: 600;' : 'color: var(--mpt-text-1);') + ' min-width: 0; white-space: normal; word-break: break-word; overflow-wrap: anywhere;'">{{ row.value }}</span>
                       </div>
                     </div>
                   </v-tooltip>
@@ -310,17 +310,17 @@
                   <span>
                     {{ r._statusText }}
                     <v-tooltip activator="parent" location="top" :max-width="480">
-                      <div style="padding: 4px 2px; min-width: 240px">
+                      <div style="padding: 4px 2px; min-width: 240px; white-space: normal; word-break: break-word; overflow-wrap: anywhere">
                         <div v-for="row in recTimeTip(r)" :key="row.label" style="display: flex; gap: 8px; font-size: 10px; line-height: 1.7">
                           <span style="color: var(--mpt-text-3); flex-shrink: 0">{{ row.label }}</span>
-                          <span :style="row.tone === 'warn' ? 'color: var(--mpt-orange);' : 'color: var(--mpt-text-1);'">{{ row.value }}</span>
+                          <span :style="(row.tone === 'warn' ? 'color: var(--mpt-orange);' : 'color: var(--mpt-text-1);') + ' min-width: 0; white-space: normal; word-break: break-word; overflow-wrap: anywhere;'">{{ row.value }}</span>
                         </div>
                       </div>
                     </v-tooltip>
                   </span>
                 </td>
                 <td class="text-center text-medium-emphasis rec-reason-td" style="width: calc(26% - 40px); padding: 0 8px; white-space: pre-line">
-                  <span><span v-if="r.warn" :style="{ color: 'var(--mpt-gold)', fontWeight: '600' }">{{ r.warn }}</span><template v-if="!String(r._statusText || '').startsWith('已入库')"><span v-if="r.warn && (r.reason || r.error_msg)"> · </span><span class="rec-reason-short">{{ shortReason(String(r.reason || r.error_msg || '')) }}</span><span class="rec-reason-full">{{ String(r.reason || r.error_msg || '') }}</span></template><v-tooltip v-if="!String(r._statusText || '').startsWith('已入库') && r._reasonFull" activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 240px; font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-word">{{ r._reasonFull }}</div></v-tooltip></span>
+                  <span><span v-if="r.warn" :style="{ color: 'var(--mpt-gold)', fontWeight: '600' }">{{ r.warn }}</span><template v-if="!String(r._statusText || '').startsWith('已入库')"><span v-if="r.warn && r._reasonDisp"> · </span><span class="rec-reason-short">{{ shortReason(r._reasonDisp || '') }}</span><span class="rec-reason-full">{{ r._reasonDisp || '' }}</span></template><v-tooltip v-if="!String(r._statusText || '').startsWith('已入库') && r._reasonFull" activator="parent" location="top" :max-width="480"><div style="padding: 4px 2px; min-width: 240px; font-size: 10px; line-height: 1.7; white-space: normal; word-break: break-word; overflow-wrap: anywhere">{{ r._reasonFull }}</div></v-tooltip></span>
                 </td>
               </tr>
             </tbody>
@@ -344,7 +344,7 @@ import {
   parseRecTime, movieSets, qualAndTip, sourceColors,
   latestAirDate, nextAirDate, normStatusText, statusBadgeStyle,
   splitSource, normRecEps, fmtRecTime, recTimeTip,
-  mpSearchUrl, ttdSearchUrl, rewriteInnerHost, normalizeRecord, originTip, posterStateMap, posterTopBadge
+  mpSearchUrl, ttdSearchUrl, rewriteInnerHost, normalizeRecord, originTip, posterStateMap, posterTopBadge, stageLabel, recSortTs, recDisplayText
 } from '../utils/helpers.js'
 
 const props = defineProps({
@@ -653,7 +653,19 @@ const recs = computed(() => {
     seen.set(dk, nr)
     out.push(nr)
   }
-  out.sort((a, b) => (parseRecTime(b.at_raw || b.at) || 0) - (parseRecTime(a.at_raw || a.at) || 0))
+  // 2.6.26 详情页：全部阶段展开，同集子行紧贴主行下方
+  const _rank = (r) => r.stage_hidden_default ? (stageLabel(r) === '分享STRM' ? 3 : 2) : 1
+  const _groupTs = new Map()
+  for (const r of out) {
+    const g = r.stage_group || `${r.title}|${r.eps}|${r.at_raw}`
+    _groupTs.set(g, Math.max(_groupTs.get(g) || 0, recSortTs(r)))
+  }
+  out.sort((a, b) => {
+    const ga = a.stage_group || `${a.title}|${a.eps}|${a.at_raw}`
+    const gb = b.stage_group || `${b.title}|${b.eps}|${b.at_raw}`
+    if (ga === gb) return _rank(a) - _rank(b) || recSortTs(a) - recSortTs(b)
+    return (_groupTs.get(gb) || 0) - (_groupTs.get(ga) || 0) || recSortTs(b) - recSortTs(a)
+  })
   const rows = out.slice(0, 15)
   // 2.4.26（F-S5）：行级派生字段一次算好（集数/来源色/画质/悬浮窗/状态样式/原因全文），模板不再反复调同一表达式；
   // computed 派生，响应性不变。
@@ -661,9 +673,9 @@ const recs = computed(() => {
     nr._eps = normRecEps(nr, movieSids.value, movieTitles.value)
     nr._epsShort = shortEps(nr._eps)
     nr._epsCount = countEps(nr._eps)
-    // 2.6.19 详情页显示全部阶段（含115/分享整理）：中间阶段行标整理方式
-    nr._srcParts = nr.organize_method
-      ? { cat: '115', sub: String(nr.organize_method).replace('115/', '') }
+    // 2.6.26 详情页子行缩进标注：↳ 115整理 / ↳ 分享STRM；主行保留最初来源
+    nr._srcParts = (nr.organize_method && nr.stage_hidden_default)
+      ? { cat: `↳ ${stageLabel(nr)}`, sub: '' }
       : splitSource(nr.source, nr.source_cat, nr.source_sub)
     nr._srcColors = sourceColors(nr._srcParts.cat, nr._srcParts.sub)
     nr._originTip = originTip(nr)
@@ -671,9 +683,13 @@ const recs = computed(() => {
     nr._qualTip = showQualTip(nr)
     nr._statusText = normStatusText(nr.status, nr)
     nr._statusStyle = statusBadgeStyle(nr._statusText, !!nr.is_failed)
+    // 2.6.28（#15/#8）：原因与状态词相同隐藏，不重复两遍主动删除。
+    const _rFull0 = String(nr.reason || nr.error_msg || '')
+    const _rFull = (_rFull0.trim() === nr._statusText || shortReason(_rFull0) === nr._statusText) ? '' : _rFull0
+    nr._reasonDisp = _rFull
     nr._reasonFull = nr.warn
-      ? (nr.warn + ((nr.reason || nr.error_msg) ? ' · ' + String(nr.reason || nr.error_msg) : ''))
-      : String(nr.reason || nr.error_msg || '')
+      ? (nr.warn + (_rFull ? ' · ' + _rFull : ''))
+      : _rFull
   }
   return rows
 })
