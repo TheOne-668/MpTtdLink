@@ -248,7 +248,7 @@ class Phase2CVerifierNotifyAndConfigTest(unittest.TestCase):
 
         # 开源仓库去私服硬编码校验（默认配置与前端源码不得含私服名/私网 IP/个人目录）
         root = pathlib.Path(__file__).resolve().parent.parent
-        forbidden = ("TheOne（New）", "自动转存-源文件- TTD- UG", "168-绿联云-NAS备份", "192.168.31.107", "100.81.109.17", "172.19.0.1")
+        forbidden = ("<个人库名>", "<个人分类名>", "<个人备份目录>", "192.168.1.10", "100.64.1.10", "172.19.0.1")
         for rel in ("frontend/src/Config.vue", "frontend/src/components/PlanCard.vue", "verifier/emby_verifier.py", "notify/renderer.py", "core/circuit.py"):
             txt = (root / rel).read_text(encoding="utf-8")
             for bad in forbidden:

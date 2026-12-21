@@ -12,7 +12,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-NEW = "/home/hatch/workspace/tgto-link/mp-ttd-toolbox.py"
+NEW = "~/workspace/tgto-link/mp-ttd-toolbox.py"
 OLD = "/tmp/toolbox-nas-1011.py"
 
 

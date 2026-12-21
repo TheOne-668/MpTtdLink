@@ -44,7 +44,7 @@ class FirstSelect2553Test(unittest.TestCase):
         import inspect
         src = inspect.getsource(P._auto_gapfill_notify_text)
         self.assertNotIn("主动转存", src)
-        self.assertIn("TTD·115转存（主动订阅", src)
+        self.assertIn("TTD·115转存（TTD搜索", src)
 
 if __name__ == "__main__":
     unittest.main()

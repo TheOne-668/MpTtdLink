@@ -19,11 +19,11 @@
 
 set -euo pipefail
 
-UGR="$HOME/.workbuddy/skills/ugreen-nas/scripts/ugr.py"
+UGR="$HOME/.local/bin/nas-ssh-helper.py"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/src/assets"
 DIST="$ROOT/dist/assets"
-NAS_BASE="/volume2/docker/moviepilot/config/local-plugins/MpTtdLink/plugins.v3/mpttdlink"
+NAS_BASE="${MPTTDLINK_HOST_DIR:-<MP配置目录>/local-plugins/MpTtdLink/plugins.v3/mpttdlink}"
 CONTAINER="moviepilot-v3"
 
 MAIN="AppPage.vue_vue_type_style_index_0_lang-v236.js"
@@ -80,7 +80,7 @@ python3 "$UGR" "P=$NAS_BASE; TS=$TS; for D in dist frontend; do if [ -d \$P/\$D/
 echo "==> 6/8 分块上传"
 python3 - <<'PYEOF'
 import base64, subprocess, os, sys
-UGR = os.path.expanduser('~/.workbuddy/skills/ugreen-nas/scripts/ugr.py')
+UGR = os.path.expanduser('~/.local/bin/nas-ssh-helper.py')
 SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath('scripts/deploy.sh'))), 'src', 'assets')
 FILES = [
     'AppPage.vue_vue_type_style_index_0_lang-v236.js',

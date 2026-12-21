@@ -209,9 +209,28 @@ class ClaimLedger:
                           now: Optional[float] = None) -> bool:
         ts = now if now is not None else time.time()
         with self._db.transaction() as tx:
-            row = tx.fetchone("SELECT sid, state, points_reserved, expire_at FROM mpttd_v2_claims WHERE claim_id = :cid", {"cid": claim_id})
+            row = tx.fetchone("SELECT sid, state, points_reserved, expire_at, created_at FROM mpttd_v2_claims WHERE claim_id = :cid", {"cid": claim_id})
             if not row:
                 return False
+            # 2.6.34 阶段1：幂等——已推进过 SUBMITTED 的重复确认
+            # （直提确认 + 转存待定登记/发现路径重复触发）不覆盖
+            # 真实 submitted_at、不重复写事件；终态释放后不复活。
+            if row["state"] in ("SUBMITTED", "ORGANIZED", "VERIFY_WARN",
+                                "VERIFIED_IN_EMBY", "WASHING", "COMPLETED"):
+                # MP 长下载：重复确认只延长过期窗，不动 submitted_at。
+                if ttl_seconds is not None and row["state"] == "SUBMITTED":
+                    tx.execute(
+                        "UPDATE mpttd_v2_claims SET expire_at = :exp, "
+                        "heartbeat_at = :now, updated_at = :now "
+                        "WHERE claim_id = :cid",
+                        {"exp": ts + int(ttl_seconds), "now": ts,
+                         "cid": claim_id})
+                return True
+            if row["state"] not in ("CLAIMED", "FAILED_RETRYING"):
+                return False
+            # 时间单调：提交时刻不早于认领时刻（收养旧转存时
+            # 调用方应以真实提交时刻建 claim，见插件侧）。
+            ts = max(ts, float(row["created_at"] or ts))
             pts = int(points_actual) if points_actual is not None else int(row["points_reserved"] or 0)
             exp = (ts + int(ttl_seconds)) if ttl_seconds is not None else row["expire_at"]
             tx.execute(
@@ -232,9 +251,30 @@ class ClaimLedger:
         stage = storage_stage if storage_stage in VALID_STORAGE_STAGES else "CD2_115"
         ts = now if now is not None else time.time()
         with self._db.transaction() as tx:
-            row = tx.fetchone("SELECT sid, state FROM mpttd_v2_claims WHERE claim_id = :cid", {"cid": claim_id})
+            row = tx.fetchone(
+                "SELECT sid, state, storage_stage, submitted_at, created_at, organized_at "
+                "FROM mpttd_v2_claims WHERE claim_id = :cid", {"cid": claim_id})
             if not row:
                 return False
+            # 2.6.34 阶段1：幂等 + 时间单调。已整理/已验真的重复
+            # 整理事件只推进存储介质（LOCAL→CD2_115→SHARE_STRM），
+            # 不覆盖首次 organized_at；已释放终态不复活。
+            if row["state"] in ("ORGANIZED", "VERIFY_WARN",
+                                "VERIFIED_IN_EMBY", "WASHING", "COMPLETED"):
+                if row["storage_stage"] != stage:
+                    tx.execute(
+                        "UPDATE mpttd_v2_claims SET storage_stage = :stg, "
+                        "storage_updated_at = :now, updated_at = :now "
+                        "WHERE claim_id = :cid",
+                        {"stg": stage, "now": ts, "cid": claim_id})
+                    self._append_event(tx, claim_id, row["sid"], "storage_stage",
+                                       row["storage_stage"], stage, actor,
+                                       message, detail, now=ts)
+                return True
+            if row["state"] not in ("CLAIMED", "SUBMITTED", "FAILED_RETRYING"):
+                return False
+            ts = max(ts, float(row["submitted_at"] or 0),
+                     float(row["created_at"] or 0))
             tx.execute(
                 """
                 UPDATE mpttd_v2_claims
@@ -276,21 +316,62 @@ class ClaimLedger:
         to_state = "WASHING" if enter_washing else "VERIFIED_IN_EMBY"
         ts = now if now is not None else time.time()
         with self._db.transaction() as tx:
-            row = tx.fetchone("SELECT sid, state FROM mpttd_v2_claims WHERE claim_id = :cid", {"cid": claim_id})
+            row = tx.fetchone(
+                "SELECT sid, state, storage_stage, submitted_at, organized_at, "
+                "created_at, verified_media_json "
+                "FROM mpttd_v2_claims WHERE claim_id = :cid", {"cid": claim_id})
             if not row:
                 return False
+            # 2.6.34 阶段1：幂等（Emby 重扫重复 ItemAdded 只推进
+            # 存储介质）；已释放终态不复活。
+            # 2.6.37 红线3：verified_at 只记真实验真时刻，不再
+            # max() 钳制借 organized_at/submitted_at 抹平时间轴
+            # （洗版原建档早于新整理属「已刷新（原建档）」正常
+            # 展示）；事件流/heartbeat/updated 用单调时间另行
+            # 钳制，保证事件序不倒挂。
+            if row["state"] in ("VERIFIED_IN_EMBY", "WASHING", "COMPLETED"):
+                if row["storage_stage"] != stage:
+                    tx.execute(
+                        "UPDATE mpttd_v2_claims SET storage_stage = :stg, "
+                        "storage_updated_at = :now, updated_at = :now "
+                        "WHERE claim_id = :cid",
+                        {"stg": stage, "now": ts, "cid": claim_id})
+                    self._append_event(tx, claim_id, row["sid"], "storage_stage",
+                                       row["storage_stage"], stage, actor,
+                                       message, {"storage_stage": stage}, now=ts)
+                return True
+            if row["state"] not in ACTIVE_STATES:
+                return False
+            verified_ts = ts
+            mono_ts = max(ts, float(row["organized_at"] or 0),
+                          float(row["submitted_at"] or 0),
+                          float(row["created_at"] or 0))
+            # verified_media 原样保留（含 emby_date_created 等
+            # 原建档时间，供前端标「已刷新（原建档）」），不被
+            # 单调钳制覆盖；旧行已带原建档而本次未带时 carry
+            # over，不抹平。
+            vmedia = dict(verified_media or {})
+            old_vmedia = _loads(row["verified_media_json"], {})
+            if isinstance(old_vmedia, dict):
+                for _k in ("emby_date_created", "date_created",
+                           "DateCreated"):
+                    if _k in old_vmedia and _k not in vmedia:
+                        vmedia[_k] = old_vmedia[_k]
             tx.execute(
                 """
                 UPDATE mpttd_v2_claims
                 SET state = :st, active_lock_key = NULL, storage_stage = :stg,
-                    storage_updated_at = :now, verified_at = :now,
-                    verified_media_json = :vjson, heartbeat_at = :now, updated_at = :now
+                    storage_updated_at = :mono, verified_at = :vts,
+                    verified_media_json = :vjson, heartbeat_at = :mono, updated_at = :mono
                 WHERE claim_id = :cid
                 """,
-                {"st": to_state, "stg": stage, "now": ts, "vjson": _dumps(verified_media or {}), "cid": claim_id},
+                {"st": to_state, "stg": stage, "mono": mono_ts,
+                 "vts": verified_ts, "vjson": _dumps(vmedia),
+                 "cid": claim_id},
             )
             self._append_event(tx, claim_id, row["sid"], "verify", row["state"], to_state, actor, message,
-                               {"storage_stage": stage, "media": verified_media or {}}, now=ts)
+                               {"storage_stage": stage, "media": vmedia,
+                                "verified_at": verified_ts}, now=mono_ts)
             return True
 
     def advance_storage_stage(self, claim_id: str, new_stage: str, *, path: str = "",
@@ -332,6 +413,9 @@ class ClaimLedger:
             row = tx.fetchone("SELECT sid, state FROM mpttd_v2_claims WHERE claim_id = :cid", {"cid": claim_id})
             if not row:
                 return False
+            # 2.6.34：已终态（验真/已释放）重复释放不改写状态。
+            if row["state"] in TERMINAL_STATES:
+                return True
             tx.execute(
                 """
                 UPDATE mpttd_v2_claims
@@ -386,6 +470,22 @@ class ClaimLedger:
             row = tx.fetchone("SELECT * FROM mpttd_v2_claims WHERE active_lock_key = :ck", {"ck": claim_key})
         return self._hydrate(row) if row else None
 
+    def get_latest_by_key(self, claim_key: str) -> Optional[Dict[str, Any]]:
+        """按 claim_key 取最近一条（不限活跃）：验真后分享 STRM
+        介质演进、重复事件幂等判定用（active_lock 已释放）。"""
+        with self._db.transaction() as tx:
+            row = tx.fetchone(
+                "SELECT * FROM mpttd_v2_claims WHERE claim_key = :ck "
+                "ORDER BY created_at DESC LIMIT 1", {"ck": claim_key})
+        return self._hydrate(row) if row else None
+
+    def list_active(self, sid: Optional[int] = None,
+                    limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        rows = self.list_active_claims(sid=sid)
+        if limit is not None:
+            rows = rows[:max(0, int(limit))]
+        return rows
+
     def list_active_claims(self, sid: Optional[int] = None) -> List[Dict[str, Any]]:
         with self._db.transaction() as tx:
             if sid is not None:
@@ -395,6 +495,56 @@ class ClaimLedger:
                 )
             else:
                 rows = tx.fetchall("SELECT * FROM mpttd_v2_claims WHERE active_lock_key IS NOT NULL ORDER BY created_at DESC")
+        return [self._hydrate(r) for r in rows]
+
+    def list_recent_claims(self, since_ts: float, *, limit: int = 500,
+                           offset: int = 0, engine: str = "",
+                           channel: str = "") -> Tuple[List[Dict[str, Any]], int]:
+        """2.6.35 阶段2：90 天历史索引分页（created_at 索引）。
+
+        返回 (rows, total)；rows 按 created_at DESC。engine/channel
+        非空时精确过滤。来源锁定与「查看全部」分页共用此入口。
+        """
+        where = ["created_at >= :since"]
+        params: Dict[str, Any] = {"since": float(since_ts)}
+        if engine:
+            where.append("engine = :engine")
+            params["engine"] = str(engine)
+        if channel:
+            where.append("channel = :channel")
+            params["channel"] = str(channel)
+        cond = " AND ".join(where)
+        lim = max(1, min(5000, int(limit or 500)))
+        off = max(0, int(offset or 0))
+        with self._db.transaction() as tx:
+            crow = tx.fetchone(
+                f"SELECT COUNT(*) AS n FROM mpttd_v2_claims WHERE {cond}",
+                params)
+            total = int((crow or {}).get("n") or 0)
+            qparams = dict(params)
+            qparams.update({"lim": lim, "off": off})
+            rows = tx.fetchall(
+                f"SELECT * FROM mpttd_v2_claims WHERE {cond} "
+                "ORDER BY created_at DESC LIMIT :lim OFFSET :off",
+                qparams)
+        return [self._hydrate(r) for r in rows], total
+
+    def list_claims_for_tmdb(self, tmdb_id: int, *, season: int = -1,
+                             since_ts: float = 0) -> List[Dict[str, Any]]:
+        """按 tmdb（可选季）取认领行，来源锁定/回写防线用。"""
+        where = ["tmdb_id = :tid"]
+        params: Dict[str, Any] = {"tid": int(tmdb_id)}
+        if season is not None and int(season) >= 0:
+            where.append("season = :season")
+            params["season"] = int(season)
+        if since_ts:
+            where.append("created_at >= :since")
+            params["since"] = float(since_ts)
+        cond = " AND ".join(where)
+        with self._db.transaction() as tx:
+            rows = tx.fetchall(
+                f"SELECT * FROM mpttd_v2_claims WHERE {cond} "
+                "ORDER BY created_at DESC LIMIT 500", params)
         return [self._hydrate(r) for r in rows]
 
     def get_claim_timeline(self, claim_id: str) -> List[Dict[str, Any]]:

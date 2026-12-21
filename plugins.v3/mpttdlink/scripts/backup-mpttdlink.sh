@@ -1,11 +1,11 @@
 #!/bin/bash
 # MpTtdLink 自动备份：代码 + 配置 + plugindata 关键数据
-# 输出: /volume2/docker/源码库/mpttdlink-backups/auto/mpttdlink-YYYYMMDD-HHMMSS.tar.gz
+# 输出: <备份目录>/auto/mpttdlink-YYYYMMDD-HHMMSS.tar.gz
 # 保留最近 14 份。只备份，不删任何源数据。
 set -u
-SRC=/volume2/docker/源码库/mpttdlink
-INSTALLED=/volume2/docker/moviepilot/config/local-plugins/MpTtdLink/plugins.v3/mpttdlink
-OUTDIR=/volume2/docker/源码库/mpttdlink-backups/auto
+SRC="${MPTTDLINK_SRC:-<源码目录>}"
+INSTALLED="${MPTTDLINK_HOST_DIR:-<MP配置目录>/local-plugins/MpTtdLink/plugins.v3/mpttdlink}"
+OUTDIR="${MPTTDLINK_BACKUP_DIR:-<备份目录>/auto}"
 KEEP=14
 TS=$(date +%Y%m%d-%H%M%S)
 STAGE=$(mktemp -d /tmp/mpttd-backup.XXXXXX)
@@ -45,9 +45,9 @@ docker exec moviepilot-postgresql-1 psql -U moviepilot -d moviepilot -q \
 
 cat > "$STAGE/RESTORE.md" <<'EOF'
 # MpTtdLink 恢复步骤（误删插件后）
-1. 代码：把 code/ 内容放回源码库 /volume2/docker/源码库/mpttdlink/，
+1. 代码：把 code/ 内容放回源码库 <源码目录>/，
    再按常规部署同步宿主安装副本与容器副本
-   （宿主 /volume2/docker/moviepilot/config/local-plugins/MpTtdLink/plugins.v3/mpttdlink/，
+   （宿主 <MP配置目录>/local-plugins/MpTtdLink/plugins.v3/mpttdlink/，
     容器 /app/app/plugins/mpttdlink/，dist 同步插件根 dist/ 五处），清 __pycache__ 重启 MP。
 2. 数据（plugindata）：先删残留再导入（在 NAS 上执行）：
    docker exec -i moviepilot-postgresql-1 psql -U moviepilot -d moviepilot \

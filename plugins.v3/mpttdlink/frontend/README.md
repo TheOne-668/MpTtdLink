@@ -44,7 +44,7 @@ frontend/
 
 ### 同步范围（骨架 → NAS）
 
-本次骨架搭建同步到 NAS `/volume2/docker/源码库/mpttdlink/frontend/` 的只有骨架文件：`package.json`、`package-lock.json`、`vite.config.js`、`index.html`、`jsconfig.json`、`.gitignore`、`README.md`、`src/main.js`、`src/Page.vue`、`src/*/.gitkeep`。**不同步** `node_modules/`、`dist/`（`.gitignore` 已排除）；**不同步**反推专人的组件文件（`AppPage.vue`、`Config.vue`、`components/*.vue`、`api/client.js`、`utils/helpers.js`、`styles/theme.css`），由其作者完成时另行同步，避免同步到一半的版本。
+本次骨架搭建同步到 NAS `<源码目录>/frontend/` 的只有骨架文件：`package.json`、`package-lock.json`、`vite.config.js`、`index.html`、`jsconfig.json`、`.gitignore`、`README.md`、`src/main.js`、`src/Page.vue`、`src/*/.gitkeep`。**不同步** `node_modules/`、`dist/`（`.gitignore` 已排除）；**不同步**反推专人的组件文件（`AppPage.vue`、`Config.vue`、`components/*.vue`、`api/client.js`、`utils/helpers.js`、`styles/theme.css`），由其作者完成时另行同步，避免同步到一半的版本。
 
 ## 联邦配置（vite.config.js）
 
@@ -80,7 +80,7 @@ npm run build        # 产物输出到 dist/assets/（remoteEntry.js + expose + 
 部署四处（沿用现有流程，见源码库 `scripts/deploy.sh`，本次骨架搭建不部署、不重启 MP）：
 
 1. 源码库 `dist/assets/`
-2. 宿主插件根 `dist/assets/`（`/volume2/docker/moviepilot/config/local-plugins/MpTtdLink/plugins.v3/mpttdlink/dist/assets/`）
+2. 宿主插件根 `dist/assets/`（`<MP配置目录>/local-plugins/MpTtdLink/plugins.v3/mpttdlink/dist/assets/`）
 3. 宿主 `frontend/assets/`
 4. 容器内 `dist/assets/`（`/app/app/plugins/mpttdlink/dist/assets/`，须 `docker cp`）
 

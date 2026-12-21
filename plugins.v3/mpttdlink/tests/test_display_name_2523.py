@@ -21,7 +21,11 @@ class DisplayName2523Test(unittest.TestCase):
 
     def test_sidebar_and_console_title(self):
         self.assertIn('"title": "MP-TTD联动"', self.src)
-        self.assertIn('"text": "MP-TTD联动控制台"', self.src)
+        # 2.6.36 阶段3：控制台标题在 Vue AppPage（旧 JSON 页已删）
+        with open(os.path.join(os.path.dirname(PLUGIN_PATH),
+                               "frontend/src/AppPage.vue"),
+                  encoding="utf-8") as fh:
+            self.assertIn("MP-TTD联动控制台", fh.read())
         self.assertNotIn('"TTD 联动"', self.src)
 
     def test_package_metadata(self):

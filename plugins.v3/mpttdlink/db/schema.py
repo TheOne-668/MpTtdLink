@@ -62,6 +62,9 @@ DDL_STATEMENTS: List[str] = [
     "CREATE INDEX IF NOT EXISTS idx_mpttd_v2_claims_storage ON mpttd_v2_claims (storage_stage)",
     "CREATE INDEX IF NOT EXISTS idx_mpttd_v2_claims_fp ON mpttd_v2_claims (claim_key, resource_fingerprint)",
     "CREATE INDEX IF NOT EXISTS idx_mpttd_v2_claims_expire ON mpttd_v2_claims (expire_at)",
+    # 2.6.35 阶段2：90 天历史分页/来源锁定索引（零新表，仅加索引）
+    "CREATE INDEX IF NOT EXISTS idx_mpttd_v2_claims_created ON mpttd_v2_claims (created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_mpttd_v2_claims_tmdb ON mpttd_v2_claims (tmdb_id, season, episode)",
     # 2. 全链路事件时间轴表（供详情页与卡片悬浮渲染完整前世今生与耗时）
     """
     CREATE TABLE IF NOT EXISTS mpttd_v2_claim_events (

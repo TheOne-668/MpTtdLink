@@ -6,7 +6,7 @@ obj._notify_enabled=True; obj._notify_switches={}
 sent={}
 obj.post_message=lambda **kw: sent.update(kw)
 plot=m.MpTtdLink._integrated_plot_line("剧情<测试>&内容")
-assert obj._notify("🎬《测试》(2026)\n新入库电影", "📡 来源：TTD·115网盘整理（主动订阅）\n"+plot)
+assert obj._notify("🎬《测试》(2026)\n新入库电影", "📡 来源：TTD·115网盘整理（TTD搜索）\n"+plot)
 assert sent.get("parse_mode")=="HTML", sent
 assert "<blockquote expandable>📝 剧情：剧情&lt;测试&gt;&amp;内容</blockquote>" in sent["text"], sent["text"]
 assert "**>" not in sent["text"]

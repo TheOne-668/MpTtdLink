@@ -15,7 +15,7 @@ assert L(info, {"cand_source": "hdhive"}, {"source_path": "02-监控转存-频�
 # 快照回溯 org_source_path 同样判监控
 assert L(info, {"cand_source": "hdhive", "org_source_path": "02-监控转存-频道- TTD/x"}, {}, {}, 439) == "TTD·115网盘整理（频道监控 · Re0）"
 # 斗破实证：主动订阅落链接转存仍标主动订阅
-assert L(info, {"cand_source": "hdhive"}, {"source_path": "01-链接转存-机器人🤖-TTD/x"}, {}, 440) == "TTD·115网盘整理（主动订阅 · Re0）"
+assert L(info, {"cand_source": "hdhive"}, {"source_path": "01-链接转存-机器人🤖-TTD/x"}, {}, 440) == "TTD·115网盘整理（TTD搜索 · Re0）"
 # 无候选手动链接
 assert L(info, {}, {"source_path": "01-链接转存-机器人🤖-TTD/x"}, {}, None) == "TTD·115网盘整理（手动链接）"
 # 频道名优先

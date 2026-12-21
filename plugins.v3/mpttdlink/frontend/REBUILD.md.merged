@@ -80,7 +80,7 @@ dist/assets/__federation_expose_AppPage-BKTT4mxy.js   349.74 kB
 
 ## 3. 工程结构
 
-源码库：绿联 NAS `/volume2/docker/源码库/mpttdlink/frontend/`；本地副本 `~/workspace/mpttdlink-rebuild/frontend/`（构建用本地副本）。
+源码库：绿联 NAS `<源码目录>/frontend/`；本地副本 `~/workspace/mpttdlink-rebuild/frontend/`（构建用本地副本）。
 
 | 文件 | 行数 | 来源 |
 |---|---|---|
@@ -99,7 +99,7 @@ dist/assets/__federation_expose_AppPage-BKTT4mxy.js   349.74 kB
 | `src/MAP.md` | 226 | 还原对照图（分界行号、props/方法、推断点、未解决点） |
 | `index.html`、`jsconfig.json`、`.gitignore` | — | 骨架 |
 
-备份（只读，绝不动）：`/volume2/docker/源码库/mpttdlink/backup-2.3.54`。对照基准：主文件 `src/assets/AppPage.vue_vue_type_style_index_0_lang-v252.js`（6530 行、359000 B）、`dist/assets/AppPage-v252.css`（863 行、26293 B）、`dist/assets/remoteEntry.js`（3909 B）、`__federation_expose_AppPage-v252.js`（117 B stub）、`__federation_expose_Page-v252.js`（892 B）、`__federation_expose_Config-96iMKgL1.js`（23464 B）、`__federation_fn_import-JrT3xvdd.js`（13711 B）。
+备份（只读，绝不动）：`<源码目录>/backup-2.3.54`。对照基准：主文件 `src/assets/AppPage.vue_vue_type_style_index_0_lang-v252.js`（6530 行、359000 B）、`dist/assets/AppPage-v252.css`（863 行、26293 B）、`dist/assets/remoteEntry.js`（3909 B）、`__federation_expose_AppPage-v252.js`（117 B stub）、`__federation_expose_Page-v252.js`（892 B）、`__federation_expose_Config-96iMKgL1.js`（23464 B）、`__federation_fn_import-JrT3xvdd.js`（13711 B）。
 
 ## 4. 如何部署（第一阶段完成后才可执行，本次未部署）
 
@@ -168,7 +168,7 @@ dist/assets/__federation_expose_AppPage-BKTT4mxy.js   349.74 kB
 - **改动范围：** 仅 `src/components/RecordsCard.vue` 一个文件、仅样式块内 11 组选择器（差异清单见上表，逐规则已复核：`.fold-box` 补 `width:100%`；`.fold-summary` / `.rec-table-summary` 恢复 11px padding、14.5px、 `--mpt-gold`、tinted 背景、flex 布局与 transition；hover 背景恢复 `--mpt-w-0045`；`.rec-table-box` margin-top 恢复 14px + `width:100%`；`.rec-table` 恢复 `font-size:13px`；`.rec-table.v-table` 选择器与 `transparent`（去 `!important`）恢复；表头恢复 `color:var(--mpt-text-3)` + `background:var(--mpt-w-0018)`；行 hover 恢复 `--mpt-w-0025`；`td/th` 省略截断恢复）。未碰该文件其他行，未碰其他文件，未做第二阶段优化。
 - **构建：** 本地 `npm run build` 通过，4.08s（见 §2 修复后产物清单）。JS 主 chunk md5 与修复前完全相同，证明改动只影响 CSS。
 - **复验（CSS 规则级 diff，2026-12-10）：** 备份 `AppPage-v252.css`（本地副本 md5 `bd091f0c…`，与 NAS 一致）vs 重建 `__federation_expose_AppPage-Bcq-BjEq.css`，规则级解析比对（去注释、去 `[data-v-*]` 后缀、声明排序后比对；逗号选择器组拆分计数：备份 173 条、重建 177 条）。**RecordsCard 相关规则 diff 归零**（备份侧 0 条、重建侧 0 条）；**无新增 diff**——仅剩修复前已知的两处：① `.poster-badge-br` 重建多一个 `color: rgba(248,250,252,0.92)`（§6.3，内联样式优先、无视觉影响）；② `.flow-desk/.flow-mob`（顶层 + `@media (max-width:960px)`，备份里在 JS 内联 `<style>` 中、§6.1 第 4 条）。重建 177 条较修复前 175 条 +2，全部来自 B-1 修复本身（`.rec-table td, th` 与 `.rec-table.v-table` 选择器恢复）。
-- **NAS 同步：** 修复后的 `RecordsCard.vue` 已同步到 NAS `/volume2/docker/源码库/mpttdlink/frontend/src/components/RecordsCard.vue`（base64 stdin 传），核对一致：本地与 NAS md5 均为 `79c6317c663135a5cf21d6fbe6054e06`，行数均为 747。未动 backup-2.3.54、未动线上、未重启、未调写接口。
+- **NAS 同步：** 修复后的 `RecordsCard.vue` 已同步到 NAS `<源码目录>/frontend/src/components/RecordsCard.vue`（base64 stdin 传），核对一致：本地与 NAS md5 均为 `79c6317c663135a5cf21d6fbe6054e06`，行数均为 747。未动 backup-2.3.54、未动线上、未重启、未调写接口。
 
 ### 5.3 待核对项
 
@@ -227,7 +227,7 @@ dist/assets/__federation_expose_AppPage-BKTT4mxy.js   349.74 kB
 ## 7. 验收方法与证据
 
 - 构建：本地副本 `npm run build` 两次，产物 md5/文件名完全一致；node_modules 已装，`npm install` 跳过。
-- 备份文件：经 `~/workspace/tools/ugreen-ssh.sh` + base64 只读复制到本地 `/tmp/v252/`（未改备份任何文件；md5 复核：主文件 `f88929f4…`、CSS `bd091f0c…`、remoteEntry `d268ceb0…`、Page `84665875…`，与 NAS 清单一致）。
+- 备份文件：经 `~/workspace/tools/nas-ssh.sh` + base64 只读复制到本地 `/tmp/v252/`（未改备份任何文件；md5 复核：主文件 `f88929f4…`、CSS `bd091f0c…`、remoteEntry `d268ceb0…`、Page `84665875…`，与 NAS 清单一致）。
 - 本地与 NAS 源码一致性抽查：`AppPage.vue` `e26424dc…`、`GapfillCard.vue` `296de087…`、`MAP.md` `dc27daac…`、`theme.css` `0f4efcc0…`、`vite.config.js` `dee33370…`、`package.json` `576550de…`，本地与 NAS 全部一致。
 - CSS 比对：规则级解析（去注释、去 `[data-v-*]` 后缀、按选择器 + 声明比对），非行级文本比对（未压缩产物换行格式不同，行级比对会误报）。B-1 修复后复验：备份 173 条、重建 177 条（逗号选择器组拆分计数），RecordsCard 相关 diff 归零，仅剩 `.poster-badge-br` 与 `.flow-desk/.flow-mob` 两处已知差异（见 §5.2 修复记录）。
 - B-1 修复（2026-12-10）：只改 `RecordsCard.vue` 样式块（729→747 行），本地构建通过（4.08s），修复后文件已同步到 NAS（本地与 NAS md5 均为 `79c6317c…`，747 行）。
@@ -265,7 +265,7 @@ dist/assets/__federation_expose_AppPage-BKTT4mxy.js   349.74 kB
 
 > 用户 2026-12-10 14:50 决定：按年份过滤，放进重建里一起做，不再给线上 2.3.54 打补丁。
 > 线上仍是 2.3.54、不部署、不重启；本次只改源码库工作副本
-> `/volume2/docker/源码库/mpttdlink/__init__.py`，版本号 `plugin_version` 仍为
+> `<源码目录>/__init__.py`，版本号 `plugin_version` 仍为
 > `2.3.54`（`__init__.py:588` 未动），随重建部署时再定新版本号。
 
 ### 9.1 背景：795:movie《悲惨世界》错片
@@ -295,7 +295,7 @@ dist/assets/__federation_expose_AppPage-BKTT4mxy.js   349.74 kB
 
 ### 9.2 改了什么、在哪
 
-文件：源码库 `/volume2/docker/源码库/mpttdlink/__init__.py`
+文件：源码库 `<源码目录>/__init__.py`
 （本地工作副本 `~/workspace/mpttdlink-rebuild/backend/__init__.py`，
 同步后 md5 `729c0fbadc6dd85feea3f819b8ceb652`；改前 `e3aea598…`）。
 只加代码、未改任何既有逻辑行（diff 仅新增行 + 3 处调用点传参 + 1 处 MP 循环内 `continue`）。

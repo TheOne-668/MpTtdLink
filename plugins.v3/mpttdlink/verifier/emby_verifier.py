@@ -11,7 +11,7 @@
    同时自动检测同一作品/单集是否同时存在 `.strm` 与实文件（`STRM_CONFLICT`）。
 2. `EmbyMediaVerifier`：三阶段严格解耦：
    - 转存/下载提交 (`SUBMITTED`) ≠ 整理成功 (`ORGANIZED`) ≠ Emby 真入库 (`VERIFIED_IN_EMBY`)；
-   - 整理完成超过 `warn_grace_minutes`（默认 15 分钟）Emby 仍查不到 → 转 `VERIFY_WARN`，绝不误回写；
+   - 整理完成超过 `warn_grace_minutes`（默认 60 分钟，2.6.44 统一口径：20 分钟=记录表待 Emby 验真展示窗、60 分钟=VERIFY_WARN 告警窗，废弃 15 分钟死口径）Emby 仍查不到 → 转 `VERIFY_WARN`，绝不误回写；
    - 洗版验真必须对比 `baseline`（路径、大小或画质标签至少一项真正变化），防止把旧文件误认成洗版成功。
 3. `reconcile_storage_stages`：零侵入 5 阶段流转巡检（只读核对 Emby 路径，推进
    `LOCAL → CD2_115 → SHARE_STRM / STRM_CONFLICT`，永不覆盖锁定的 `origin` 来源）。
@@ -355,7 +355,7 @@ class EmbyMediaVerifier:
         claim_ledger: ClaimLedger,
         classifier: Optional[StorageStageClassifier] = None,
         *,
-        warn_grace_minutes: int = 15,
+        warn_grace_minutes: int = 60,
     ) -> None:
         self._claims = claim_ledger
         self._classifier = classifier or StorageStageClassifier()

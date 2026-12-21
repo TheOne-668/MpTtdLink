@@ -24,7 +24,12 @@ assert dirs('电影/欧美电影/片名', '/elsewhere/xx') == []
 assert dirs('', '/a/b') == []
 
 # 静态: 可选配置缺省跳过 + 备注写清只有 CD2 挂载才需要
-assert text.count('只有 Emby 通过 CD2 挂载路径读 115 时才需要') >= 3
+# 2.6.36 阶段3：get_form 长说明精简，备注在后端保留 1 处；
+# Vue Config.vue 仍有 cd2_base/cd2_token 配置项。
+assert text.count('只有 Emby 通过 CD2 挂载路径读 115 时才需要') >= 1
+_cfg = (pathlib.Path(__file__).resolve().parent.parent
+        / 'frontend/src/Config.vue').read_text(encoding='utf-8')
+assert 'config.cd2_base' in _cfg and 'config.cd2_token' in _cfg
 assert '"cd2_base": ""' in text and '"cd2_token": ""' in text
 seg = text.split('def _cd2_refresh_targets')[1].split('def _emby_refresh_115_scan')[0]
 assert 'if not getattr(self, "_cd2_base", "") or not getattr(self, "_cd2_token", "")' in seg

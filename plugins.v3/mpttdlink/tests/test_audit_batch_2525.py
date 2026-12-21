@@ -64,11 +64,17 @@ class AuditBatch2525Test(unittest.TestCase):
         self.assertEqual(self.src.count("📄 文件：测试文件"), 0)
 
     def test_rules_wording_final(self):
-        for kw in ("免费/0 分直接转存（不看状态/已有/下载转存中，同链接也转）",
-                   "付费仅没资源+没下载+没转存中+最先到才解锁（P 不付费）",
-                   "未订阅不认，P/R/S 都认",
-                   "Re0 金色、主动订阅蓝色"):
-            self.assertIn(kw, self.src)
+        # 2.6.36 阶段3：旧 JSON get_page 规则卡已删，规则文案以
+        # Vue AppPage 联动规则为准（免费直转/付费四条件/P·S 不付费）。
+        import os
+        from _harness import ROOT
+        with open(os.path.join(ROOT, "frontend/src/AppPage.vue"),
+                  encoding="utf-8") as fh:
+            vue = fh.read()
+        for kw in ("免费直转（先过统一认领）",
+                   "付费须四条件全满（无已有/无下载/无转存/最先到达）",
+                   "待定(P)/暂停(S) 不付费"):
+            self.assertIn(kw, vue)
         self.assertNotIn("标黄色", self.src)
 
     def test_points_unknown_explicit(self):

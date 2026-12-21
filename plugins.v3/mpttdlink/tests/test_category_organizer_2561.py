@@ -56,7 +56,7 @@ cases = [
     (from_path("/media/04-华语电影/杯雪·一战成名 (2026)/x.mkv"), "04-华语电影"),
     (from_path("/media/07-国漫/凡人修仙传 (2020)/Season 1/x.mkv"), "07-国漫"),
     (from_path("/media-115-CD2/01-影视-115网盘/动漫/国产动漫/2026/凡人修仙传/Season 1/x.mkv"), "国产动漫"),
-    (from_path("/media-115-CD2/168-绿联云-NAS备份/1-影视剧/a.mkv"), ""),
+    (from_path("/media-115-CD2/168-云备份/1-影视剧/a.mkv"), ""),
     (from_path(""), ""),
     (from_path(None), ""),
 ]

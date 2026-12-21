@@ -1,6 +1,6 @@
 """Probe (read-only, runs ON the NAS): expected Emby episode counts per TV subscription.
 Reads the Emby apikey from MP PG into memory only; never prints it.
-Usage: ugreen-ssh.sh 'python3 -' < probe-emby.py
+Usage: nas-ssh.sh 'python3 -' < probe-emby.py
 """
 import json
 import subprocess
@@ -24,7 +24,7 @@ row = psql("SELECT value->0->'config'->>'host', value->0->'config'->>'apikey' "
 host, apikey = row[0], row[1]
 assert host and apikey, "no emby host/apikey"
 # host.docker.internal only resolves inside the MP container; from the NAS host use LAN IP.
-host = host.replace("host.docker.internal", "192.168.31.107")
+host = host.replace("host.docker.internal", "192.168.1.10")
 print(f"Emby host: {host} (apikey present, len={len(apikey)})")
 
 # 2. TV subscriptions

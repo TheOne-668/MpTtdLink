@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location(
-    "toolbox109", "/home/hatch/workspace/tgto-link/mp-ttd-toolbox.py")
+    "toolbox109", "~/workspace/tgto-link/mp-ttd-toolbox.py")
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 

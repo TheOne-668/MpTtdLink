@@ -238,7 +238,7 @@ class NotificationRenderer:
             "title": _fmt_media_title("⚠️", payload.get("title", ""), payload.get("year", ""), "Emby 验真告警"),
             "text": self._build_body({
                 **payload,
-                "message": str(payload.get("message") or "已整理超过 15 分钟但 Emby 仍未扫到该版本，系统每小时自动重刷自愈，也可立即手动触发。"),
+                "message": str(payload.get("message") or "已整理超过 60 分钟但 Emby 仍未扫到该版本，系统每小时自动重刷自愈，也可立即手动触发。"),
             }),
             "image": str(payload.get("poster") or ""),
             "buttons": [[

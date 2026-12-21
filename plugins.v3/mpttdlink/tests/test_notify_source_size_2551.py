@@ -7,15 +7,15 @@ class T(unittest.TestCase):
     def test_subscription_evidence_origin(self):
         label = P._integrated_source_label({"path_kind":"mp_local"},{},{},
             {"note_source":"","has_subscription":True,"subscription_id":815,"site":"馒头"}, None)
-        self.assertEqual(label, "MP·站点下载（主动订阅 · 馒头）")
+        self.assertEqual(label, "MP·站点下载（MP-PT · 馒头）")
     def test_manual_still_manual(self):
         label = P._integrated_source_label({"path_kind":"mp_local"},{},{},
             {"note_source":"Manual","site":"馒头"}, None)
-        self.assertEqual(label, "MP·站点下载（手动下载 · 馒头）")
+        self.assertEqual(label, "MP·站点下载（MP-PT 主动搜索 · 馒头）")
     def test_unknown_still_unknown(self):
         label = P._integrated_source_label({"path_kind":"mp_local"},{},{},
             {"note_source":"","site":"馒头"}, None)
-        self.assertEqual(label, "MP·站点下载（未知 · 馒头）")
+        self.assertEqual(label, "MP·站点下载（MP-PT · 馒头）")
     def test_size_media_path_remap(self):
         import os, tempfile
         # 映射候选不存在时不编造

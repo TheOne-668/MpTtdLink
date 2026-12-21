@@ -9,10 +9,13 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import sqlite3
 import threading
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 
 def is_integrity_error(exc: BaseException) -> bool:
@@ -94,7 +97,10 @@ class DatabaseAdapter:
                     eng = getattr(mod, attr, None)
                     if eng is not None and hasattr(eng, "begin"):
                         return cls(engine=eng)
-            except Exception:
+            except Exception as err:
+                logger.debug(
+                    "MpTtdLink DB 复用 MP Engine 探测失败 %s: %s",
+                    mod_name, err)
                 continue
         return cls(sqlite_path=fallback_sqlite_path or ":memory:")
 
@@ -123,6 +129,6 @@ class DatabaseAdapter:
         if self._sqlite_conn is not None:
             try:
                 self._sqlite_conn.close()
-            except Exception:
-                pass
+            except Exception as err:
+                logger.debug("MpTtdLink DB SQLite 关闭失败: %s", err)
             self._sqlite_conn = None
