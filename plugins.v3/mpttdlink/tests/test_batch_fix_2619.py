@@ -133,12 +133,12 @@ class ShareDisplayMergeTest(unittest.TestCase):
         self.assertEqual(r["organize_method"], "115/分享整理")
         self.assertEqual(r["storage_stage"], "SHARE_STRM")
 
-    def test_share_no_origin_unknown_not_fabricated(self):
+    def test_share_no_origin_stock_not_fabricated(self):
         p = M.MpTtdLink.__new__(M.MpTtdLink)
         p._integrated_ctx_fallback = lambda *a: {}
         transfers = [self._share(origin_source="", origin_at_raw="")]
         p._fix_record_labels(transfers, [], [])
-        self.assertEqual(transfers[0]["source"], "未知来源")
+        self.assertEqual(transfers[0]["source"], "115存量")  # 2.6.28 终极规格#13
         self.assertEqual(transfers[0]["organize_method"], "115/分享整理")
 
     def test_three_stage_merge_one_row(self):
@@ -165,6 +165,8 @@ class ShareDisplayMergeTest(unittest.TestCase):
         self.assertTrue(share["stage_hidden_default"])
         self.assertTrue(cloud["stage_hidden_default"])
         self.assertEqual(pt["final_status"], "最新入库")
+        # 最初行悬停时间线须带最终阶段整理时间，已入库不再待整理
+        self.assertEqual(pt["organize_at"], "2026-12-21 03:40:00")
         self.assertEqual(share["source"], "MP-PT/观众")
         self.assertEqual(share["submit_at"], "2026-12-20 09:00:00")
         stages = [c["stage"] for c in share["stage_chain"]]
@@ -217,12 +219,18 @@ class ShareDisplayMergeTest(unittest.TestCase):
                   encoding="utf-8") as fh:
             rc = fh.read()
         self.assertIn("stage_hidden_default", rc)
-        self.assertIn("查看全部/筛选显示全部阶段", rc)
+        self.assertIn("originLabel(r)", rc)  # 2.6.28 收口 纯最初来源
         self.assertIn("final_status", rc)
         with open(os.path.join(ROOT, "frontend/src/components/ShowDetail.vue"),
                   encoding="utf-8") as fh:
             sd = fh.read()
-        self.assertIn("详情页显示全部阶段", sd)
+        self.assertIn("详情页：全部阶段展开", sd)
+        # 已入库悬停不再显示待整理/旧版登记（《现在就出发》实证）
+        with open(os.path.join(ROOT, "frontend/src/utils/helpers.js"),
+                  encoding="utf-8") as fh:
+            hj = fh.read()
+        self.assertIn("doneInLibrary", hj)
+        self.assertIn("final_status || r.status", hj)
 
 
 if __name__ == "__main__":

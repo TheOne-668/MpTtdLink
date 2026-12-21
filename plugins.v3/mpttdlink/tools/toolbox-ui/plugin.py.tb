@@ -9,7 +9,7 @@ MP <-> TgtoDrive 联动工具箱插件（兜底 / 批量侧）
 
 运行环境：插件以独立子进程运行在 TgtoDrive 容器内（host 网络），
 因此默认用 http://127.0.0.1:12366 访问 TTD、http://127.0.0.1:3001 访问 MP。
-注意：绿联 NAS 上从容器/宿主机访问 <NAS_IP>（LAN IP）会超时，
+注意：绿联 NAS 上从容器/宿主机访问 192.168.31.107（LAN IP）会超时，
 不要把地址改成 LAN IP 或 Tailscale IP；MP 容器内则用 host.docker.internal。
 
 「检查到期订阅」（action=run_due，2026-12-05 新增）：

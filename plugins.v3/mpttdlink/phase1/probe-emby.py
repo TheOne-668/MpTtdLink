@@ -24,7 +24,7 @@ row = psql("SELECT value->0->'config'->>'host', value->0->'config'->>'apikey' "
 host, apikey = row[0], row[1]
 assert host and apikey, "no emby host/apikey"
 # host.docker.internal only resolves inside the MP container; from the NAS host use LAN IP.
-host = host.replace("host.docker.internal", "<NAS_IP>")
+host = host.replace("host.docker.internal", "192.168.31.107")
 print(f"Emby host: {host} (apikey present, len={len(apikey)})")
 
 # 2. TV subscriptions

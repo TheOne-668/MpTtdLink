@@ -261,7 +261,7 @@ class Phase2CVerifierNotifyAndConfigTest(unittest.TestCase):
     def test_whitelist_sync_advanced_scene_adapts_raw_regex_and_keeps_manual(self):
         p = new_plugin(self.mod)
         posted = []
-        raw = "^(?=.*保留剧)(?=.*2024).*$|^(?=.*手动片)(?=.*1996).*$|^(?=.*已退订)(?=.*2020).*$"
+        raw = "^(?=.*保留剧)(?=.*2024).*$|^(?=.*历史残留)(?=.*1996).*$|^(?=.*已退订)(?=.*2020).*$|^手动关键词.*$"
         p._load_data = lambda key, default=None: {"ENV_FILTER_115": [["保留剧", "2024"], ["已退订", "2020"]]}
         p._save_data_safe = lambda key, value: True
 
@@ -278,9 +278,10 @@ class Phase2CVerifierNotifyAndConfigTest(unittest.TestCase):
             ("tv", "111"): {"tmdb_id": "111", "media_type": "tv", "title": "保留剧", "year": "2024"},
             ("movie", "222"): {"tmdb_id": "222", "media_type": "movie", "title": "新增片", "year": "2026"},
         })
-        self.assertEqual((result["added"], result["removed"]), (1, 1))
+        self.assertEqual((result["added"], result["removed"]), (1, 2))
         self.assertEqual(posted[0]["parse_mode"], "advanced")
-        self.assertIn("手动片", posted[0]["advanced_raw_regex"])
+        self.assertNotIn("历史残留", posted[0]["advanced_raw_regex"])
+        self.assertIn("手动关键词", posted[0]["advanced_raw_regex"])
         self.assertIn("新增片", posted[0]["advanced_raw_regex"])
         self.assertNotIn("已退订", posted[0]["advanced_raw_regex"])
         # 过滤理由只写可判定证据

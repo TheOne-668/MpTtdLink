@@ -48,18 +48,32 @@ function countEps(epsStr) {
   }
   return total;
 }
-function shortEps(epsVal, maxLen = 16) {
-  const s = String(epsVal ?? "—").trim();
-  if (s.length <= maxLen) return s;
-  const parts = s.split("、").map((p) => p.trim()).filter(Boolean);
-  if (parts.length > 2) {
-    const first = parts[0];
-    if (first.length <= maxLen - 4) {
-      const n = countEps(s);
-      return n > 0 ? `${first} 等共 ${n} 集` : `${first} 等`;
-    }
+// 2.6.26 集数区间压缩（终稿）：连续集自动合并区间，分段逗号分隔，
+// 如 S01 E107-E113 / S01 E01-E10, E12；共X集由调用方放具体集数前面。
+function compressEps(epsVal) {
+  const s = String(epsVal ?? "").trim();
+  if (!s || s === "—" || s === "电影" || s === "整季") return s;
+  const bySeason = {};
+  if (!parseEpsIntoMap(s, bySeason) || !Object.keys(bySeason).length) return s;
+  const out = [];
+  for (const season of Object.keys(bySeason).map(Number).sort((a, b) => a - b)) {
+    const nums = [...new Set(bySeason[season])].sort((a, b) => a - b);
+    if (!nums.length) continue;
+    const segs = mergeRanges(nums).map(([a, b]) =>
+      a === b ? `E${String(a).padStart(2, "0")}` : `E${String(a).padStart(2, "0")}-E${String(b).padStart(2, "0")}`);
+    out.push(`S${String(season).padStart(2, "0")} ${segs.join(", ")}`);
   }
-  return s.slice(0, maxLen - 1).replace(/[、, ]+$/, "") + "…";
+  return out.length ? out.join("; ") : s;
+}
+function shortEps(epsVal, maxLen = 16) {
+  const s = compressEps(epsVal) || "—";
+  if (s.length <= maxLen) return s;
+  const parts = s.split(/[,;、]/).map((p) => p.trim()).filter(Boolean);
+  if (parts.length > 1 && parts[0].length <= maxLen - 4) {
+    // 2.6.25（哥哥定）：共X集放具体集数前面单独标亮，这里只留具体集数（暗色显示）。
+    return `${parts[0]} 等…`;
+  }
+  return s.slice(0, maxLen - 1).replace(/[、,; ]+$/, "") + "…";
 }
 function shortReason(msg) {
   let text = String(msg ?? "").trim();
@@ -105,8 +119,10 @@ function fmtEpisodeList(epsBySeason) {
     const nums = [...new Set(epsBySeason[s])].sort((a, b) => a - b);
     if (!nums.length) continue;
     const ranges = mergeRanges(nums);
-    const segs = ranges.map(([a, b]) => a === b ? `E${a}` : `E${a}-E${b}`);
-    out.push(`S${String(s).padStart(2, "0")} ${segs.join("、")}`);
+    const segs = ranges.map(([a, b]) => a === b
+      ? `E${String(a).padStart(2, "0")}`
+      : `E${String(a).padStart(2, "0")}-E${String(b).padStart(2, "0")}`);
+    out.push(`S${String(s).padStart(2, "0")} ${segs.join(", ")}`);
   }
   return out.join("；");
 }
@@ -172,7 +188,23 @@ function isOrgPackMergeable(it) {
   return ["已入库", "最新入库", "已洗版", "洗版入库", "已整理"].includes(st);
 }
 function groupPackRecords(items) {
-  const clean = (items || []).filter((it) => it && typeof it === "object");
+  // 2.6.28 收官⑦：归一化 source_cat/sub 后再分组，防同源异写双胞胎；
+  // 同 (channel,id) 严格去重只留第一条。
+  const _seenIds = new Set();
+  const clean = (items || []).filter((it) => it && typeof it === "object")
+    .filter((it) => {
+      if (it.id == null || it.id === "") return true;
+      const k = `${it.channel || ""}|${it.id}`;
+      if (_seenIds.has(k)) return false;
+      _seenIds.add(k);
+      return true;
+    })
+    .map((it) => ({
+      ...it,
+      source_cat: String(it.source_cat || "").trim() === "频道监控"
+        ? "115频道监控" : String(it.source_cat || "").trim(),
+      source_sub: String(it.source_sub || "").trim(),
+    }));
   // Pass 1（第 2 项）：把「转存待整理 / 已转存」与同剧后续整理结果联动
   const orgByTitle = new Map();
   for (const it of clean) {
@@ -214,7 +246,9 @@ function groupPackRecords(items) {
         // 同渠道已有后续整理卡片，吸收该「转存待整理」并把转存时间透传给整理包
         const tk = `${t}||${String(it.source || "")}`;
         const prev = absorbedTransferAtByKey.get(tk);
-        const rawT = String(it.transfer_at || it.at_raw || it.at || "");
+        // 2.6.28 收口：转存时间只取真实 transfer_at，
+        // 不把整理/记录行 at_raw 填成 transfer_at 冒充转存时刻。
+        const rawT = String(it.transfer_at || "");
         if (!prev || (tTs !== null && prev.ts !== null && tTs < prev.ts)) {
           absorbedTransferAtByKey.set(tk, { raw: rawT, ts: tTs });
         }
@@ -287,7 +321,9 @@ function groupPackRecords(items) {
   for (const it of afterCorrelate) {
     const ts = parseRecTime(it.at_raw ?? it.at);
     if (isOrgPackMergeable(it)) {
-      const pKey = `${String(it.title ?? "")}||${String(it.source ?? "")}||${String(it.resolution ?? "")}`;
+      // 2.6.26（终稿）：不同版本洗版永不与新入库合并，洗版单独成行。
+      const _isWashPack = ["已洗版", "洗版入库"].includes(String(it.status ?? "").trim());
+      const pKey = `${String(it.title ?? "")}||${String(it.source ?? "")}||${String(it.resolution ?? "")}||${_isWashPack ? "wash" : "in"}`;
       const list = packBuckets.get(pKey) || [];
       const hit = list.find((g) => {
         if (ts === null || g.ts === null) return String(it.at ?? "") === String(g.items[0].at ?? "");
@@ -377,11 +413,9 @@ function groupPackRecords(items) {
       const breakdown = [];
       if (inItems.length) breakdown.push({ label: "新入库", value: `共 ${inN} 集` });
       if (washItems.length) {
-        const epPart = washEpsTxt ? `${washEpsTxt}（共 ${washN} 集` : `共 ${washN} 集（`;
-        const reasonPart = washReasons.length ? `${washEpsTxt ? "；" : ""}${washReasons.slice(0, 2).join("；")}` : "";
-        const val = washEpsTxt
-          ? `${epPart}${reasonPart}）`
-          : (reasonPart ? `共 ${washN} 集（${washReasons.slice(0, 2).join("；")}）` : `共 ${washN} 集`);
+        // 2.6.28（终极规格#6）：洗版覆盖只列集数与共几集，
+        // 不重复拼洗版原因（理由已在决策/理由行）。
+        const val = washEpsTxt ? `${washEpsTxt}（共 ${washN} 集）` : `共 ${washN} 集`;
         breakdown.push({ label: "洗版覆盖", value: val });
       }
       if (breakdown.length) base.pack_breakdown = breakdown;
@@ -409,6 +443,46 @@ function groupPackRecords(items) {
       if (named) base.torrent_name = String(named.torrent_name).trim();
     }
     out.push(base);
+  }
+  // 2.6.28（终极规格#11）：同批拆出的已入库行扣除已洗版集数，
+  // 避免同一集在洗版行与入库行重复计数；扣空的入库行由洗版行代表。
+  const washPacks = out.filter((r) => ["已洗版", "洗版入库"].includes(String(r.status ?? "").trim()));
+  if (washPacks.length) {
+    const kept = [];
+    for (const r of out) {
+      const st = String(r.status ?? "").trim();
+      if (["已入库", "最新入库", "已整理"].includes(st)) {
+        const rTs = parseRecTime(r.at_raw ?? r.at);
+        const washMap = {};
+        let hit = false;
+        for (const w of washPacks) {
+          if (String(w.title ?? "") !== String(r.title ?? "")) continue;
+          if (String(w.source ?? "") !== String(r.source ?? "")) continue;
+          const wTs = parseRecTime(w.at_raw ?? w.at);
+          if (rTs !== null && wTs !== null && Math.abs(rTs - wTs) > 300) continue;
+          if (parseEpsIntoMap(w.eps, washMap)) hit = true;
+        }
+        if (hit) {
+          const inMap = {};
+          if (parseEpsIntoMap(r.eps, inMap)) {
+            let removed = 0;
+            for (const season of Object.keys(inMap)) {
+              const washSet = new Set(washMap[season] || []);
+              const before = new Set(inMap[season]).size;
+              inMap[season] = [...new Set(inMap[season])].filter((e) => !washSet.has(e));
+              removed += before - inMap[season].length;
+            }
+            if (removed > 0) {
+              const remain = Object.values(inMap).reduce((a, b) => a + b.length, 0);
+              // 全重叠时洗版与入库仍各自独立成行（永不合并），不删行。
+              if (remain > 0) r.eps = fmtEpisodeList(inMap);
+            }
+          }
+        }
+      }
+      kept.push(r);
+    }
+    return kept;
   }
   return out;
 }
@@ -467,9 +541,11 @@ function isRecFailedCommon(r, stText) {
   // 不计入顶部失败数字、不标红告警。
   const st = String(stText || "").trim();
   const rs = String((r && r.reason) || "").trim();
-  if (st === "下载失败" || st === "主动删除" || st === "超时切源" || rs.includes("主动删除") || rs.includes("超时切源")) {
+  // 2.6.28（#10）：只有主动删除/超时切源不算红色失败；普通下载失败算失败。
+  if (st === "主动删除" || st === "超时切源" || rs.includes("主动删除") || rs.includes("超时切源")) {
     return false;
   }
+  if (st === "下载失败") return true;
   if (r && r.is_failed) return true;
   return ["失败", "异常", "错误", "告警"].some((k) => st.includes(k));
 }
@@ -548,7 +624,8 @@ function computeQualPts(r) {
     const txt = [q, sz].filter(Boolean).join(" · ") || "—";
     return { q, pts: null, isPaid: false, text: txt };
   }
-  const txt = [q, sz].filter(Boolean).join(" · ") || String(r.downloader || "") || "—";
+  // 2.6.28（终极规格#14）：画质为空显 —，绝不拿 downloader（如 TTD）当画质。
+  const txt = [q, sz].filter(Boolean).join(" · ") || "—";
   return { q, pts: null, isPaid: false, text: txt };
 }
 // 2.4.21：画质紧凑显示默认不显示 WEB-DL（用户 2026-12-11 定）。
@@ -644,6 +721,8 @@ function inferStageFromRec(rec) {
   // 2.6.18：来源优先于渠道，115/主动订阅不得因 channel=pt 标本地
   if (src.includes("115") || src.includes("网盘") || src.includes("主动订阅") || src.includes("频道监控") || rec.is_ttd_history) return "CD2_115";
   if (rec.channel === "pt" || src.includes("MP-PT") || src.includes("MP 整理")) return "LOCAL";
+  // 2.6.26：终态统一带存储后缀，渠道兜底（云盘=115 / PT=本地），不裸标已入库。
+  if (rec.channel === "cloud") return "CD2_115";
   return "";
 }
 function normStatusText(statusText, rec = null) {
@@ -668,25 +747,30 @@ function normStatusText(statusText, rec = null) {
   const stgSuffix = stg === "STRM_CONFLICT" ? "·双源" : stg === "SHARE_STRM" ? "·STRM" : stg === "CD2_115" ? "·115" : stg === "LOCAL" ? "·本地" : "";
   if (s === "已整理" && rec && !rec.emby_at && !rec.emby_preexisting) return "待 Emby 验真";
   if (s === "洗版入库" || s === "已洗版") return "已洗版" + stgSuffix;
-  if (s === "已整理" || s === "已入库" || s === "最新入库") return (s === "最新入库" ? "最新入库" : "已入库") + stgSuffix;
+  // 2.6.26（终稿）：原「最新入库」统一合并为已入库·STRM/115/本地。
+  if (s === "已整理" || s === "已入库" || s === "最新入库") return "已入库" + stgSuffix;
   return s || "—";
 }
 function statusBadgeStyle(statusText, isFailed = false) {
   const st = normStatusText(statusText);
   if (st === "洗版下载中") return ["var(--mpt-purple-2)", true];
-  if (st === "下载中" || st === "离线下载中" || st === "转存待整理" || st === "已转存" || st === "超时切源") {
-    return ["var(--mpt-blue-2)", false];
+  // 2.6.28（终极规格#10）：进行中金、已删除/主动删除/未识别/超时切源/
+  // 历史已转存灰、非主动删除的下载/整理/分享失败红。
+  if (st === "下载中" || st === "离线下载中" || st === "转存待整理") {
+    return ["var(--mpt-gold)", false];
   }
-  if (st === "主动删除" || st === "下载失败" || st === "已下载" || st === "已转存") {
+  if (["主动删除", "已删除", "未识别", "超时切源", "已转存", "已下载"].includes(st)) {
     return ["var(--mpt-text-3)", false];
+  }
+  if (["下载失败", "整理失败", "分享失败", "整理异常"].includes(st)) {
+    return ["var(--mpt-red)", true];
   }
   if (st === "待 Emby 验真" || st === "入库告警" || st === "整理超时") {
     return ["var(--mpt-gold)", st === "入库告警" || st === "整理超时"];
   }
   if (isFailed || ["失败", "异常", "错误"].some((k) => st.includes(k))) return ["var(--mpt-red)", true];
-  if (st.startsWith("已入库") || st.startsWith("最新入库")) return ["var(--mpt-green)", true];
+  if (st.startsWith("已入库")) return ["var(--mpt-green)", true];
   if (st.startsWith("已洗版") || st.startsWith("洗版入库")) return ["var(--mpt-purple)", true];
-  if (st === "已删除") return ["var(--mpt-gold)", false];
   return ["var(--mpt-text-3)", false];
 }
 function splitSource(source, sourceCat, sourceSub) {
@@ -727,7 +811,8 @@ function normRecEps(rec, movieSids, movieTitles) {
   if (raw === "整片/整季" || raw === "整片/分享") {
     return raw === "整片/分享" ? "电影" : "整季";
   }
-  return raw;
+  // 2.6.26：剧集连续集区间压缩（S01 E107-E113），禁止逗号平铺撑爆。
+  return compressEps(raw);
 }
 // 2.4.30：集数悬浮详情带总集数。完整集数串 +（共 N 集），count>0 才拼后缀；
 // “电影”/“整季”/“—”时 countEps 为 0，原样返回。
@@ -838,23 +923,70 @@ function fmtDuration(sec) {
   const d = Math.floor(h / 24);
   return h % 24 ? `${d} 天 ${h % 24} 小时` : `${d} 天`;
 }
+// 2.6.28（终极规格#2/#3/#4/#5）：唯一主时间 display_at——成功终态取
+// organize_at||at_raw，其余取本条原 at_raw；排序/判今日/卡片显示共用。
+function recDisplayAt(r) {
+  if (!r || r.is_backfill) return "";
+  if (String(r.display_at || "").trim()) return String(r.display_at).trim();
+  const eff = String(r.final_status || r.status || "");
+  if (["已入库", "最新入库", "洗版入库", "已洗版", "已整理"].includes(eff)
+      && String(r.organize_at || "").trim()) return String(r.organize_at).trim();
+  return String(r.at_raw || r.real_at || "").trim();
+}
+function recDisplayText(r) {
+  if (r && r.is_backfill) return "历史补录";
+  return fmtRecTime(recDisplayAt(r), String((r && r.at) || ""));
+}
 function recTimeTip(r) {
   const rows = [];
-  // Phase 2C 5 阶段「前世今生」悬浮信息：最初来源 + 当前存储位置 + 全阶段时间戳 + 理由
-  if (r.origin_source) {
-    const origAt = fmtRecTime(String(r.origin_at_raw || ""), "");
-    rows.push({ label: "最初来源", value: origAt && origAt !== "—" ? `${r.origin_source} · ${origAt}` : r.origin_source });
-  } else if (r.source) {
+  const effStatus = String(r.final_status || r.status || "");
+  const stDisp = normStatusText(effStatus, r);
+  // 2.6.28（#2）：中止/中性终态显式隔离——禁待整理/待入库/总耗时/
+  // 已等待，当前位置不借替代版（已删除写已删除，其余隐藏）。
+  const isAborted = ["主动删除", "已删除", "未识别", "超时切源"].includes(stDisp)
+    || (stDisp === "已转存" && !!r._historical_transfer);
+  const failed = !isAborted && (!!r.is_failed
+    || ["下载失败", "整理失败", "分享失败", "整理异常"].includes(stDisp));
+  const doneInLibrary = ["已入库", "最新入库", "洗版入库", "已洗版", "已整理"].includes(effStatus);
+  // 2.6.30 isTtdOrigin：TTD 回写历史行 channel=pt、downloader=TTD 或
+  // 最初来源为网盘类（主动订阅/手动链接/频道监控/115存量）都不是
+  // MP-PT 下载，排除其误标「下载提交」；真 PT 来源（MP-PT）才算 PT。
+  const _originBlob = [r.origin_source, r.source_cat, r.source]
+    .map((x) => String(x || "")).join(" ");
+  const isTtdOrigin = !!r.is_ttd_history
+    || String(r.downloader || "") === "TTD"
+    || (/主动订阅|手动链接|频道监控|115监控|115存量/.test(_originBlob)
+        && !_originBlob.includes("MP-PT"));
+  const isPt = !isTtdOrigin && (r.channel === "pt"
+    || String(r.source_cat || r.source || "").includes("MP-PT")
+    || _originBlob.includes("MP-PT"));
+  // #3：最初来源只显示渠道名，不拼时间；裸 TTD 不是来源渠道，
+  // 归一为「主动订阅 / TTD」，不把下载器名当最初来源展示。
+  const _origRaw = String(r.origin_source || "").trim();
+  if (_origRaw && _origRaw !== "TTD") {
+    rows.push({ label: "最初来源", value: _origRaw.replace(/\s*·\s*/g, " / ") });
+  } else if (_origRaw === "TTD" || String(r.downloader || "") === "TTD") {
+    rows.push({ label: "最初来源", value: "主动订阅 / TTD" });
+  } else if (r.source && String(r.source) !== "TTD") {
     rows.push({ label: "最初来源", value: r.source_sub ? `${r.source_cat || r.source} / ${r.source_sub}` : String(r.source) });
   }
-  const stgMap = { LOCAL: "本地盘", CD2_115: "115 网盘挂载", SHARE_STRM: "分享 STRM", STRM_CONFLICT: "实文件 + 分享 STRM（双源并存）" };
-  const effStg = inferStageFromRec(r);
-  if (effStg && stgMap[effStg]) {
-    rows.push({ label: "当前位置", value: stgMap[effStg] });
+  if (isAborted) {
+    if (stDisp === "已删除" || stDisp === "主动删除") {
+      rows.push({ label: "当前位置", value: "已删除" });
+    }
+  } else if (!failed) {
+    const stgMap = { LOCAL: "本地盘", CD2_115: "115 网盘挂载", SHARE_STRM: "分享 STRM", STRM_CONFLICT: "实文件 + 分享 STRM（双源并存）" };
+    const effStg = inferStageFromRec(r);
+    if (effStg && stgMap[effStg]) rows.push({ label: "当前位置", value: stgMap[effStg] });
   }
   const hasPackBreakdown = Array.isArray(r.pack_breakdown) && r.pack_breakdown.length > 0;
-  const rawReason = String(r.decision_reason || r.reason || "").trim();
-  if (rawReason && !(hasPackBreakdown && rawReason === "源文件已清理")) {
+  let rawReason = String(r.decision_reason || r.reason || "").replace(/无冲突/g, "").replace(/^[·，,\s]+|[·，,\s]+$/g, "").trim();
+  // #11：MP-PT 来源不标 TTD转存入库；#8：理由与状态词相同不重复。
+  if (isPt) rawReason = rawReason.replace(/TTD转存入库/g, "MP-PT下载入库");
+  else if (!String(r.origin_source || r.source_cat || "").includes("主动订阅")) {
+    rawReason = rawReason.replace(/TTD转存入库/g, "转存入库");
+  }
+  if (rawReason && rawReason !== stDisp && !(hasPackBreakdown && rawReason === "源文件已清理")) {
     rows.push({ label: "决策/理由", value: rawReason });
   }
   if (hasPackBreakdown) {
@@ -862,34 +994,82 @@ function recTimeTip(r) {
       if (pb && pb.label && pb.value) rows.push({ label: pb.label, value: pb.value });
     }
   }
-  const isPt = r.channel === "pt";
-  const failed = !!r.is_failed || (/失败/.test(String(r.status || "")) && !String(r.reason || "").includes("主动删除"));
-  let startRaw = "";
-  if (isPt) {
-    startRaw = r.submit_at || r.at_raw || "";
-    if (startRaw) rows.push({ label: "下载提交", value: fmtFullTime(startRaw) });
-    if (r.download_done_at) rows.push({ label: "下载完成", value: fmtFullTime(r.download_done_at) });
-    else if (!failed && String(r.status || "") === "下载中") rows.push({ label: "下载完成", value: "下载中", tone: "warn" });
-    if (r.organize_at) rows.push({ label: failed ? "整理失败" : "整理完成", value: fmtFullTime(r.organize_at) });
-    else if (!failed) rows.push({ label: "整理完成", value: "待整理", tone: "warn" });
-  } else {
-    if (r.transfer_at) rows.push({ label: "转存", value: fmtFullTime(r.transfer_at) });
-    if (r.organize_at) rows.push({ label: failed ? "整理失败" : "整理", value: fmtFullTime(r.organize_at) });
-    else if (r.transfer_at && !failed) rows.push({ label: "整理", value: "待整理", tone: "warn" });
-    startRaw = r.transfer_at || r.organize_at || r.at_raw || "";
+  // 2.6.30 校验前置：初始/整理/Emby 时间先全部校验完，再 rows.push，
+  // 杜绝校验前已把冒充的初始时间（如整理时刻抄成转存/提交）推上悬停。
+  // 初始时间严格分源：MP-PT 真 submit_at（或溯源 origin_at_raw）/
+  // 网盘真 transfer_at（或 origin_at_raw），不拿 at_raw 冒充——整理行
+  // at_raw 就是整理时刻。拿不到写 —。
+  let startRaw = isPt
+    ? String(r.submit_at || r.origin_at_raw || "")
+    : String(r.transfer_at || r.origin_at_raw || "");
+  const _startReal = !!r.submit_evidence || (isPt
+    ? !!String(r.submit_at || "").trim()
+    : !!String(r.transfer_at || "").trim());
+  const _nowSec = Date.now() / 1e3;
+  let _startTs = parseRecTime(startRaw);
+  if (_startTs && _startTs > _nowSec + 43200) { startRaw = ""; _startTs = null; }
+  let orgRaw = String(r.organize_at || "");
+  let embyRaw = String(r.emby_at || "");
+  const _orgTs = parseRecTime(orgRaw);
+  if (_orgTs && _orgTs > _nowSec + 43200) orgRaw = "";
+  else if (_orgTs && _startTs && _orgTs < _startTs - 60) {
+    if (_startReal && orgRaw !== String(r.display_at || "").trim()) orgRaw = "";
+    else { startRaw = ""; _startTs = null; }
   }
-  if (r.emby_at) rows.push({ label: "Emby 入库", value: fmtFullTime(r.emby_at) });
-  else if (r.emby_preexisting) rows.push({ label: "Emby 入库", value: "已在库（旧版登记）" });
-  else rows.push({ label: "Emby 入库", value: failed ? "未入库" : "待入库", tone: "warn" });
-  const t0 = parseRecTime(startRaw);
-  if (t0) {
-    if (r.emby_at) {
-      const dur = fmtDuration((parseRecTime(r.emby_at) || 0) - t0);
+  // 2.6.30 非已转存阶段（已整理/已入库等）且有整理时间时，初始时间
+  // 不早于整理前 2 秒（_startTs >= _orgTs-2）又无真实提交证据的，
+  // 是整理时刻被抄成转存/提交，清为 —，整理时间 orgRaw 保留。
+  const _isTransferredStage = ["已转存", "转存中"].includes(effStatus)
+    || ["已转存", "转存中"].includes(stDisp);
+  if (!_isTransferredStage && orgRaw && _orgTs && _startTs
+      && _startTs >= _orgTs - 2 && !_startReal) {
+    startRaw = ""; _startTs = null;
+  }
+  if (isPt) {
+    if (startRaw) rows.push({ label: "下载提交", value: fmtFullTime(startRaw) });
+    else if (!isAborted && !failed) rows.push({ label: "下载提交", value: "—" });
+    if (r.download_done_at && !isAborted) rows.push({ label: "下载完成", value: fmtFullTime(r.download_done_at) });
+    else if (!failed && !isAborted && String(r.status || "") === "下载中") rows.push({ label: "下载完成", value: "下载中", tone: "warn" });
+  } else {
+    if (startRaw) rows.push({ label: "网盘转存", value: fmtFullTime(startRaw) });
+    else if (!isAborted && !failed) rows.push({ label: "网盘转存", value: "—" });
+  }
+  const _embyTs = parseRecTime(embyRaw);
+  if (_embyTs && _embyTs > _nowSec + 43200) embyRaw = "";
+  if (doneInLibrary && !isAborted && !failed) {
+    rows.push({ label: "整理完成", value: orgRaw ? fmtFullTime(orgRaw) : "已完成（时间未记录）" });
+    // #4：emby_at 为空绝不抄 organize_at；洗版倒挂标已刷新（原建档）。
+    if (embyRaw && orgRaw && (parseRecTime(embyRaw) || 0) < (parseRecTime(orgRaw) || 0)) {
+      rows.push({ label: "Emby 入库", value: `已刷新（原建档 ${fmtRecTime(embyRaw, "")}）` });
+    } else if (embyRaw) {
+      rows.push({ label: "Emby 入库", value: fmtFullTime(embyRaw) });
+    } else if (r.emby_preexisting) {
+      rows.push({ label: "Emby 入库", value: "已在库（旧版登记）" });
+    } else {
+      rows.push({ label: "Emby 入库", value: "已入库（时间未记录）" });
+    }
+    // 总耗时 = max(整理, Emby) − 初始，首尾真实且 >0 才显示；禁已等待。
+    const t0 = parseRecTime(startRaw);
+    const tEnd = Math.max(parseRecTime(orgRaw) || 0, parseRecTime(embyRaw) || 0);
+    if (t0 && tEnd > t0) {
+      const dur = fmtDuration(tEnd - t0);
       if (dur) rows.push({ label: "总耗时", value: dur });
-    } else if (!failed && !r.emby_preexisting) {
+    }
+  } else if (!isAborted && !failed) {
+    // 进行中：待整理/待入库 + 已等待。
+    if (orgRaw) rows.push({ label: "整理完成", value: fmtFullTime(orgRaw) });
+    else rows.push({ label: "整理完成", value: "待整理", tone: "warn" });
+    if (embyRaw) rows.push({ label: "Emby 入库", value: fmtFullTime(embyRaw) });
+    else if (r.emby_preexisting) rows.push({ label: "Emby 入库", value: "已在库（旧版登记）" });
+    else rows.push({ label: "Emby 入库", value: "待入库", tone: "warn" });
+    const t0 = parseRecTime(startRaw || r.at_raw);
+    if (t0) {
       const dur = fmtDuration(Date.now() / 1e3 - t0);
       if (dur) rows.push({ label: "已等待", value: dur, tone: "warn" });
     }
+  } else if (failed && orgRaw) {
+    // 失败终态：只展示真实失败阶段时间，缺失阶段隐藏，不算耗时。
+    rows.push({ label: "整理失败", value: fmtFullTime(orgRaw) });
   }
   return rows;
 }
@@ -899,37 +1079,36 @@ function originTip(r) {
   const src = String((r && r.origin_source) || "").trim();
   const prev = String((r && r.prev_origin_source) || "").trim();
   const org = String((r && r.organize_method) || "").trim();
-  // 2.6.19 整理方式只作悬停次要信息：来源列只显示最初来源，
-  // 悬停补「整理方式：115/分享整理」；无最初来源证据也挂悬停说明。
+  // 2.6.28 收口：悬停只写来源与整理方式，不拼整理/来源时间；
+  // stage_chain 按阶段+来源去重。
   if (!src && !prev) return org ? `整理方式：${org}` : "";
-  const line = (label, s2, atRaw) => {
-    const at = fmtRecTime(String(atRaw || ""), "");
-    return at && at !== "—" ? `${label}：${s2} · ${at}` : `${label}：${s2}`;
-  };
   const st = String((r && r.status) || "").trim();
-  // 2.5.18（哥哥定）：洗版行两段（洗版版本/被洗版版本）、删除行两段
-  // （保留版本/删除版本），来源列始终 115/分享整理不变。
   if (st === "洗版入库" || st === "已洗版") {
     const rows = [];
-    if (src) rows.push(line("洗版版本", src, r.origin_at_raw));
-    if (prev) rows.push(line("被洗版本", prev, r.prev_origin_at_raw));
+    if (src) rows.push(`洗版版本：${src}`);
+    if (prev) rows.push(`被洗版本：${prev}`);
     if (org) rows.push(`整理方式：${org}`);
     return rows.join("\n");
   }
   if (st === "已删除") {
     const rows = [];
-    if (src) rows.push(line("删除版本", src, r.origin_at_raw));
-    if (prev) rows.push(line("保留版本", prev, r.prev_origin_at_raw));
+    if (src) rows.push(`删除版本：${src}`);
+    if (prev) rows.push(`保留版本：${prev}`);
     if (org) rows.push(`整理方式：${org}`);
     return rows.join("\n");
   }
   const rows2 = [];
-  if (src) rows2.push(line("最初来源", src, r.origin_at_raw));
+  if (src) rows2.push(`最初来源：${src}`);
   if (org) rows2.push(`整理方式：${org}`);
-  // 2.6.19 多阶段合并行悬停显示演进链（MP下载→115整理→分享）
   const chain = Array.isArray(r.stage_chain) ? r.stage_chain : [];
+  const seen = new Set();
   for (const c of chain) {
-    if (c && c.stage) rows2.push(line(String(c.stage), String(c.source || ""), c.at_raw));
+    if (!c || !c.stage) continue;
+    const key = `${c.stage}|${c.source || ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (String(c.stage) === org || String(c.source || "") === src) continue;
+    rows2.push(`${c.stage}：${c.source || ""}`);
   }
   return rows2.join("\n");
 }
@@ -963,6 +1142,7 @@ function normalizeRecord(r, channel, fallbacks = {}) {
       torrent_name: String(r.torrent_name || ""),
       points: null,
       submit_at: String(r.submit_at || ""),
+      submit_evidence: !!r.submit_evidence,
       download_done_at: String(r.download_done_at || ""),
       organize_at: String(r.organize_at || ""),
       emby_at: String(r.emby_at || ""),
@@ -978,10 +1158,22 @@ function normalizeRecord(r, channel, fallbacks = {}) {
       final_status: String(r.final_status || "").trim(),
       final_storage_stage: String(r.final_storage_stage || "").trim(),
       origin_at_raw: String(r.origin_at_raw || ""),
+      prev_origin_source: String(r.prev_origin_source || "").trim(),
+      prev_origin_at_raw: String(r.prev_origin_at_raw || ""),
+      // 2.6.26 记录标注终稿字段：真实时间/历史补录/阶段角色与分组
+      real_at: String(r.real_at || ""),
+      display_at: String(r.display_at || ""),
+      is_backfill: !!r.is_backfill,
+      stage_role: String(r.stage_role || ""),
+      stage_group: String(r.stage_group || ""),
+      organized_via: String(r.organized_via || ""),
+      is_ttd_history: !!r.is_ttd_history,
+      transfer_at: String(r.transfer_at || ""),
+      kind: String(r.kind || ""),
       warn: String(r.warn || "").trim(),
       is_failed: isRecFailedCommon(r, stText),
       error_msg: String(r.error_msg || "").trim(),
-      reason: String(r.reason || "").trim(),
+      reason: String(r.reason || "").replace(/无冲突/g, "").replace(/^[·，,\s]+|[·，,\s]+$/g, "").trim(),
       channel: "pt"
     };
   }
@@ -1010,6 +1202,14 @@ function normalizeRecord(r, channel, fallbacks = {}) {
     origin_at_raw: String(r.origin_at_raw || ""),
     prev_origin_source: String(r.prev_origin_source || "").trim(),
     prev_origin_at_raw: String(r.prev_origin_at_raw || ""),
+    real_at: String(r.real_at || ""),
+      display_at: String(r.display_at || ""),
+    is_backfill: !!r.is_backfill,
+    stage_role: String(r.stage_role || ""),
+    stage_group: String(r.stage_group || ""),
+    organized_via: String(r.organized_via || ""),
+    is_ttd_history: !!r.is_ttd_history,
+    kind: String(r.kind || ""),
     resolution: String(r.resolution || ""),
     quality: String(r.quality || ""),
     size: String(r.size || ""),
@@ -1017,6 +1217,10 @@ function normalizeRecord(r, channel, fallbacks = {}) {
     // （完整名称优先）；旧版归一化把该字段丢掉，悬浮只剩体积。
     torrent_name: String(r.torrent_name || "").trim(),
     points: r.points,
+    submit_at: String(r.submit_at || ""),
+    submit_evidence: !!r.submit_evidence,
+    download_done_at: String(r.download_done_at || ""),
+    downloader: String(r.downloader || ""),
     transfer_at: String(r.transfer_at || ""),
     organize_at: String(r.organize_at || ""),
     emby_at: String(r.emby_at || ""),
@@ -1032,6 +1236,41 @@ function normalizeRecord(r, channel, fallbacks = {}) {
     reason: String(r.reason || "").trim(),
     channel: "cloud"
   };
+}
+// 2.6.26 来源子阶段标注：最初来源标签（大类/具体源）与阶段名。
+function originLabel(r) {
+  const orig = String((r && r.origin_source) || "").trim();
+  if (orig) return orig.replace(/\s*·\s*/g, "/");
+  const cat = String((r && r.source_cat) || "").trim();
+  const sub = String((r && r.source_sub) || "").trim();
+  if (cat && sub && cat !== "115") return `${cat}/${sub}`;
+  if (cat && cat !== "115") return cat;
+  // 2.6.28（#13）：无上游证据的存量分享行标 115存量，不叫未知来源。
+  if (String((r && r.organize_method) || "") === "115/分享整理"
+      || String((r && r.stage_role) || "") === "strm") return "115存量";
+  return String((r && r.source) || "").trim() || "115存量";
+}
+// 2.6.28（#14）：混排表子行紧凑写法（观影 → STRM / Re0 → 115整理 /
+// 115存量 → STRM），适配 13% 列宽不截断；详情页仍用 ↳ 分享STRM。
+function compactStageSub(r) {
+  const org = String((r && r.organize_method) || "");
+  const stage = (org === "115/分享整理" || String((r && r.stage_role) || "") === "strm")
+    ? "STRM" : "115整理";
+  const orig = originLabel(r);
+  const short = orig.includes("/") ? orig.split("/").slice(1).join("/") : orig;
+  return { cat: short || orig, sub: `→ ${stage}` };
+}
+function stageLabel(r) {
+  const org = String((r && r.organize_method) || "");
+  if (org === "115/分享整理" || String((r && r.stage_role) || "") === "strm") return "分享STRM";
+  if (org === "115/网盘整理" || String((r && r.stage_role) || "") === "organize") return "115整理";
+  return "";
+}
+// 排序时间：真实发生时间优先；历史补录排最后，绝不洗屏最新记录。
+function recSortTs(r) {
+  if (!r || r.is_backfill) return 0;
+  // 2.6.28（#5）：排序与卡片显示/判今日共用同一主时间 display_at。
+  return parseRecTime(recDisplayAt(r) || r.at) || 0;
 }
 const posterStateMap = { R: "在追(R)", S: "已暂停(S)", P: "待入库(P)", N: "初始化(N)" };
 // 2.4.26（F-S4）：海报右上角角标统一入口（原 PosterWall 与 ShowDetail 各写一份，且“已暂停”文字色
@@ -1057,4 +1296,4 @@ function posterTopBadge({ state = "", isMovie = false, missN = 0, unairedN = 0, 
   return ["已完结", "rgba(71, 85, 105, 0.86)", "#e2e8f0"];
 }
 
-export { SEL_ON_STYLE, fmtEpRanges, mergeRanges, countEps, shortEps, shortReason, parseRecTime, groupPackRecords, movieSets, weekdayZh, weekOffset, todayCst, cstDateOffset, qualityWithTags, computeQualPts, stripWebDl, qualAndTip, sourceColors, latestAirDate, nextAirDate, normStatusText, statusBadgeStyle, splitSource, normRecEps, epsTitleWithCount, fmtRecTime, fmtCstDate, fmtCstHm, mpSearchUrl, ttdSearchUrl, rewriteInnerHost, normalizeRecord, originTip, recTimeTip, posterStateMap, posterTopBadge };
+export { SEL_ON_STYLE, fmtEpRanges, mergeRanges, countEps, shortEps, shortReason, parseRecTime, groupPackRecords, movieSets, weekdayZh, weekOffset, todayCst, cstDateOffset, qualityWithTags, computeQualPts, stripWebDl, qualAndTip, sourceColors, latestAirDate, nextAirDate, normStatusText, statusBadgeStyle, splitSource, normRecEps, epsTitleWithCount, fmtRecTime, fmtCstDate, fmtCstHm, mpSearchUrl, ttdSearchUrl, rewriteInnerHost, normalizeRecord, originTip, recTimeTip, posterStateMap, posterTopBadge, compressEps, originLabel, stageLabel, compactStageSub, recSortTs, recDisplayAt, recDisplayText };
