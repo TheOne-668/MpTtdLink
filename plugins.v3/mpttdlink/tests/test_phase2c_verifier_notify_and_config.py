@@ -162,7 +162,7 @@ class Phase2CVerifierNotifyAndConfigTest(unittest.TestCase):
         self.assertEqual(msg["title"], "✅ 《末代皇帝》(1987)\n新入库电影")
         self.assertNotIn("季集", msg["text"])
         self.assertNotIn("S01E07", msg["text"])
-        self.assertTrue(msg["text"].startswith("\n🕐 时间："))
+        self.assertTrue(msg["text"].startswith("\n📡 来源："))  # 2.6.52 来源在前、时间在后
 
         # 取消按钮必须用 cancel 而非 ignore
         org_fail = nr.render_organize_failure({"record_id": "99", "file_name": "demo.mkv"})

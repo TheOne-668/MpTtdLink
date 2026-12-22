@@ -129,7 +129,6 @@ class OldNameSyncTest(unittest.TestCase):
 class VersionTest(unittest.TestCase):
     def test_version(self):
         self.assertEqual(P.plugin_version, package_version())
-        self.assertEqual(P.plugin_version, "2.6.49")
 
 
 if __name__ == "__main__":

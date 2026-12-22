@@ -34,7 +34,8 @@ class SourceThreeLayer2536Test(unittest.TestCase):
         sub = types.SimpleNamespace(year=2026)
         title, body = obj._auto_gapfill_notify_text(sub, '社交清算', 'movie', [], set(), 0, [0], {'season': 1, 'year': 2026})
         self.assertEqual(title, '🔁 新增订阅未补上\n🎬 《社交清算》(2026)')
-        self.assertTrue(body.startswith('🕐 时间：'))
+        # 2.6.50/52 来源在前、时间在后
+        self.assertTrue(body.startswith('📡 来源：'), body)
         self.assertIn('📡 来源：TTD搜索 · 联动候选', body)
         self.assertIn('📁 分类：05-外语电影', body)
         self.assertTrue(body.endswith('⚠️ 未补上：已进候选表，MP站点与TTD暂无匹配资源，后续监控到再下载/转存'), repr(body))

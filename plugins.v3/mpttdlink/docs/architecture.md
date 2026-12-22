@@ -369,7 +369,7 @@ docs/rulesFlows/README 一致）。双排序不变：默认按首次获取
 > 杜比 > HDR10+ > HDR10 = HDR Vivid > HDR > SDR，不为 Vivid 单独
 > 洗版；解析认 HDR.Vivid/HDR_Vivid/HDR Vivid/HDR-Vivid/HDRVivid/菁彩，
 > 通知如实双标（如 HDR Vivid HQ）。已在库（STRM）集数实文件整理
-> 标题标「实体化入库」区分真新集，整包防抖合并一条不刷屏。
+> 标题标「实体入库（已有Strm资源）」区分真新集，整包防抖合并一条不刷屏。
 
 > 2026-12-22 批次2口径（哥哥批准提前修复第1/3/4项，框架不变）：
 > 一键补全方案E——MP/TTD 同池混搭按集分配（mixed 方案与 MP/TTD
@@ -388,3 +388,5 @@ docs/rulesFlows/README 一致）。双排序不变：默认按首次获取
 > 官组 ADWeb→观众/HHWEB→憨憨/UBWEB→UBits/MWeb→馒头/CHDWEB→彩虹岛/
 > PTerWEB→猫站/HDSWEB→天空/CMCTV→春天/OurTV→我堡，QHstudIo/ZmWeb/
 > AilMWeb 未知不猜；只同档同版裁决，不压画质/免费/积分/H&R。
+
+> 2026-12-22 定稿：来源/时间对调；季集行只显季集，资源名称单独一行📝名称；标题「实体入库（已有Strm资源）」；跳过入库（删新）通知仅主动搜索/手动下载单条、自动只日报；规格未知无法确认更好保留分享STRM删新实文件。

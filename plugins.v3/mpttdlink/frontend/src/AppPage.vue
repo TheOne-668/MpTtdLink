@@ -717,6 +717,11 @@ export default defineComponent({
       if ('wash_exclude_strm_no_info' in payload) next.wash_exclude_strm_no_info = !!payload.wash_exclude_strm_no_info
       if ('wash_exclude_sensitive' in payload) next.wash_exclude_sensitive = !!payload.wash_exclude_sensitive
       if ('wash_exclude_protect' in payload) next.wash_exclude_protect = !!payload.wash_exclude_protect
+      // 2.6.53：补三键乐观更新（付费选片偏好/同规格洗版/Re0积分未知），
+      // 此前漏键，点击后药丸不立即翻转、像没反应，要等快照刷新才变。
+      if ('paid_strategy' in payload) next.paid_strategy = String(payload.paid_strategy || 'balanced')
+      if ('wash_min_size_gain_pct' in payload) next.wash_min_size_gain_pct = Number(payload.wash_min_size_gain_pct)
+      if ('re0_unknown_points_as_free' in payload) next.re0_unknown_points_as_free = !!payload.re0_unknown_points_as_free
       const base = String(next.allowed_providers != null ? next.allowed_providers : ((snapshot.value && snapshot.value.quick_config) || {}).allowed_providers || '115,offline')
       let touched = false
       const cur = new Set(base.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean))

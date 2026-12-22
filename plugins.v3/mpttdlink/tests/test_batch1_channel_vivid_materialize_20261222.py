@@ -220,7 +220,7 @@ class MaterializeTest(unittest.TestCase):
         plugin._data[M.INTEGRATED_LEDGER_KEY] = ledger
         plugin._integrated_send_batch(items)
         self.assertEqual(len(plugin.sent), 1)
-        self.assertIn("实体化入库", plugin.sent[0]["title"])
+        self.assertIn("实体入库（已有Strm资源）", plugin.sent[0]["title"])
         self.assertNotIn("新入库", plugin.sent[0]["title"])
         # 台账已标 materialized，重复实文件不重复发实体化
         saved = plugin._data[M.INTEGRATED_LEDGER_KEY]["items"]
@@ -243,7 +243,7 @@ class MaterializeTest(unittest.TestCase):
         plugin._integrated_send_batch([old, new])
         titles = [m["title"] for m in plugin.sent]
         self.assertEqual(len(titles), 2)
-        self.assertTrue(any("实体化入库" in t for t in titles))
+        self.assertTrue(any("实体入库（已有Strm资源）" in t for t in titles))
         self.assertTrue(any("新入库剧集" in t for t in titles))
 
 

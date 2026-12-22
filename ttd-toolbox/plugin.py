@@ -126,7 +126,7 @@ PLUGIN_MANIFEST = {
     "id": "mp-ttd-link-toolbox",
     "name": "MP-TTD联动工具箱",
     "version": "2.4.6",
-    "description": "ttd-toolbox（MP-TTD联动工具箱），与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对。TTD 订阅作纯搜索发现池（默认停用自动转存）；Re0 解锁 gate（解锁门控）接入 MP 统一认领账本，暂停(S)同时阻断免费与付费，免费/0 分（含积分未知按 0 分尝试并强制 max_points=0 硬顶）经认领防重转存，付费仅确实缺集时解锁。v2.4.2 新增 115 分享 STRM 批次台账：触发前快照源目录清单与 115 原始返回（脱敏），日志识别每批、整理结果回填、异常备注库里是否已有，日报合并与红项报警，保留 90 天。 v2.4.3 分享 STRM 真失败台账回传 MpTtdLink 快捷配置显示（违规且库里没有标红，删新留旧不算失败）。 v2.4.5 日报排版优化：标题红黄绿圆点+结论词，整理结果用新入库/洗版入库/保留旧版（删新），差额标注构成。 v2.4.6 日报触发标注修正（03:30定时、重启/手动/未知按真实行为）+空行分段排版。",
+    "description": "ttd-toolbox（MP-TTD联动工具箱），与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对。TTD 订阅作纯搜索发现池（默认停用自动转存）；Re0 解锁 gate（解锁门控）接入 MP 统一认领账本，暂停(S)同时阻断免费与付费，免费/0 分（含积分未知按 0 分尝试并强制 max_points=0 硬顶）经认领防重转存，付费仅确实缺集时解锁。v2.4.2 新增 115 分享 STRM 批次台账：触发前快照源目录清单与 115 原始返回（脱敏），日志识别每批、整理结果回填、异常备注库里是否已有，日报合并与红项报警，保留 90 天。 v2.4.3 分享 STRM 真失败台账回传 MpTtdLink 快捷配置显示（违规且库里没有标红，删新留旧不算失败）。 v2.4.5 日报排版优化：标题红黄绿圆点+结论词，整理结果用新入库/洗版入库/跳过入库（删新），差额标注构成。 v2.4.7 日报删新口径改「跳过入库（删新）」，自动跳过只进日报。 v2.4.6 日报触发标注修正（03:30定时、重启/手动/未知按真实行为）+空行分段排版。",
     "author": "TheOne-668",
     "timeout": 900,
     "ui": {
@@ -4396,7 +4396,7 @@ _SL_STATUS_TEXT = {"completed": "完成", "empty": "空批", "conflict": "冲突
 
 
 _SL_ORGANIZE_TEXT = {"success": "新入库", "replace": "洗版入库",
-                     "deleted": "保留旧版（删新）", "ignored": "忽略",
+                     "deleted": "跳过入库（删新）", "skipped": "跳过入库（删新）", "ignored": "忽略",
                      "failed": "失败", "error": "失败"}
 
 
@@ -4404,7 +4404,7 @@ def _sl_organize_text(counts):
     counts = counts or {}
     parts = ["新入库%d" % counts.get("success", 0),
              "洗版入库%d" % counts.get("replace", 0),
-             "保留旧版（删新）%d" % counts.get("deleted", 0)]
+             "跳过入库（删新）%d" % counts.get("deleted", 0)]
     for k in sorted(counts):
         if k not in ("success", "replace", "deleted") and counts[k]:
             parts.append("%s%d" % (_SL_ORGANIZE_TEXT.get(k, "其他"), counts[k]))
@@ -4491,7 +4491,10 @@ def _sl_render_daily_report(report_date, entries, pending):
     sections = [["%s 115分享STRM日报·%s·%s"
                  % (icon, str(report_date)[5:], verdict)],
                 ["扫描%d·生成%d·异常%d·违规待补%d"
-                 % (total_scan, total_gen, total_anomaly, total_red)]]
+                 % (total_scan, total_gen, total_anomaly, total_red),
+                 "跳过入库（删新）%d（自动只进日报，主动/手动单条通知）"
+                 % sum(((d or {}).get("organize_counts") or {}).get(
+                     "deleted", 0) for _, d in entries)]]
     if not entries:
         sections[1].append("今日无分享批次（源目录未触发或 TTD 未运行，请留意）。")
     anomalies = [a for _, d in entries if d

@@ -113,7 +113,9 @@ class IntegratedNotify2520Test(unittest.TestCase):
         # 2.5.22 标题只出现一次：标题在 title，正文不重复
         self.assertIn("新入库剧集", plugin.sent[0]["title"])
         self.assertNotIn(plugin.sent[0]["title"], text)
-        self.assertIn("S01 E1《第一集》", text)
+        # 2.6.51 季集行只显季集、名称单独一行
+        self.assertIn("📺 季集：S01 E1", text)
+        self.assertIn("📝 名称：第一集", text)
         self.assertIn("频道监控 · 频道甲", text)
         self.assertIn("TMDB：12345", text)
         self.assertTrue(text.rstrip().endswith(
