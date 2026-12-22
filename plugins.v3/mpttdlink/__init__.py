@@ -841,6 +841,24 @@ def _notify_origin_display(origin: Any) -> str:
     return "TTD搜索" if o == "主动订阅" else o
 
 
+def _swap_source_time_lines(lines):
+    """2026-12-22 哥哥定：整合通知模板「来源」行与「时间」行
+    对调位置，其余行序不变。各类通知（下载/转存/入库/洗版/
+    实体化/新增订阅/整理失败/停滞告警）共用：发送前把第一条
+    📡 来源行与第一条 🕐 时间行互换位置；多来源（多资源新增
+    订阅）只换第一条来源，其余来源行位置不变；任一行缺失
+    原样返回。"""
+    rows = list(lines or [])
+    ti = next((i for i, x in enumerate(rows)
+               if str(x).startswith("🕐 时间：")), None)
+    si = next((i for i, x in enumerate(rows)
+               if str(x).startswith("📡 来源：")), None)
+    if ti is None or si is None or ti == si:
+        return rows
+    rows[ti], rows[si] = rows[si], rows[ti]
+    return rows
+
+
 # ---- 2.6.44 渠道与来源划分定稿（哥哥 2026-12-21 拍板 5 项）----
 # 6 渠道结构化代码（写入 mpttd_v2_claims.version_snapshot_json，
 # 不新建表）：mp_search/mp_rss/ttd_search/channel_monitor/
@@ -2050,9 +2068,14 @@ class MpTtdLink(_PluginBase):
                 site = channel
             if site.lower() in ("mp", "pt", "mp-pt"):
                 site = ""
-            label = f"MP-PT · {site}" if site else "MP-PT"
             _cls = _classify_origin_channel({"claim": claim, "sub": site})
-            return {"source_cat": "MP-PT", "source_sub": site,
+            # 有触发证据（mp_search/mp_rss）显具体渠道
+            # 「MP搜索 · 春天」；unknown 才兜底 MP-PT 不猜。
+            _cat = (_cls.get("display_cat")
+                    if _cls.get("origin_channel") in ("mp_search", "mp_rss")
+                    else "MP-PT")
+            label = f"{_cat} · {site}" if site else _cat
+            return {"source_cat": _cat, "source_sub": site,
                     "source": label, "origin_source": label, **_cls,
                     "origin_detail": site}
         chan = {"re0": "Re0", "guanying": "观影"}.get(
@@ -5133,7 +5156,7 @@ class MpTtdLink(_PluginBase):
         now = datetime.now(_CST_TZ).strftime("%Y-%m-%d %H:%M:%S")
         samples = [
             ("⏬ 《凡人修仙传》(2020)\n开始下载【测试】",
-             "\n".join([
+             "\n".join(_swap_source_time_lines([
                  "🕐 时间：%s" % now,
                  "📺 季集：S01 E206",
                  "🌐 站点：观众",
@@ -5146,9 +5169,9 @@ class MpTtdLink(_PluginBase):
                  "📚 类型：电视剧 · 动画",
                  "📡 来源：MP搜索 · 观众",
                  "📝 这是整合通知测试样例，不是真实下载。",
-             ]), None),
+             ])), None),
             ("🎬 《凡人修仙传》(2020)\n新转存剧集【测试】",
-             "\n".join([
+             "\n".join(_swap_source_time_lines([
                  "🕐 时间：%s" % now,
                  "📺 季集：S01 E206",
                  "📁 分类：国产动漫",
@@ -5159,9 +5182,9 @@ class MpTtdLink(_PluginBase):
                  "📚 类型：电视剧 · 动画",
                  "📡 来源：TTD搜索 · 观影",
                  "📝 这是整合通知测试样例，不是真实转存。",
-             ]), None),
+             ])), None),
             ("🎬 《凡人修仙传》(2020)\n新入库剧集【测试】",
-             "\n".join([
+             "\n".join(_swap_source_time_lines([
                  "🕐 时间：%s" % now,
                  "📺 季集：S01 E205",
                  "📁 分类：07-国漫",
@@ -5174,9 +5197,9 @@ class MpTtdLink(_PluginBase):
                  self._integrated_plot_line(
                      "这是整合通知测试样例剧情，默认折叠在最后一行，"
                      "点开看全文，不是真实入库。"),
-             ]), None),
+             ])), None),
             ("🔄 《你是我的眼》(2015)\n洗版入库【测试】",
-             "\n".join([
+             "\n".join(_swap_source_time_lines([
                  "🕐 时间：%s" % now,
                  "📺 季集：S01 E01-E32（共32集）",
                  "📁 分类：01-国产剧",
@@ -5189,16 +5212,16 @@ class MpTtdLink(_PluginBase):
                  self._integrated_plot_line(
                      "这是整合通知测试样例剧情，默认折叠在最后一行，"
                      "点开看全文，不是真实入库。"),
-             ]), None),
+             ])), None),
             ("⚠️ 整理失败【测试】\n测试文件 S01E01.mkv",
-             "\n".join([
+             "\n".join(_swap_source_time_lines([
                  "🕐 时间：%s" % now,
                  "❗ 原因：未识别（测试样例）",
                  "🔁 已自动重试 3 次仍失败",
                  "📡 来源：115网盘 · 分享整理",
                  "点「智能整理」自动识别重整；「手动编辑」回复 TMDB ID / 片名 / 新文件名；「忽略」不再提醒。",
                  "📝 这是整合通知测试样例；按钮需开启整合通知后才响应，测试记录点「忽略」即可。",
-             ]), self._integrated_buttons("test-notify")),
+             ])), self._integrated_buttons("test-notify")),
         ]
         poster = self._integrated_test_poster()
         sent = 0
@@ -9155,7 +9178,7 @@ class MpTtdLink(_PluginBase):
                              float(tor.get("progress") or 0) * 100))
             sent = self._notify(
                 "⚠️ 下载停滞/无做种\n🎬 《%s》" % title,
-                "\n".join(lines), image=str(info.get("poster") or ""),
+                "\n".join(_swap_source_time_lines(lines)), image=str(info.get("poster") or ""),
                 category="alert")
             logger.warning(
                 f"MpTtdLink 下载停滞告警《{title}》{info.get('eps') or ''} "
@@ -10979,19 +11002,52 @@ class MpTtdLink(_PluginBase):
                     message="MP 下载提交（DownloadAdded）",
                     create_engine="mp_qb", create_channel="mp",
                     create_owner="mp_download_added",
+                    # 扬名立万漏标根因：此前只认插件直提/Manual，
+                    # 订阅定时洗版搜索（activity=search）建 claim
+                    # 时丢证据锁 unknown，通知只能兜底 MP-PT。
                     create_origin_channel=(
                         "mp_search" if (_info.get("plugin_direct")
-                                        or _info.get("source") == "Manual")
+                                        or _info.get("source") == "Manual"
+                                        or _info.get("origin_channel")
+                                        == "mp_search"
+                                        or str(_info.get(
+                                            "subscription_activity") or "")
+                                        .lower() in ("search", "mp_search"))
+                        else "mp_rss" if (
+                            _info.get("origin_channel") == "mp_rss"
+                            or str(_info.get("subscription_activity")
+                                   or "").lower()
+                            in ("refresh", "rss", "rss_refresh"))
                         else "unknown"),
                     create_trigger_type=(
                         "plugin_direct" if _info.get("plugin_direct")
                         else "manual" if _info.get("source") == "Manual"
+                        else "rss_refresh" if (
+                            _info.get("origin_channel") == "mp_rss"
+                            or str(_info.get("subscription_activity")
+                                   or "").lower()
+                            in ("refresh", "rss", "rss_refresh"))
+                        else "mp_search" if (
+                            _info.get("origin_channel") == "mp_search"
+                            or str(_info.get("subscription_activity")
+                                   or "").lower()
+                            in ("search", "mp_search"))
                         else "unknown"),
                     create_trigger_detail=(
                         "插件直提（首次订阅/补全/洗版）"
                         if _info.get("plugin_direct")
                         else "手动搜索下载"
                         if _info.get("source") == "Manual"
+                        else "RSS 推送"
+                        if (_info.get("origin_channel") == "mp_rss"
+                            or str(_info.get("subscription_activity")
+                                   or "").lower()
+                            in ("refresh", "rss", "rss_refresh"))
+                        else "定期/手动搜索（订阅洗版/补全）"
+                        if (_info.get("origin_channel") == "mp_search"
+                            or str(_info.get("subscription_activity")
+                                   or "").lower()
+                            in ("search", "mp_search"))
                         else "触发方式：未知"),
                     create_origin_detail=str(_info.get("site") or ""),
                     title=str(_info.get("title") or ""),
@@ -16055,7 +16111,7 @@ class MpTtdLink(_PluginBase):
                     lines.append(
                         "⚠️ 未补上：%d集已进候选表，MP站点与TTD暂无匹配资源，"
                         "后续监控到再下载/转存" % len(leftover))
-            return title_line, "\n".join(lines)
+            return title_line, "\n".join(_swap_source_time_lines(lines))
         lines = ["🕐 时间：%s" % datetime.now(_CST_TZ).strftime(
             "%Y-%m-%d %H:%M:%S")]
         if kind == "tv" and total_ok:
@@ -16150,7 +16206,7 @@ class MpTtdLink(_PluginBase):
                 lines.append(
                     "⚠️ 未补上：%d集已进候选表，MP站点与TTD暂无匹配资源，"
                     "后续监控到再下载/转存" % len(leftover))
-        return title_line, "\n".join(lines)
+        return title_line, "\n".join(_swap_source_time_lines(lines))
 
     # ---- 一键洗版（手动，扫 Emby 全库，宽松度同手动补全）----
 
@@ -22224,7 +22280,7 @@ class MpTtdLink(_PluginBase):
                 subscribe, tmdb_id=tmdb_id, kind=kind,
                 poster=getattr(subscribe, "poster", "")
                 or (tmdb_dict or {}).get("poster_path"))
-            self._notify(title_line, "\n".join(lines), image=_poster, category="ingest")
+            self._notify(title_line, "\n".join(_swap_source_time_lines(lines)), image=_poster, category="ingest")
             # 去重记录落库（只留 48 小时内的，防膨胀；发送失败则不记）。
             try:
                 for _season, _eps in eps_by_season.items():
@@ -30087,10 +30143,19 @@ class MpTtdLink(_PluginBase):
             _engine = str(_claim.get("engine") or "")
             _fields = MpTtdLink._claim_source_fields(_claim)
             if _engine == "mp_qb":
+                _full = _fields.get("channel_full") or "MP-PT"
+                if _fields.get("origin_channel") == "unknown":
+                    # claim 历史未知但下载行有 activity 证据时
+                    # 显具体渠道（展示层，claims 事实层不回写）。
+                    _dl_act = str((dl or {}).get(
+                        "subscription_activity") or "").lower()
+                    if _dl_act in ("search", "mp_search"):
+                        _full = "MP搜索"
+                    elif _dl_act in ("refresh", "rss", "rss_refresh"):
+                        _full = "MP-RSS"
                 return MpTtdLink._guard_notify_source(
                     _three_layer_source(
-                        "MP·站点下载",
-                        _fields.get("channel_full") or "MP-PT",
+                        "MP·站点下载", _full,
                         _fields.get("source_sub") or ""),
                     engine=_engine,
                     downloader=str((dl or {}).get("downloader") or ""),
@@ -30474,7 +30539,7 @@ class MpTtdLink(_PluginBase):
         poster = self._notify_poster(
             ctx.get("subscribe"), tmdb_id=first.get("tmdb_id"), kind=kind,
             poster=(ctx.get("tmdb_dict") or {}).get("poster_path"))
-        sent = self._notify(title_line, "\n".join(lines), image=poster,
+        sent = self._notify(title_line, "\n".join(_swap_source_time_lines(lines)), image=poster,
                             category="ingest")
         # 台账落盘：发成功记版本快照；开关关掉没发也记 skipped，
         # 避免日后开开关把旧入库补发一遍。
@@ -31440,7 +31505,7 @@ class MpTtdLink(_PluginBase):
                     seen = {}
                 if dedup_key in seen:
                     return
-                sent = self._notify(title_line, "\n".join(lines),
+                sent = self._notify(title_line, "\n".join(_swap_source_time_lines(lines)),
                                     image=poster, category="")
                 if sent:
                     seen[dedup_key] = datetime.now(_CST_TZ).isoformat(
@@ -31909,7 +31974,7 @@ class MpTtdLink(_PluginBase):
             poster=((tmdb_dict or {}).get("poster_path")
                     if tmdb_dict else "")
             or first.get("poster") or "")
-        sent = self._notify(title_line, "\n".join(lines), image=poster,
+        sent = self._notify(title_line, "\n".join(_swap_source_time_lines(lines)), image=poster,
                             category="")
         # 2.5.44：转存当下把来源/积分快照进整合台账。真入库常晚于
         # 转存且候选可能已消失/集号为空（饥饿游戏：转存通知来源对、
@@ -32962,7 +33027,7 @@ class MpTtdLink(_PluginBase):
                     kind=_media_kind(_sub))
         except Exception as err:
             logger.debug(f"MpTtdLink 整合通知失败海报解析失败（无图发送）: {err}")
-        sent = self._notify(title, "\n".join(lines), image=poster,
+        sent = self._notify(title, "\n".join(_swap_source_time_lines(lines)), image=poster,
                             category="ingest",
                             buttons=self._integrated_buttons(record_id))
         with self._integrated_lock:
