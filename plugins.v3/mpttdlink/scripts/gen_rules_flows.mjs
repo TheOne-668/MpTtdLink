@@ -15,7 +15,7 @@ g.labelingAreas.rows = strip(g.labelingAreas.rows);
 g.architectureTable.rows.push(
   [`**9. 渠道定稿 ${MARK}**`, '任意记录生成/筛选/TG', 'MpTtdLink',
    '最初获取证据；判定序 claim锁定>手动>频道>TTD搜索>MP下载>115存量',
-   '按钮 全部|MP搜索|MP-RSS|TTD搜索|频道监控|手动链接|115网盘；悬浮/TG 全称 MP-PT 主动搜索/RSS 监控；MP 无证据只显 MP-PT/站点、悬浮触发方式未知',
+   '按钮 全部|MP搜索|MP-RSS|TTD搜索|频道监控|手动链接|115网盘；来源简化「渠道 · 详情」（MP-RSS · 观众/TTD搜索 · Re0/频道监控 · Re0，渠道看触发不看归属）；MP 无证据只显 MP-PT/站点、悬浮触发方式未知',
    '整理方式 115/网盘整理·分享整理不覆盖渠道；MP/qB 严禁 TTD/旧称冒充；有 MP 历史防误补 downloader=TTD'],
   [`**10. 账本与红线 ${MARK}**`, '提交/整理/验真/洗版', 'ClaimLedger',
    'mpttd_v2 四表 claims/claim_events/points_ledger/wash_candidates；渠道字段复用 version_snapshot_json 不新建表',
