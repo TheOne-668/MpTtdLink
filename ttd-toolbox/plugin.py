@@ -125,8 +125,8 @@ PLUGIN_MANIFEST = {
     "schema_version": 1,
     "id": "mp-ttd-link-toolbox",
     "name": "MP-TTD联动工具箱",
-    "version": "2.4.4",
-    "description": "ttd-toolbox（MP-TTD联动工具箱），与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对。TTD 订阅作纯搜索发现池（默认停用自动转存）；Re0 解锁 gate（解锁门控）接入 MP 统一认领账本，暂停(S)同时阻断免费与付费，免费/0 分（含积分未知按 0 分尝试并强制 max_points=0 硬顶）经认领防重转存，付费仅确实缺集时解锁。v2.4.2 新增 115 分享 STRM 批次台账：触发前快照源目录清单与 115 原始返回（脱敏），日志识别每批、整理结果回填、异常备注库里是否已有，日报合并与红项报警，保留 90 天。 v2.4.3 分享 STRM 真失败台账回传 MpTtdLink 快捷配置显示（违规且库里没有标红，删新留旧不算失败）。",
+    "version": "2.4.6",
+    "description": "ttd-toolbox（MP-TTD联动工具箱），与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对。TTD 订阅作纯搜索发现池（默认停用自动转存）；Re0 解锁 gate（解锁门控）接入 MP 统一认领账本，暂停(S)同时阻断免费与付费，免费/0 分（含积分未知按 0 分尝试并强制 max_points=0 硬顶）经认领防重转存，付费仅确实缺集时解锁。v2.4.2 新增 115 分享 STRM 批次台账：触发前快照源目录清单与 115 原始返回（脱敏），日志识别每批、整理结果回填、异常备注库里是否已有，日报合并与红项报警，保留 90 天。 v2.4.3 分享 STRM 真失败台账回传 MpTtdLink 快捷配置显示（违规且库里没有标红，删新留旧不算失败）。 v2.4.5 日报排版优化：标题红黄绿圆点+结论词，整理结果用新入库/洗版入库/保留旧版（删新），差额标注构成。 v2.4.6 日报触发标注修正（03:30定时、重启/手动/未知按真实行为）+空行分段排版。",
     "author": "TheOne-668",
     "timeout": 900,
     "ui": {
@@ -2739,6 +2739,11 @@ def _re0_v2_claim(mp_base, mp_token, *, sid, tmdb_id, season, eps, slug, title,
         "sid": sid, "media_type": media_type or "tv", "tmdb_id": tmdb_id,
         "season": season, "episodes": list(eps or []),
         "purpose": "gapfill", "owner": "re0_gate", "source": "re0",
+        # 渠道看触发行为：Re0 频道帖推来=频道监控（详情 Re0），
+        # 不是 TTD 主动搜索。
+        "origin_channel": "channel_monitor",
+        "trigger_type": "channel_monitor",
+        "trigger_detail": "频道新帖命中",
         "slug": slug, "title": title, "free": bool(free),
         "points": 0 if free else int(points or 0),
         "points_known": bool(points_known), "is_unlocked": bool(is_unlocked),
@@ -3894,14 +3899,25 @@ _SL_LOG_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\.\d+)? - (\S+) - (\w+) - (.*)$")
 
 
+def _sl_dt(ts):
+    from datetime import datetime
+    try:
+        return datetime.strptime(str(ts), "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return datetime.min
+
+
 def _sl_parse_log_lines(lines):
     """解析 [115自建分享STRM] 日志行 -> 批次列表（纯函数，供测试）。
 
-    触发分类：logger=server 为手动（网页触发）；带「定时扫描结果/异常」
-    为定时；其余 __mp_main__ 中断批次标 scheduled_or_restart，不猜是升级。
+    触发分类（看行为不看日志措辞）：logger=server 为手动（网页触发）；
+    每日 03:30 固定批为定时；TTD 启动标记后 180 秒内开始的批次为重启
+    （重启后立即扫描，日志仍写「定时扫描结果」不作数）；无启动证据且
+    带「定时扫描结果/异常」为定时器到期；其余标 unknown，不猜。
     """
     batches = []
     cur = None
+    last_startup = None
 
     def _close(status=None):
         nonlocal cur
@@ -3922,10 +3938,19 @@ def _sl_parse_log_lines(lines):
         nonlocal cur
         if cur is not None:
             _close()
+        if logger == "server":
+            trigger = "manual"
+        elif ts[11:16] == "03:30":
+            trigger = "scheduled"
+        elif last_startup is not None and 0 <= (
+                _sl_dt(ts) - _sl_dt(last_startup)).total_seconds() <= 180:
+            trigger = "restart"
+        else:
+            trigger = "unknown"
         cur = {
             "batch_id": "", "started_at": ts, "finished_at": "",
             "logger": logger,
-            "trigger": "manual" if logger == "server" else "scheduled_or_restart",
+            "trigger": trigger,
             "status": "running", "first_level": first_level,
             "folder_id": "", "root_name": "", "scan_client": "",
             "scan_files": None, "unique_files": None,
@@ -3938,13 +3963,16 @@ def _sl_parse_log_lines(lines):
         }
 
     for line in lines:
-        if "115自建分享STRM" not in line:
-            continue
         m = _SL_LOG_RE.match(line.strip())
         if not m:
             continue
         ts = "%s %s" % (m.group(1), m.group(2))
         logger, msg = m.group(3), m.group(5)
+        if "115分享STRM格式迁移" in msg and "启动检查" in msg:
+            last_startup = ts
+            continue
+        if "115自建分享STRM" not in line:
+            continue
         mm = re.search(r"已记录监控文件夹第一层项目\s*(\d+)\s*个", msg)
         if mm:
             _start(ts, logger, int(mm.group(1)))
@@ -3989,7 +4017,8 @@ def _sl_parse_log_lines(lines):
         mm = re.search(r"定时扫描结果：(\S+)", msg)
         if mm:
             cur["log_result"] = mm.group(1)
-            cur["trigger"] = "scheduled"
+            if cur["trigger"] == "unknown":
+                cur["trigger"] = "scheduled"
             if not cur["finished_at"]:
                 cur["finished_at"] = ts
             _close()
@@ -3997,7 +4026,8 @@ def _sl_parse_log_lines(lines):
         mm = re.search(r"定时扫描异常[:：]\s*(.+)$", msg)
         if mm:
             cur["error"] = mm.group(1).strip()[:300]
-            cur["trigger"] = "scheduled"
+            if cur["trigger"] == "unknown":
+                cur["trigger"] = "scheduled"
             cur["finished_at"] = ts
             _close("conflict" if cur["status"] == "conflict" else "failed")
             continue
@@ -4359,56 +4389,88 @@ def _sl_reconcile(batch, items, organize_records, library_index, now_ts):
 
 
 _SL_TRIGGER_TEXT = {"manual": "手动", "scheduled": "定时",
-                    "scheduled_or_restart": "定时/重启"}
+                    "restart": "重启", "unknown": "未知",
+                    "scheduled_or_restart": "未知"}
 _SL_STATUS_TEXT = {"completed": "完成", "empty": "空批", "conflict": "冲突中止",
                    "failed": "失败", "interrupted": "中断", "running": "进行中"}
 
 
+_SL_ORGANIZE_TEXT = {"success": "新入库", "replace": "洗版入库",
+                     "deleted": "保留旧版（删新）", "ignored": "忽略",
+                     "failed": "失败", "error": "失败"}
+
+
+def _sl_organize_text(counts):
+    counts = counts or {}
+    parts = ["新入库%d" % counts.get("success", 0),
+             "洗版入库%d" % counts.get("replace", 0),
+             "保留旧版（删新）%d" % counts.get("deleted", 0)]
+    for k in sorted(counts):
+        if k not in ("success", "replace", "deleted") and counts[k]:
+            parts.append("%s%d" % (_SL_ORGANIZE_TEXT.get(k, "其他"), counts[k]))
+    return " ".join(parts)
+
+
+def _sl_gap_text(batch, detail):
+    """扫描与生成差额构成：跳过 + 非视频/字幕（或未解释），对平才标注。"""
+    scan = batch.get("scan_files")
+    if scan is None or batch.get("status") != "completed":
+        return ""
+    gen = (batch.get("video_generated") or 0) + (batch.get("subtitle_generated") or 0)
+    gap = scan - gen
+    if gap <= 0:
+        return ""
+    skipped = (batch.get("skipped_video") or 0) + (batch.get("skipped_subtitle") or 0)
+    anomaly = len((detail or {}).get("anomalies") or [])
+    other = gap - skipped - anomaly
+    bits = []
+    if skipped:
+        bits.append("跳过%d" % skipped)
+    if anomaly:
+        bits.append("异常%d" % anomaly)
+    if other > 0:
+        bits.append("非视频/字幕%d" % other)
+    if not bits:
+        bits.append("未解释%d" % gap)
+    return "未生成%d（%s）" % (gap, "·".join(bits))
+
+
 def _sl_batch_line(batch, detail):
-    head = "批次 %s（%s·%s）" % (
-        str(batch.get("started_at") or "")[5:16],
-        _SL_TRIGGER_TEXT.get(batch.get("trigger"), batch.get("trigger") or "?"),
-        _SL_STATUS_TEXT.get(batch.get("status"), batch.get("status") or "?"))
+    started = str(batch.get("started_at") or "")
+    head = "%s%s触发" % (started[11:16],
+                         _SL_TRIGGER_TEXT.get(batch.get("trigger"), ""))
     if batch.get("status") == "empty":
-        return head + "：源目录为空，无文件"
+        return head + "｜源目录为空，无文件"
+    gen = (batch.get("video_generated") or 0) + (batch.get("subtitle_generated") or 0)
     parts = []
     if batch.get("scan_files") is not None:
-        parts.append("扫描 %d" % batch["scan_files"])
-    if batch.get("video_generated") is not None:
-        parts.append("生成视频 %d/字幕 %d" % (batch["video_generated"],
-                                            batch.get("subtitle_generated") or 0))
-    if (batch.get("skipped_video") or 0) + (batch.get("skipped_subtitle") or 0):
-        parts.append("跳过 %d" % ((batch.get("skipped_video") or 0)
-                                 + (batch.get("skipped_subtitle") or 0)))
-    if batch.get("cleaned_first_level") is not None:
-        parts.append("已清理源第一层 %d 个" % batch["cleaned_first_level"])
-    if detail:
-        counts = detail.get("organize_counts") or {}
-        if counts:
-            parts.append("整理 " + "/".join(
-                "%s %d" % (k, counts[k]) for k in sorted(counts)))
-        if detail.get("anomalies"):
-            parts.append("异常 %d" % len(detail["anomalies"]))
-    if batch.get("snapshot_confidence"):
-        parts.append("清单%s" % batch["snapshot_confidence"])
-    else:
-        parts.append("无触发前清单")
+        parts.append("扫描%d生成%d" % (batch["scan_files"], gen))
+    gap = _sl_gap_text(batch, detail)
+    if gap:
+        parts.append(gap)
+    counts = (detail or {}).get("organize_counts") or {}
+    if counts or batch.get("status") == "completed":
+        parts.append(_sl_organize_text(counts))
+    if batch.get("status") not in ("completed", "empty"):
+        parts.append(_SL_STATUS_TEXT.get(batch.get("status"),
+                                         batch.get("status") or "?"))
     if batch.get("error"):
         parts.append("错误 %s" % batch["error"])
-    return head + "：" + "，".join(parts)
+    return head + "｜" + "｜".join(parts)
 
 
 def _sl_anomaly_line(a):
+    name = a.get("rel_path") or a.get("name") or "?"
     if a.get("violation") and a.get("library_has") == 0:
-        tag = "🔴 违规且库里没有（待哥哥决定补实体库、不再做分享）"
+        line = "🔴 %s｜违规且库里没有，需决定补实体库" % name
     elif a.get("violation"):
-        tag = "🟠 违规（库里已有）"
+        line = "🟡 %s｜违规，库里已有，不用立即处理" % name
     else:
-        tag = "🟡 未解释异常"
-    line = "%s %s" % (tag, a.get("rel_path") or a.get("name") or "?")
+        line = "🟡 %s｜未解释异常，不用立即处理" % name
     if a.get("violation_evidence"):
-        line += "｜115 原始提示：%s" % a["violation_evidence"]
-    line += "｜%s" % (a.get("library_match") or "库内未核对")
+        line += "｜115原始提示：%s" % a["violation_evidence"]
+    if a.get("library_match"):
+        line += "｜%s" % a["library_match"]
     return line
 
 
@@ -4420,35 +4482,55 @@ def _sl_render_daily_report(report_date, entries, pending):
     total_anomaly = sum(len(d.get("anomalies") or []) for _, d in entries if d)
     total_red = sum((d or {}).get("red_count") or 0 for _, d in entries)
     all_diffs = [x for _, d in entries if d for x in (d.get("diffs") or [])]
-    icon = "🔴" if total_red else ("🟡" if (total_anomaly or all_diffs) else "🟢")
-    lines = ["%s 115 分享 STRM 批次台账日报（%s）" % (icon, report_date),
-             "合并 %d 批：扫描 %d，生成 STRM %d，异常 %d，违规且库里没有 %d"
-             % (len(entries), total_scan, total_gen, total_anomaly, total_red)]
+    if total_red:
+        icon, verdict = "🔴", "需决定补实体库"
+    elif total_anomaly or all_diffs or pending:
+        icon, verdict = "🟡", "有异常待观察"
+    else:
+        icon, verdict = "🟢", "全部正常"
+    sections = [["%s 115分享STRM日报·%s·%s"
+                 % (icon, str(report_date)[5:], verdict)],
+                ["扫描%d·生成%d·异常%d·违规待补%d"
+                 % (total_scan, total_gen, total_anomaly, total_red)]]
     if not entries:
-        lines.append("今日无分享批次（源目录未触发或 TTD 未运行，请留意）。")
-    for batch, detail in entries:
-        lines.append(_sl_batch_line(batch, detail))
-        for diff in (detail or {}).get("diffs") or []:
-            lines.append("⚠️ 差额对不平：%s" % diff)
-        anomalies = (detail or {}).get("anomalies") or []
-        for a in anomalies[:50]:
-            lines.append(_sl_anomaly_line(a))
-        if len(anomalies) > 50:
-            lines.append("…异常共 %d 条，其余见台账数据库" % len(anomalies))
-    for batch in pending:
-        lines.append("⏳ 未定稿（整理未收尾，下期日报补报）：%s"
-                     % _sl_batch_line(batch, None))
-    lines.append("口径：只有 115 原始提示明确违规才标违规，其余异常标未解释不猜；"
-                 "台账保留 90 天。")
-    return "\n".join(lines)
+        sections[1].append("今日无分享批次（源目录未触发或 TTD 未运行，请留意）。")
+    anomalies = [a for _, d in entries if d
+                 for a in (d.get("anomalies") or [])]
+    reds = [a for a in anomalies
+            if a.get("violation") and a.get("library_has") == 0]
+    yellows = [a for a in anomalies if a not in reds]
+    alert = [_sl_anomaly_line(a) for a in reds[:50]]
+    if len(reds) > 50:
+        alert.append("…违规待补共%d条，其余见台账" % len(reds))
+    alert += [_sl_anomaly_line(a) for a in yellows[:20]]
+    if len(yellows) > 20:
+        alert.append("…其他异常共%d条，其余见台账" % len(yellows))
+    alert += ["🟡 差额对不平：%s" % diff for diff in all_diffs]
+    if alert:
+        sections.append(alert)
+    detail_lines = [_sl_batch_line(batch, detail)
+                    for batch, detail in entries]
+    detail_lines += ["⏳ 未定稿（整理未收尾，下期补报）：%s"
+                     % _sl_batch_line(batch, None) for batch in pending]
+    if detail_lines:
+        sections.append(detail_lines)
+    foot = []
+    no_snap = sum(1 for b, _ in entries if not b.get("snapshot_confidence"))
+    if no_snap:
+        foot.append("其中%d批无触发前清单，异常只能标未解释、不猜违规。" % no_snap)
+    foot.append("口径：扫描含全部文件，生成只计视频/字幕 STRM；"
+                "只有115原始提示明确违规才标违规，台账保留90天。")
+    sections.append(foot)
+    return "\n\n".join("\n".join(sec) for sec in sections)
 
 
 def _sl_render_alarm(batch, detail):
-    lines = ["🔴 115 分享 STRM 批次报警（%s）"
-             % str(batch.get("started_at") or "")[:16],
+    started = str(batch.get("started_at") or "")
+    lines = ["🔴 115分享STRM报警·%s %s·需决定补实体库"
+             % (started[5:10], started[11:16]),
              _sl_batch_line(batch, detail)]
     for diff in (detail or {}).get("diffs") or []:
-        lines.append("⚠️ 差额对不平：%s" % diff)
+        lines.append("🟡 差额对不平：%s" % diff)
     for a in ((detail or {}).get("anomalies") or [])[:50]:
         if a.get("violation") or (detail or {}).get("diffs"):
             lines.append(_sl_anomaly_line(a))
@@ -4474,7 +4556,9 @@ def _sl_read_log_lines(data_dir):
         try:
             with open(f, encoding="utf-8", errors="ignore") as fh:
                 lines.extend(ln.rstrip("\n") for ln in fh
-                             if "115自建分享STRM" in ln)
+                             if "115自建分享STRM" in ln
+                             or ("115分享STRM格式迁移" in ln
+                                 and "启动检查" in ln))
         except OSError:
             continue
     return lines, ""

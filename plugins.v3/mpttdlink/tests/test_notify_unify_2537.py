@@ -37,7 +37,7 @@ sent.clear(); obj._integrated_download_notify(data)
 t=sent['text']; print(sent['title']); print(t)
 # 2.5.45/2.5.52 定稿：片名第一行、动作第二行，图标后加空格
 assert sent['title']=='⏬ 《社交清算》(2026)\n开始下载',sent['title']
-for frag in ['📁 分类：05-外语电影','♻️ Hit&Run：否','⭐ 评分：6.7','📚 类型：电影 · 剧情','📡 来源：MP·站点下载（MP-PT · 馒头）','🎬 TMDB：1281331']:
+for frag in ['📁 分类：05-外语电影','♻️ Hit&Run：否','⭐ 评分：6.7','📚 类型：电影 · 剧情','📡 来源：MP-PT · 馒头','🎬 TMDB：1281331']:
     assert frag in t,frag
 # 2.5.51 定稿：积分行只有 Re0 显示
 assert '🪙 积分' not in t

@@ -114,7 +114,7 @@ class IntegratedNotify2520Test(unittest.TestCase):
         self.assertIn("新入库剧集", plugin.sent[0]["title"])
         self.assertNotIn(plugin.sent[0]["title"], text)
         self.assertIn("S01 E1《第一集》", text)
-        self.assertIn("TTD·115网盘整理（频道监控 · 频道甲）", text)
+        self.assertIn("频道监控 · 频道甲", text)
         self.assertIn("TMDB：12345", text)
         self.assertTrue(text.rstrip().endswith(
             "<blockquote expandable>📝 剧情：剧情简介</blockquote>"), text)

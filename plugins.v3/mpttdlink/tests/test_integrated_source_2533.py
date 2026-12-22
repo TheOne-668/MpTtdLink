@@ -10,12 +10,12 @@ class SourcePoints2533(unittest.TestCase):
     def test_re0_with_sid_detailed_source(self):
         label = P._integrated_source_label(
             {"path_kind": "ttd115"}, {"cand_source": "re0"}, {}, {}, 814)
-        self.assertEqual(label, "TTD·115网盘整理（TTD搜索 · Re0）")
+        self.assertEqual(label, "TTD搜索 · Re0")
 
     def test_sid_alone_origin_unknown_2536(self):
         label = P._integrated_source_label(
             {"path_kind": "ttd115"}, {}, {}, {}, 814)
-        self.assertEqual(label, "TTD·115网盘整理（未知）")
+        self.assertEqual(label, "未知")
 
     def test_transferred_tpl_carries_points(self):
         plugin = new_plugin(MOD)

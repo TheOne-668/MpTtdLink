@@ -20,11 +20,11 @@ const nc = normalizeRecord({
   origin_source: "主动订阅 · 观影",
 }, "cloud", {})
 assert.equal(nc.source_cat, "主动订阅", "内部口径不变")
-assert.ok(originTip(nc).includes("最初来源：TTD 搜索 / 观影"), originTip(nc))
+assert.ok(originTip(nc).includes("最初来源：TTD搜索 / 观影"), originTip(nc))
 assert.ok(!originTip(nc).includes("主动订阅"), originTip(nc))
 const tipRows = recTimeTip(nc)
 const origRow = tipRows.find((x) => x.label === "最初来源")
-assert.equal(origRow && origRow.value, "TTD 搜索 / 观影")
+assert.equal(origRow && origRow.value, "TTD搜索 / 观影")
 
 // 三处渲染走 dispSourceCat
 const rec = fs.readFileSync(new URL("../frontend/src/components/RecordsCard.vue", import.meta.url), "utf8")

@@ -112,7 +112,7 @@ class WritebackNotifyGuardTest(unittest.TestCase):
     def test_notify_guard_strips_ttd_tail_for_qb(self):
         """2: mp_qb/qb 通知来源严禁 MpTtdLink-TTD/Re0/TTD。"""
         label = P._guard_notify_source(
-            "MP·站点下载（MpTtdLink-TTD · TTD）",
+            "MpTtdLink-TTD · TTD",
             engine="mp_qb", site="馒头")
         self.assertNotIn("TTD", label)
         self.assertIn("馒头", label)

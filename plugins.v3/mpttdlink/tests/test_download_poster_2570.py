@@ -96,7 +96,7 @@ class DownloadPoster2570Test(unittest.TestCase):
         self.assertIn("p5KiZq5MtGExUhmgPbpwiGFzALt.jpg", msg["image"])
         for needle in ("分类：04-华语电影", "评分：7.7",
                        "类型：电影 · 动作、喜剧", "TMDB：51533",
-                       "来源：MP·站点下载（MP-PT · UBits）"):
+                       "来源：MP-PT · UBits"):
             self.assertIn(needle, msg["text"])
 
     def test_movie_not_mislabeled_tv_by_episode(self):

@@ -2,7 +2,7 @@
 
 ttd-toolbox（MP-TTD联动工具箱），与仓库根目录 MoviePilot 侧 **MpTtdLink 插件（MP-TTD联动）** 成对的 TgtoDrive（TTD）侧插件。只装 MP 侧会缺一半：TTD 媒体订阅的定时到期检查、缺集对账、Re0 按缺集解锁都在这一侧。
 
-当前版本 **2.4.4**，纯 Python 标准库，无第三方依赖。许可证 GPL-3.0（见仓库根目录 `LICENSE`）。
+当前版本 **2.4.6**，纯 Python 标准库，无第三方依赖。许可证 GPL-3.0（见仓库根目录 `LICENSE`）。
 
 三件套一并安装：MpTtdLink 插件（MP-TTD联动，MoviePilot 侧）+ 本工具箱（TTD 侧）+ 订阅助手自用版（SubscribeAssistantPlus，MoviePilot 侧，管订阅生命周期与洗版时限）。聚合通知开启后，TTD 侧请关「网盘整理入库」与「STRM 明细」通知，保留分享整理通知（见仓库根目录 README「聚合通知与旧通知关闭清单」）。
 

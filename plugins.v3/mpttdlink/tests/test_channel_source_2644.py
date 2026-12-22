@@ -19,13 +19,13 @@ class ClassifyTest(unittest.TestCase):
                          "mp_search")
         r = C({"mp": True, "site": "天空", "activity": "search"})
         self.assertEqual((r["display_cat"], r["channel_full"]),
-                         ("MP搜索", "MP-PT 主动搜索"))
+                         ("MP搜索", "MP搜索"))
 
     def test_mp_rss_refresh(self):
         r = C({"mp": True, "site": "观众", "activity": "refresh"})
         self.assertEqual((r["origin_channel"], r["display_cat"],
                           r["channel_full"], r["trigger_detail"]),
-                         ("mp_rss", "MP-RSS", "MP-PT RSS 监控", "RSS 推送"))
+                         ("mp_rss", "MP-RSS", "MP-RSS", "RSS 推送"))
 
     def test_mp_unknown_history_no_guess(self):
         r = C({"mp": True, "site": "馒头"})
@@ -100,29 +100,29 @@ class TgLabelTest(unittest.TestCase):
         self.assertEqual(
             L({"path_kind": "mp_local"}, {}, {},
               {"note_source": "Manual", "site": "馒头", "downloader": "qb"}, 1),
-            "MP·站点下载（MP-PT 主动搜索 · 馒头）")
+            "MP搜索 · 馒头")
         self.assertEqual(
             L({"path_kind": "mp_local"}, {}, {},
               {"note_source": "Subscribe", "site": "观众",
                "subscription_activity": "refresh", "downloader": "qb"}, 1),
-            "MP·站点下载（MP-PT RSS 监控 · 观众）")
+            "MP-RSS · 观众")
         self.assertEqual(
             L({"path_kind": "mp_local"}, {}, {},
               {"note_source": "Subscribe", "site": "馒头",
                "downloader": "qb"}, 1),
-            "MP·站点下载（MP-PT · 馒头）")
+            "MP-PT · 馒头")
         self.assertEqual(
             L({"path_kind": "ttd115"}, {"cand_source": "guanying"}, {}, {}, 1),
-            "TTD·115网盘整理（TTD搜索 · 观影）")
+            "TTD搜索 · 观影")
         D = M.MpTtdLink._integrated_download_source
         self.assertEqual(D({"source": "Subscribe", "has_subscription": True,
                             "site": "观众"})[0],
-                         "MP·站点下载（MP-PT · 观众）")
+                         "MP-PT · 观众")
         self.assertEqual(D({"source": "Manual", "site": "馒头"})[0],
-                         "MP·站点下载（MP-PT 主动搜索 · 馒头）")
+                         "MP搜索 · 馒头")
         # 防污染：mp_qb 串标重建不带 TTD/主动订阅
         g = M.MpTtdLink._guard_notify_source(
-            "TTD·115网盘整理（TTD搜索 · Re0）", engine="mp_qb", site="馒头")
+            "TTD搜索 · Re0", engine="mp_qb", site="馒头")
         self.assertNotIn("TTD", g)
         self.assertNotIn("主动订阅", g)
 

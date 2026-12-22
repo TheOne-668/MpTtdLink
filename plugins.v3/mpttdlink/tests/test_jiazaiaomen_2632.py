@@ -73,9 +73,9 @@ class LedgerWash2632Test(unittest.TestCase):
         }}
         self.assertEqual(P._wash_integrated_ledger_sources(data), 3)
         self.assertEqual(data["items"]["tv:279592:1:5"]["source"],
-                         "MP·站点下载（主动订阅 · 馒头）")
+                         "MP-PT · 馒头")
         self.assertEqual(data["items"]["tv:279592:1:6"]["source"],
-                         "MP·站点下载（主动订阅 · 馒头）")
+                         "MP-PT · 馒头")
         self.assertNotIn("MpTtdLink-TTD",
                          data["items"]["tv:1:1:1"]["source"])
         # 幂等

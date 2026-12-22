@@ -70,7 +70,19 @@ class ParseLogTest(unittest.TestCase):
         self.assertEqual(tb._sl_parse_log_lines(EMPTY)[0]["status"], "empty")
         b = tb._sl_parse_log_lines(INTERRUPTED)[0]
         self.assertEqual(b["status"], "interrupted")
-        self.assertEqual(b["trigger"], "scheduled_or_restart")
+        self.assertEqual(b["trigger"], "scheduled")
+
+    def test_restart_batch_not_scheduled(self):
+        lines = [
+            "2026-12-21 12:15:04.002 - __mp_main__ - INFO - [115分享STRM格式迁移，迁移期间无法进行其他操作，请耐心等待] 启动检查：将在 Web 服务启动前迁移旧格式",
+            "2026-12-21 12:15:22.514 - __mp_main__ - INFO - [115自建分享STRM] 已记录监控文件夹第一层项目 20 个",
+            "2026-12-21 12:15:57.190 - __mp_main__ - INFO - [115自建分享STRM] 完成：视频 11，字幕 0，跳过视频 0，跳过字幕 0，已清理本轮第一层项目 20 个，删除请求 1 次",
+            "2026-12-21 12:15:57.197 - __mp_main__ - INFO - [115自建分享STRM] 定时扫描结果：completed",
+        ]
+        self.assertEqual(tb._sl_parse_log_lines(lines)[0]["trigger"], "restart")
+
+    def test_unknown_empty_batch(self):
+        self.assertEqual(tb._sl_parse_log_lines(EMPTY)[0]["trigger"], "unknown")
 
     def test_batch_id_idempotent(self):
         a = tb._sl_parse_log_lines(SCHEDULED)[0]["batch_id"]
@@ -188,10 +200,55 @@ class ReportTest(unittest.TestCase):
         detail = {"anomalies": [anomaly], "red_count": 1, "diffs": [],
                   "organize_counts": {"success": 2}}
         text = tb._sl_render_daily_report("2026-12-21", [(batch, detail)], [])
-        self.assertIn("🔴", text)
-        self.assertIn("违规且库里没有 1", text)
-        self.assertIn("待哥哥决定补实体库", text)
-        self.assertIn("合并 1 批", text)
+        self.assertTrue(text.startswith("🔴 115分享STRM日报·12-21·需决定补实体库"))
+        self.assertIn("扫描3·生成2·异常1·违规待补1", text)
+        self.assertIn("需决定补实体库", text)
+        self.assertIn("新入库2 洗版入库0 保留旧版（删新）0", text)
+        self.assertNotIn("success", text)
+        # 红灯清单置顶：违规行在批次行之前
+        self.assertLess(text.index("违规且库里没有"), text.index("03:30"))
+
+    def test_daily_report_green_gap_annotation(self):
+        # 2026-12-21 真实三批：扫描531生成529，差2在12:15批（非视频/字幕）
+        def b(t, scan, gen):
+            return {"started_at": t, "trigger": "scheduled",
+                    "status": "completed", "scan_files": scan,
+                    "video_generated": gen, "subtitle_generated": 0,
+                    "skipped_video": 0, "skipped_subtitle": 0}
+        entries = [
+            (b("2026-12-21 03:30:28", 184, 184),
+             {"anomalies": [], "red_count": 0, "diffs": [],
+              "organize_counts": {"deleted": 166, "replace": 5, "success": 13}}),
+            (b("2026-12-21 12:15:22", 13, 11),
+             {"anomalies": [], "red_count": 0, "diffs": [],
+              "organize_counts": {"success": 10, "deleted": 1}}),
+            (b("2026-12-21 23:24:53", 334, 334),
+             {"anomalies": [], "red_count": 0, "diffs": [],
+              "organize_counts": {"deleted": 332, "success": 2}}),
+        ]
+        text = tb._sl_render_daily_report("2026-12-21", entries, [])
+        self.assertTrue(text.startswith("🟢 115分享STRM日报·12-21·全部正常"))
+        self.assertIn("扫描531·生成529·异常0·违规待补0", text)
+        self.assertIn("12:15定时触发｜扫描13生成11｜未生成2（非视频/字幕2）"
+                      "｜新入库10 洗版入库0 保留旧版（删新）1", text)
+        self.assertIn("03:30定时触发｜扫描184生成184"
+                      "｜新入库13 洗版入库5 保留旧版（删新）166", text)
+        self.assertEqual(text.count("无触发前清单"), 1)
+        for word in ("success", "replace", "deleted"):
+            self.assertNotIn(word, text)
+
+    def test_daily_report_yellow(self):
+        batch = {"started_at": "2026-12-21 03:30:28", "trigger": "scheduled",
+                 "status": "completed", "scan_files": 5, "video_generated": 4,
+                 "subtitle_generated": 0, "skipped_video": 0,
+                 "skipped_subtitle": 0, "snapshot_confidence": "高置信"}
+        anomaly = _item("9", "y.mkv", "电影/y.mkv", 300)
+        anomaly.update({"library_has": 1, "library_match": "库里已有"})
+        detail = {"anomalies": [anomaly], "red_count": 0, "diffs": [],
+                  "organize_counts": {"success": 4}}
+        text = tb._sl_render_daily_report("2026-12-21", [(batch, detail)], [])
+        self.assertTrue(text.startswith("🟡 115分享STRM日报·12-21·有异常待观察"))
+        self.assertIn("未生成1（异常1）", text)
 
     def test_identity_parse(self):
         ident = tb._sl_parse_identity(

@@ -84,7 +84,7 @@ class DownloadNotify2522Test(unittest.TestCase):
                        "洗版：", "高码", "做种：42", "发布：2026-12-18",
                        "免费剩余：6天", "促销：2X免费", "Hit&Run：是",
                        "标签：国语、中字", "名称：", "描述：",
-                       "来源：MP·站点下载（MP-PT · 洗版 · 天空）"):
+                       "来源：MP-PT · 天空"):
             self.assertIn(needle, text)
         # 2.5.51 定稿：积分行只有 Re0 资源显示，MP 站点下载不显示
         self.assertNotIn("积分：", text)
@@ -103,7 +103,7 @@ class DownloadNotify2522Test(unittest.TestCase):
         plugin._integrated_download_notify(ev)
         self.assertEqual(len(plugin.sent), 1)
         self.assertIn("开始下载", plugin.sent[0]["title"])
-        self.assertIn("MP-PT 主动搜索", plugin.sent[0]["text"])
+        self.assertIn("MP搜索", plugin.sent[0]["text"])
         # reused 不发
         plugin._integrated_download_notify(
             download_event(hash="manual2", task_action="reused"))
@@ -164,7 +164,7 @@ class TransferNotify2522Test(unittest.TestCase):
         msg = plugin.sent[0]
         self.assertIn("新转存剧集", msg["title"])
         self.assertNotIn(msg["title"], msg["text"])
-        self.assertIn("TTD·115转存（TTD搜索 · Re0）", msg["text"])
+        self.assertIn("TTD搜索 · Re0", msg["text"])
         self.assertIn("积分：3分", msg["text"])
         self.assertIn("S01 E1", msg["text"])
         self.assertTrue(msg.get("image"))
