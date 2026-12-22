@@ -782,8 +782,15 @@ function statusBadgeStyle(statusText, isFailed = false) {
 // 手动链接|115网盘；悬浮/TG 全称 MP-PT 主动搜索/MP-PT RSS 监控；
 // MP 历史无触发证据记录列只显 MP-PT/站点，悬浮写触发方式：未知。
 const CHANNEL_COMPACT = { mp_search: "MP搜索", mp_rss: "MP-RSS", ttd_search: "TTD搜索", channel_monitor: "频道监控", manual_link: "手动链接", pan115_stock: "115网盘", unknown: "MP-PT" };
-const CHANNEL_FULL = { mp_search: "MP-PT 主动搜索", mp_rss: "MP-PT RSS 监控", ttd_search: "TTD 搜索", channel_monitor: "频道监控", manual_link: "手动链接", pan115_stock: "115 网盘", unknown: "MP-PT" };
+const CHANNEL_FULL = { mp_search: "MP搜索", mp_rss: "MP-RSS", ttd_search: "TTD搜索", channel_monitor: "频道监控", manual_link: "手动链接", pan115_stock: "115网盘", unknown: "MP-PT" };
 function channelCodeOf(r) {
+  // 渠道看触发行为不看归属：re0_gate=Re0 频道帖推来→频道监控，
+  // 存量旧标 ttd_search 也按此重分类；TTD 主动搜到 Re0 仍 TTD搜索。
+  const owner = String((r && (r.owner || r.claim_owner)) || "").trim().toLowerCase();
+  const trig = String((r && r.trigger_type) || "").trim().toLowerCase();
+  if (owner === "re0_gate" || trig === "channel_monitor" || trig === "re0_gate") return "channel_monitor";
+  const act = String((r && r.subscription_activity) || "").trim().toLowerCase();
+  if (["refresh", "rss", "rss_refresh"].includes(act)) return "mp_rss";
   const code = String((r && r.origin_channel) || "").trim();
   if (CHANNEL_COMPACT[code]) return code;
   const cat = String((r && r.source_cat) || "").trim();
@@ -854,8 +861,14 @@ function dispSourceCat(cat) {
   return c;
 }
 function dispSourceText(s) {
-  return cleanOriginDetail(String(s ?? "").replace(/主动订阅/g, "TTD搜索")
+  let t = cleanOriginDetail(String(s ?? "").replace(/主动订阅/g, "TTD搜索")
     .replace(/115频道监控/g, "频道监控"));
+  // 来源简化：旧三层「MP·站点下载（MP-PT·观众）」→「MP-PT · 观众」，
+  // 「TTD·115网盘整理（频道监控 · Re0）」→「频道监控 · Re0」。
+  t = t.replace(/^(?:MP·站点下载|TTD·115(?:网盘整理|转存))（(.+)）$/, "$1")
+    .replace(/MP-PT 主动搜索/g, "MP搜索").replace(/MP-PT RSS 监控/g, "MP-RSS")
+    .replace(/TTD 搜索/g, "TTD搜索");
+  return t;
 }
 function splitSource(source, sourceCat, sourceSub) {
   const cat = String(sourceCat ?? "").trim();

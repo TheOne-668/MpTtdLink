@@ -204,6 +204,7 @@
                       <div class="d-flex justify-center flex-wrap ga-1">
                         <v-btn size="small" v-bind="choiceBtnProps(choiceOf(plan), 'mp', '68px')" :disabled="!(plan.mp_plan && plan.mp_plan.covered_count > 0) || pendingKey === plan.key" @click.stop="setChoice(plan, 'mp')"> MP </v-btn>
                         <v-btn size="small" v-bind="choiceBtnProps(choiceOf(plan), 'ttd', '68px')" :title="ttdChoiceTip(plan)" :disabled="!(plan.ttd_plan && plan.ttd_plan.covered_count > 0) || pendingKey === plan.key" @click.stop="setChoice(plan, 'ttd')"> TTD </v-btn>
+                        <v-btn v-if="mode !== 'wash' && plan.mixed_plan && plan.mixed_plan.is_mixed" size="small" v-bind="choiceBtnProps(choiceOf(plan), 'mixed', '68px')" :title="`同池混搭：MP+TTD 按集分配，覆盖 ${plan.mixed_plan.covered_count} 集 · ${plan.mixed_plan.total_points} 分${plan.mixed_plan.low_health ? ' · 含低做种风险' : ''}`" :disabled="pendingKey === plan.key" @click.stop="setChoice(plan, 'mixed')"> 混搭 </v-btn>
                         <v-btn size="small" v-bind="choiceBtnProps(choiceOf(plan), 'skip', '60px')" :disabled="pendingKey === plan.key" @click.stop="setChoice(plan, 'skip')"> 跳过 </v-btn>
                       </div>
                     </td>
@@ -932,8 +933,8 @@ const totalEps = computed(() => filteredPlans.value.filter((p) => choiceOf(p) !=
 const selMp = computed(() => filteredPlans.value.filter((p) => choiceOf(p) === 'mp').length)
 const selTtd = computed(() => filteredPlans.value.filter((p) => choiceOf(p) === 'ttd').length)
 const selSkip = computed(() => filteredPlans.value.filter((p) => choiceOf(p) === 'skip').length)
-const selMpEps = computed(() => filteredPlans.value.filter((p) => choiceOf(p) === 'mp').reduce((a, p) => a + (p.mp_plan?.covered_count || 0), 0))
-const selTtdEps = computed(() => filteredPlans.value.filter((p) => choiceOf(p) === 'ttd').reduce((a, p) => a + (p.ttd_plan?.covered_count || 0), 0))
+const selMpEps = computed(() => filteredPlans.value.filter((p) => choiceOf(p) === 'mp').reduce((a, p) => a + (p.mp_plan?.covered_count || 0), 0) + filteredPlans.value.filter((p) => choiceOf(p) === 'mixed').reduce((a, p) => a + (p.mixed_plan?.resources || []).filter((r) => r.channel === 'mp').reduce((x, r) => x + (r.covers?.length || 0), 0), 0))
+const selTtdEps = computed(() => filteredPlans.value.filter((p) => choiceOf(p) === 'ttd').reduce((a, p) => a + (p.ttd_plan?.covered_count || 0), 0) + filteredPlans.value.filter((p) => choiceOf(p) === 'mixed').reduce((a, p) => a + (p.mixed_plan?.resources || []).filter((r) => r.channel === 'ttd').reduce((x, r) => x + (r.covers?.length || 0), 0), 0))
 const execEps = computed(() => selMpEps.value + selTtdEps.value)
 const sumMpRes = computed(() => filteredPlans.value.filter((p) => choiceOf(p) === 'mp').reduce((a, p) => a + (p.mp_plan?.resource_count || 0), 0))
 const selMpResources = computed(() => filteredPlans.value.filter((p) => choiceOf(p) === 'mp').flatMap((p) => p.mp_plan?.resources || []))
@@ -941,7 +942,7 @@ const selTtdResources = computed(() => filteredPlans.value.filter((p) => choiceO
 const sumMpBytes = computed(() => filteredPlans.value.filter((p) => choiceOf(p) === 'mp').reduce((a, p) => a + (p.mp_plan?.total_size_bytes || 0), 0))
 const sumTtdRes = computed(() => filteredPlans.value.filter((p) => choiceOf(p) === 'ttd').reduce((a, p) => a + (p.ttd_plan?.resource_count || 0), 0))
 const sumTtdBytes = computed(() => filteredPlans.value.filter((p) => choiceOf(p) === 'ttd').reduce((a, p) => a + (p.ttd_plan?.total_size_bytes || 0), 0))
-const needPts = computed(() => filteredPlans.value.filter((p) => choiceOf(p) === 'ttd').reduce((a, p) => a + (p.ttd_plan?.total_points || 0), 0))
+const needPts = computed(() => filteredPlans.value.filter((p) => choiceOf(p) === 'ttd').reduce((a, p) => a + (p.ttd_plan?.total_points || 0), 0) + filteredPlans.value.filter((p) => choiceOf(p) === 'mixed').reduce((a, p) => a + (p.mixed_plan?.total_points || 0), 0))
 const overLimit = computed(() => needPts.value > remain.value)
 const needPtsColor = computed(() => (overLimit.value ? 'warning' : undefined))
 
@@ -1116,6 +1117,7 @@ function bulkTarget(plan, mode, fitState) {
   if (mode === 'skip') return 'skip'
   if (mode === 'recommended') return plan.recommended || 'skip'
   if (mode === 'free') {
+    if (plan.mixed_plan?.is_mixed && !(plan.mixed_plan.total_points > 0)) return 'mixed'
     if (hasTtd && !(plan.ttd_plan.total_points > 0)) return 'ttd'
     return hasMp ? 'mp' : 'skip'
   }
