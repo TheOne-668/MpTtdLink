@@ -529,7 +529,7 @@ const catText = computed(() => {
   const kind = String(props.show.kind || '')
   return kind === 'movie' ? '电影' : kind === 'tv' ? '剧集' : `S${displaySeason.value}`
 })
-const topR = computed(() => posterTopBadge({ state: st.value, isMovie: isMovie.value, missN: missN.value, unairedN: unairedN.value }))
+const topR = computed(() => posterTopBadge({ state: st.value, isMovie: isMovie.value, missN: missN.value, unairedN: unairedN.value, maxAired: maxAired.value }))
 const heroHint = computed(
   () => isMovie.value ? `电影 · ${movieIn.value ? '已入库' : '未入库'}` : missN.value ? `缺 ${missN.value} 集` : ''
 )

@@ -23,7 +23,7 @@ class SourceThreeLayer2536Test(unittest.TestCase):
         self.assertEqual(T({'source': 'manual'}), '手动链接')
 
         D = m.MpTtdLink._integrated_download_source
-        self.assertEqual(D({'submission_type': 'upgrade', 'has_subscription': True, 'site': '观众'})[0], 'MP-PT · 观众 · 洗版')
+        self.assertEqual(D({'submission_type': 'upgrade', 'has_subscription': True, 'site': '观众'})[0], 'MP-PT · 观众')
         self.assertEqual(D({'source': 'Manual', 'site': '观众'})[0], 'MP搜索 · 观众')
 
         # auto gapfill unsubmitted（v2.5.71 修正电影不再误标 "1集"）

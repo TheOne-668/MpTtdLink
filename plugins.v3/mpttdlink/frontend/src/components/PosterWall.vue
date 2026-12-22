@@ -407,7 +407,7 @@ const PosterItem = defineComponent({
         ([ep, date]) => String(date || '').trim().slice(0, 10) === today && !haveSet.has(Number(ep))
       ).length
       const showTodayMissText = !isMovie && st !== 'S' && st !== 'P' && st !== 'N' && todayMissN > 0
-      const topR = posterTopBadge({ state: st, isMovie, missN, unairedN, posterWall: true, todayMissN: showTodayMissText ? todayMissN : 0, bestVersion: Number(b.best_version || 0), obtained: !!b.movie_obtained, priority: Number(b.current_priority || 0), haveN })
+      const topR = posterTopBadge({ state: st, isMovie, missN, unairedN, posterWall: true, todayMissN: showTodayMissText ? todayMissN : 0, bestVersion: Number(b.best_version || 0), obtained: !!b.movie_obtained, priority: Number(b.current_priority || 0), haveN, maxAired: Number(b.max_aired || 0) })
       if (topR) {
         badges.push(
           h(
@@ -434,7 +434,8 @@ const PosterItem = defineComponent({
       const haveNums = (b.have_list || []).map((x) => Number(x)).filter((n) => Number.isFinite(n))
       const maxHave = haveNums.length ? Math.max(...haveNums) : 0
       const totalN = Number(b.total || 0)
-      const maxAired = Number(b.max_aired || 0) || totalN
+      // 已播未知（max_aired=0）不回退 total 显假「新 E{total}」
+      const maxAired = Number(b.max_aired || 0)
       if (!isMovie && maxHave > 0) {
         badges.push(
           h(
@@ -525,7 +526,9 @@ const PosterItem = defineComponent({
         nextWhenPart = '待定'
         nextText = '下集 待定'
       }
-      else nextText = '已完结'
+      else if (missN > 0) nextText = '已播缺集'
+      else if (maxAired > 0) nextText = '已完结'
+      else nextText = '播出待定'
       const ratingNum = Number(b.rating) > 0 ? Number(b.rating).toFixed(1) : ''
       const metaRest = []
       if (b.year && !releaseDate) metaRest.push(String(b.year))

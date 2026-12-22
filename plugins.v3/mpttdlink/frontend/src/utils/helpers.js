@@ -839,14 +839,49 @@ function dispRecordSub(r) {
 function channelFullOf(r) {
   return String((r && r.channel_full) || "").trim() || CHANNEL_FULL[channelCodeOf(r)];
 }
-function triggerTextOf(r) {
+// 2.6.54 触发细化：悬浮「触发方式」与 TG 来源行触发段同值。
+// 旧粗文案展示层归一（定期/手动搜索（fallback）→定时检查等），
+// 无证据不猜、显未知。
+const MP_SEARCH_TRIGGER = { new: "新增订阅搜索", fallback: "定时检查", manual: "手动订阅搜索", targeted: "定向补搜", automatic: "自动订阅搜索", search: "自动订阅搜索", resume: "队列恢复搜索", inline: "自动订阅搜索" };
+const OWNER_TRIGGER = { wash_execute: "一键洗版", auto_gapfill: "首次订阅自动补全", movie_oneshot: "电影一次性搜索", selection_driver: "选片执行", re0_gate: "频道新帖", gapfill_execute: "补全执行" };
+function explicitTriggerOf(r) {
   const d = String((r && r.trigger_detail) || "").trim();
-  if (d) return d;
+  const t = String((r && r.trigger_type) || "").trim().toLowerCase();
+  const o = String((r && (r.owner || r.claim_owner)) || "").trim().toLowerCase();
+  const a = String((r && r.activity_source) || "").trim().toLowerCase();
+  const m = d.match(/^定期\/手动搜索[（(]([^）)]+)[）)]/);
+  if (m) return MP_SEARCH_TRIGGER[m[1].trim().toLowerCase()] || "自动订阅搜索";
+  if (d.startsWith("插件直提")) return OWNER_TRIGGER[o] || "插件直提";
+  if (d === "定期/手动搜索" || d === "定期/手动搜索（订阅洗版/补全）") return MP_SEARCH_TRIGGER[a] || "自动订阅搜索";
+  if (d === "RSS 推送" || d === "RSS推送") return a === "manual" ? "手动RSS刷新" : "RSS推送";
+  if (d === "频道新帖命中") return "频道新帖";
+  if (d === "手动提交") return "手动提交链接";
+  if (d === "非联动存量整理") return "存量整理";
+  if (["TTD 搜索转存", "TTD搜索转存", "订阅搜索"].includes(d)) {
+    if (t === "scheduled") return "TTD定时检查";
+    if (t === "manual") return "TTD手动检查";
+    return OWNER_TRIGGER[o] || "订阅搜索";
+  }
+  if (d && d !== "触发方式：未知" && d !== "未知") return d;
+  if (t === "scheduled") return "TTD定时检查";
+  if (t === "manual") return "TTD手动检查";
+  if (t === "channel_monitor" || t === "re0_gate") return "频道新帖";
+  if (t === "rss_refresh") return a === "manual" ? "手动RSS刷新" : "RSS推送";
+  if (t === "mp_search") return MP_SEARCH_TRIGGER[a] || "自动订阅搜索";
+  if (t === "plugin_direct") return OWNER_TRIGGER[o] || "插件直提";
+  if (t === "stock") return "存量整理";
+  if (OWNER_TRIGGER[o]) return OWNER_TRIGGER[o];
   const code = channelCodeOf(r);
-  if (code === "mp_rss") return "RSS 推送";
-  if (code === "mp_search") return "定期/手动搜索";
-  if (code === "unknown") return "触发方式：未知";
-  return "";
+  if (code === "mp_rss") return "RSS推送";
+  if (code === "mp_search") return MP_SEARCH_TRIGGER[a] || "自动订阅搜索";
+  if (code === "ttd_search") return "订阅搜索";
+  if (code === "channel_monitor") return "频道新帖";
+  if (code === "manual_link") return "手动提交链接";
+  if (code === "pan115_stock") return "存量整理";
+  return "触发方式：未知";
+}
+function triggerTextOf(r) {
+  return explicitTriggerOf(r);
 }
 function cleanOriginDetail(s) {
   return String(s ?? "").replace(/主动订阅\//g, "TTD搜索/").replace(/主动订阅·/g, "TTD搜索·")
@@ -1485,7 +1520,7 @@ const posterStateMap = { R: "在追(R)", S: "已暂停(S)", P: "待入库(P)", N
 // 只有今日新播集本身还没入库（todayMissN>0）才显示文字「缺 N 集」（N=今日播出未入库集数）；
 // 其他缺集不再显示文字，由 PosterWall 在右上角叠黄色小点。已完结但缺集时状态角标照常
 // 显示「已完结」再叠黄点；暂停/待定/未开始同理（黄点在 PosterWall 叠加）。
-function posterTopBadge({ state = "", isMovie = false, missN = 0, unairedN = 0, posterWall = false, todayMissN = 0, bestVersion = 0, obtained = false, priority = 0, haveN = 0 } = {}) {
+function posterTopBadge({ state = "", isMovie = false, missN = 0, unairedN = 0, posterWall = false, todayMissN = 0, bestVersion = 0, obtained = false, priority = 0, haveN = 0, maxAired = 0 } = {}) {
   const s = String(state || "");
   if (s === "S") return ["已暂停", "rgba(51, 65, 85, 0.86)", "#e2e8f0"];
   if (s === "P") return ["待定", "rgba(58, 110, 165, 0.78)", "#dbeafe"];
@@ -1504,12 +1539,15 @@ function posterTopBadge({ state = "", isMovie = false, missN = 0, unairedN = 0, 
     // 剧集链：已暂停/待定/未开始 > 今日缺N集 > 已完结 > 洗版
     // （best_version=1 且已有入库集数）；历史缺集黄点由墙叠加贴边。
     if (Number(todayMissN) > 0) return [`缺 ${Number(todayMissN)} 集`, "rgba(217, 119, 6, 0.90)", "#fffbeb"];
-    if (Number(unairedN) === 0) return ["已完结", "rgba(71, 85, 105, 0.86)", "#e2e8f0"];
+    // 已完结须无缺集、无待播且已播集数已知（maxAired>0）；缺集或
+    // 已播未知（如 TMDB 膨胀尾集/日期取不到）不标已完结，落洗版/留白。
+    if (Number(missN) === 0 && Number(unairedN) === 0 && Number(maxAired) > 0) return ["已完结", "rgba(71, 85, 105, 0.86)", "#e2e8f0"];
     if (Number(bestVersion) === 1 && Number(haveN) > 0) return ["洗版", "rgba(124, 58, 237, 0.88)", "#ffffff"];
     return null;
   }
   if (Number(missN) > 0) return [`缺 ${Number(missN)} 集`, "rgba(217, 119, 6, 0.90)", "#fffbeb"];
   if (Number(unairedN) > 0) return null;
+  if (Number(maxAired) <= 0) return null;
   return ["已完结", "rgba(71, 85, 105, 0.86)", "#e2e8f0"];
 }
 
