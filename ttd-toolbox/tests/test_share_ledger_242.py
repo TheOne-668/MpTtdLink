@@ -203,7 +203,7 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(text.startswith("🔴 115分享STRM日报·12-21·需决定补实体库"))
         self.assertIn("扫描3·生成2·异常1·违规待补1", text)
         self.assertIn("需决定补实体库", text)
-        self.assertIn("新入库2 洗版入库0 保留旧版（删新）0", text)
+        self.assertIn("新入库2 洗版入库0 跳过入库（删新）0", text)
         self.assertNotIn("success", text)
         # 红灯清单置顶：违规行在批次行之前
         self.assertLess(text.index("违规且库里没有"), text.index("03:30"))
@@ -230,9 +230,9 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(text.startswith("🟢 115分享STRM日报·12-21·全部正常"))
         self.assertIn("扫描531·生成529·异常0·违规待补0", text)
         self.assertIn("12:15定时触发｜扫描13生成11｜未生成2（非视频/字幕2）"
-                      "｜新入库10 洗版入库0 保留旧版（删新）1", text)
+                      "｜新入库10 洗版入库0 跳过入库（删新）1", text)
         self.assertIn("03:30定时触发｜扫描184生成184"
-                      "｜新入库13 洗版入库5 保留旧版（删新）166", text)
+                      "｜新入库13 洗版入库5 跳过入库（删新）166", text)
         self.assertEqual(text.count("无触发前清单"), 1)
         for word in ("success", "replace", "deleted"):
             self.assertNotIn(word, text)

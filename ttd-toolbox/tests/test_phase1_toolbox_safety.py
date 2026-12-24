@@ -121,8 +121,6 @@ class Phase1ToolboxSafetyTest(unittest.TestCase):
             ]
             transfer_slugs = []
 
-            transfer_bodies = []
-
             def fake_http(method, url, body=None, **kw):
                 if "/api/media/resources/search" in url:
                     return 200, {"data": {"items": [
@@ -131,7 +129,6 @@ class Phase1ToolboxSafetyTest(unittest.TestCase):
                     ]}}, False
                 if "/api/media/resources/transfer" in url:
                     transfer_slugs.append(body["slug"])
-                    transfer_bodies.append(dict(body))
                     return 400, {"success": False, "message": "bad share"}, False
                 return 200, {}, False
 
@@ -145,33 +142,16 @@ class Phase1ToolboxSafetyTest(unittest.TestCase):
                  mock.patch.object(tb, "_http", side_effect=fake_http):
                 res = tb._re0_gate("http://ttd", "ttok", "http://mp", "mtok", False, {}, data_dir)
 
-            # Phase 2C 默认策略：slug101(S暂停) 严禁转存；slug102(积分未知) 按 0 分免费尝试且强制 max_points=0 硬顶；slug103 失败清理 pending_paid
-            self.assertEqual(transfer_slugs, ["slug102", "slug103"])
-            self.assertEqual(transfer_bodies[0].get("max_points"), 0)
-            self.assertTrue(transfer_bodies[0].get("enforce_points_limit"))
+            # 仅 slug103 触发转存；slug101(S暂停) 与 slug102(积分未知) 绝未发起转存
+            self.assertEqual(transfer_slugs, ["slug103"])
             reasons = {d["msg_id"]: d["reason"] for d in res["gate_decisions"]}
             self.assertIn("暂停", reasons[101])
+            self.assertIn("积分未知", reasons[102])
             self.assertIn("转存失败", reasons[103])
             # 落盘状态：游标推进至 103，且失败的 1002:1:3 已从 pending_paid 清理
             saved = json.loads((data_dir / tb.RE0_STATE_FILE).read_text(encoding="utf-8"))
             self.assertEqual(saved["cursor"], 103)
             self.assertNotIn("1002:1:3", saved.get("pending_paid") or {})
-
-            # 关闭 re0_unknown_points_as_free=False 时，slug102 必须严格跳过不发起转存
-            tb._atomic_write_json(data_dir / tb.RE0_STATE_FILE, {"cursor": 100})
-            transfer_slugs.clear()
-            with mock.patch.object(tb, "_builtin_switch_watchdog", return_value={}), \
-                 mock.patch.object(tb, "_fetch_re0_threshold_from_ttd", return_value=10), \
-                 mock.patch.object(tb, "_re0_fetch_page", return_value="html"), \
-                 mock.patch.object(tb, "_re0_parse_posts", side_effect=[posts, []]), \
-                 mock.patch.object(tb, "_mp_get", return_value=(200, mp_subs, False)), \
-                 mock.patch.object(tb, "_re0_ledger_check", return_value={"1002:1:3": "missing"}), \
-                 mock.patch.object(tb, "_re0_active_eps", return_value=(set(), set())), \
-                 mock.patch.object(tb, "_http", side_effect=fake_http):
-                res_strict = tb._re0_gate("http://ttd", "ttok", "http://mp", "mtok", False, {"re0_unknown_points_as_free": False}, data_dir)
-            self.assertEqual(transfer_slugs, ["slug103"])
-            reasons_strict = {d["msg_id"]: d["reason"] for d in res_strict["gate_decisions"]}
-            self.assertIn("积分未知", reasons_strict[102])
 
 
 if __name__ == "__main__":

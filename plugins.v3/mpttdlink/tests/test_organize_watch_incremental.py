@@ -321,9 +321,7 @@ class OrganizeWatchIncrementalTest(unittest.TestCase):
             src = fh.read()
         self.assertIn("stop.wait(ORGANIZE_WATCH_INTERVAL)", src)
         self.assertNotIn("stop.wait(300)", src)
-        # 2.6.36 阶段3：后台任务 cycle 表随旧 JSON get_page 删除，
-        # 周期口径以 ORGANIZE_WATCH_INTERVAL 常量与循环使用为准。
-        self.assertIn("ORGANIZE_WATCH_INTERVAL = 30", src)
+        self.assertIn('"cycle": "30 秒", "interval": ORGANIZE_WATCH_INTERVAL', src)
 
 
 if __name__ == "__main__":

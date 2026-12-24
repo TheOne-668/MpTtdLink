@@ -475,7 +475,7 @@ function isTransferTodayRow(r) {
   // （含电影）同样计入今日网盘转存，不再漏算成 0。
   const cat = dispCat(r)
   if (['TTD搜索', '频道监控'].includes(cat)
-      && ['已入库', '洗版入库', '已洗版', '已整理', '待Emby验真'].includes(String(r.final_status || s))
+      && ['已入库', '洗版入库', '已洗版', '已整理', '待Emby验真', '已整理·待确认'].includes(String(r.final_status || s))
       && String(r.organize_at || '').trim()) {
     return isTodayRaw(String(r.organize_at))
   }
@@ -739,9 +739,9 @@ const filtered = computed(() => {
     const s = String(r.status || '')
     const stDisp = normStatusText(r.status, r)
     if (st === '入库') {
-      if (!stDisp.startsWith('已入库') && !stDisp.startsWith('已洗版') && !['已入库', '已整理', '洗版入库', '已洗版'].includes(s)) return false
+      if (!stDisp.startsWith('已入库') && !stDisp.startsWith('已洗版') && !['已入库', '洗版入库', '已洗版'].includes(s)) return false
     } else if (st === '待验真') {
-      if (!['待 Emby 验真', '入库告警', '转存待整理', '整理超时'].includes(stDisp)) return false
+      if (!['待 Emby 验真', '已整理·待确认', '入库告警', '转存待整理', '整理超时'].includes(stDisp)) return false
     } else if (st === '已下载') {
       if (!['已下载', '下载中', '洗版下载中', '离线下载中', '转存待整理', '已转存'].includes(stDisp) && !['已下载', '下载中', '已转存'].includes(s)) return false
     } else if (st === '失败') {

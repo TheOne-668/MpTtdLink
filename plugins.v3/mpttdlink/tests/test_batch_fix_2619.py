@@ -133,12 +133,12 @@ class ShareDisplayMergeTest(unittest.TestCase):
         self.assertEqual(r["organize_method"], "115/分享整理")
         self.assertEqual(r["storage_stage"], "SHARE_STRM")
 
-    def test_share_no_origin_stock_not_fabricated(self):
+    def test_share_no_origin_unknown_not_fabricated(self):
         p = M.MpTtdLink.__new__(M.MpTtdLink)
         p._integrated_ctx_fallback = lambda *a: {}
         transfers = [self._share(origin_source="", origin_at_raw="")]
         p._fix_record_labels(transfers, [], [])
-        self.assertEqual(transfers[0]["source"], "115存量")  # 2.6.28 终极规格#13
+        self.assertEqual(transfers[0]["source"], "未知来源")
         self.assertEqual(transfers[0]["organize_method"], "115/分享整理")
 
     def test_three_stage_merge_one_row(self):
@@ -219,7 +219,7 @@ class ShareDisplayMergeTest(unittest.TestCase):
                   encoding="utf-8") as fh:
             rc = fh.read()
         self.assertIn("stage_hidden_default", rc)
-        self.assertIn("originLabel(r)", rc)  # 2.6.28 收口 纯最初来源
+        self.assertIn("最初来源 → 115整理/分享STRM", rc)
         self.assertIn("final_status", rc)
         with open(os.path.join(ROOT, "frontend/src/components/ShowDetail.vue"),
                   encoding="utf-8") as fh:

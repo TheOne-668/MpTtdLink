@@ -18,8 +18,8 @@ class Wording2524Test(unittest.TestCase):
                   "同一集只转存一次（去重，默认开）","Emby 账本（快速通道，默认开）"):
             self.assertIn(t,self.src); self.assertIn(t.replace("发送通知（总开关，默认开）","发送通知（总开关，默认开）"),self.cfg) if "发送" in t or "启用" in t or "选片" in t else None
     def test_re0_wording(self):
-        self.assertIn("统一认领账本",self.app)
-        self.assertIn("按 0 分/免费",self.app)
+        self.assertIn("gate（解锁门控）",self.app)
+        self.assertIn("免费/0 分直接转存（不看状态/已有/下载转存中，同链接也转）",self.app)
         self.assertIn("REO 频道积分阈值」（TTD 设置项原名",self.app)
         self.assertNotIn("四重“缺”判断",self.app)
         self.assertNotIn("Phase 1",self.cfg)

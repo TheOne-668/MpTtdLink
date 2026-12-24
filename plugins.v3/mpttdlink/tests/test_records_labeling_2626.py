@@ -112,9 +112,9 @@ import('./frontend/src/utils/helpers.js').then(m => {
         self.assertIn("architectureFlows", app)
         self.assertIn("labelingFlows", app)
         self.assertIn("全链路联动架构流程图（完整原图）", app)
-        self.assertIn("记录标注判定规则（终极规格完整原图）", app)
+        self.assertIn("记录标注判定规则（终稿完整原图）", app)
         flows = read("frontend/src/rulesFlows.js")
-        self.assertEqual(flows.count("<svg"), 12)  # 2.6.28 标注5图+架构7图
+        self.assertEqual(flows.count("<svg"), 11)
         self.assertTrue(os.path.exists(
             os.path.join(ROOT, "docs/records-labeling-rules.md")))
         readme = read("README.md")

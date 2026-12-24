@@ -386,7 +386,7 @@ class SnapshotParallelTest(unittest.TestCase):
         snap = p_new._build_display_snapshot()
         self.assertTrue(snap.get("ok") or snap.get("partial"))
         self.assertEqual(len(snap["shows"]), 3)
-        self.assertGreater(snap.get("recent_transfers_total_90d") or 0, 0)  # 2.6.35 快照只留近7天，90天总数另计
+        self.assertGreater(len(snap.get("recent_transfers") or []), 0)
 
     def test_mid_pagination_failure_keeps_fetched_pages(self):
         """分页中途失败：已拉到的页保留，不丢数据、不中断快照。"""

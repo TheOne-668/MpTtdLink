@@ -23,10 +23,10 @@ mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 from _harness import package_version
 assert mod.MpTtdLink.plugin_version == package_version(), mod.MpTtdLink.plugin_version
-# 现行分类：9 类（含 Phase 2C 独立 alert 告警开关），无 download/transfer 独立分类
+# 现行分类：8 类，无 download/transfer 独立分类
 assert mod.MpTtdLink.NOTIFY_CATEGORIES == (
     "linked", "link_failed", "unlinked", "ingest",
-    "auto_gapfill", "gapfill", "wash", "movie_oneshot", "alert")
+    "auto_gapfill", "gapfill", "wash", "movie_oneshot")
 # 整合通知默认开（2.5.68 发包默认，哥哥定）
 assert mod.MpTtdLink._integrated_notify is True
 

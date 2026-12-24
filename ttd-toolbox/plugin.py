@@ -125,8 +125,8 @@ PLUGIN_MANIFEST = {
     "schema_version": 1,
     "id": "mp-ttd-link-toolbox",
     "name": "MP-TTD联动工具箱",
-    "version": "2.4.6",
-    "description": "ttd-toolbox（MP-TTD联动工具箱），与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对。TTD 订阅作纯搜索发现池（默认停用自动转存）；Re0 解锁 gate（解锁门控）接入 MP 统一认领账本，暂停(S)同时阻断免费与付费，免费/0 分（含积分未知按 0 分尝试并强制 max_points=0 硬顶）经认领防重转存，付费仅确实缺集时解锁。v2.4.2 新增 115 分享 STRM 批次台账：触发前快照源目录清单与 115 原始返回（脱敏），日志识别每批、整理结果回填、异常备注库里是否已有，日报合并与红项报警，保留 90 天。 v2.4.3 分享 STRM 真失败台账回传 MpTtdLink 快捷配置显示（违规且库里没有标红，删新留旧不算失败）。 v2.4.5 日报排版优化：标题红黄绿圆点+结论词，整理结果用新入库/洗版入库/跳过入库（删新），差额标注构成。 v2.4.7 日报删新口径改「跳过入库（删新）」，自动跳过只进日报。 v2.4.6 日报触发标注修正（03:30定时、重启/手动/未知按真实行为）+空行分段排版。",
+    "version": "2.4.9",
+    "description": "ttd-toolbox（MP-TTD联动工具箱），与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对。TTD 订阅作纯搜索发现池（默认停用自动转存）；Re0 解锁 gate（解锁门控）接入 MP 统一认领账本，暂停(S)同时阻断免费与付费，免费/0 分（含积分未知按 0 分尝试并强制 max_points=0 硬顶）经认领防重转存，付费仅确实缺集时解锁。v2.4.2 新增 115 分享 STRM 批次台账：触发前快照源目录清单与 115 原始返回（脱敏），日志识别每批、整理结果回填、异常备注库里是否已有，日报合并与红项报警，保留 90 天。 v2.4.3 分享 STRM 真失败台账回传 MpTtdLink 快捷配置显示（违规且库里没有标红，删新留旧不算失败）。 v2.4.5 日报排版优化：标题红黄绿圆点+结论词，整理结果用新入库/洗版入库/跳过入库（删新），差额标注构成。 v2.4.7 日报删新口径改「跳过入库（删新）」，自动跳过只进日报。 v2.4.6 日报触发标注修正（03:30定时、重启/手动/未知按真实行为）+空行分段排版。 v2.4.8 台账误报修复：快照只认批次开始前、报警按红项分级、删新带片名与原因。 v2.4.9 CD2上传115同名重复自动清理：分享源目录内同路径同名+同大小+同SHA1三同才删多余份保留一份，同名但大小/SHA1不同不删只报，清理记台账进日报。",
     "author": "TheOne-668",
     "timeout": 900,
     "ui": {
@@ -648,6 +648,24 @@ def _write_ledger(data_dir, result, posters=None):
             _atomic_write_json(Path(data_dir) / ("last-run-%s.json" % act), ledger)
     except OSError as e:
         result.setdefault("notes", []).append("台账写入失败（不影响本次结果）：%s" % e)
+
+
+def _write_guard_ledger(data_dir, result):
+    """自检动作（deeplink_guard/sync_guard）分动作台账：只写
+    last-run-<action>.json + run_at_local，不拼每日积分/ui 附加段
+    （自检每小时跑，不该为写台账去拉余额），也不覆盖 last-run.json。
+    写失败只记 notes，不影响自检结果。"""
+    try:
+        ledger = dict(result)
+        ledger["run_at_local"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        act = re.sub(r"[^A-Za-z0-9_.-]+", "_",
+                     str(result.get("action") or "").strip())
+        if act:
+            _atomic_write_json(Path(data_dir) / ("last-run-%s.json" % act),
+                               ledger)
+    except OSError as e:
+        result.setdefault("notes", []).append(
+            "自检台账写入失败（不影响本次结果）：%s" % e)
 
 
 def _toolbox_root(data_dir):
@@ -4085,6 +4103,10 @@ def _sl_db(data_dir):
             PRIMARY KEY (fid, rel_path));
         CREATE TABLE IF NOT EXISTS sl_reports (
             report_date TEXT PRIMARY KEY, sent_at TEXT, batch_ids TEXT);
+        CREATE TABLE IF NOT EXISTS sl_dup_cleanups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, cleaned_at TEXT,
+            rel_path TEXT, name TEXT, size INTEGER, sha1 TEXT,
+            keep_fid TEXT, deleted_fid TEXT, status TEXT, error TEXT);
         """)
     con.commit()
     try:
@@ -4184,6 +4206,97 @@ def _sl_snapshot_items(cookie, folder_id, media_exts, subs_exts, top_items=None)
             if len(out) > 30000:
                 raise RuntimeError("源目录文件过多（>30000），快照中止防失控")
     return out
+
+
+def _sl_find_duplicates(items):
+    """同目录同名（rel_path 相同）+同大小+同 SHA1 三同才算重复组。
+
+    哥哥定（2026-12-24）：CD2 上传 115 偶发同目录建两个同名文件，
+    三同直接删多余份保留一份；同名但大小/SHA1 不同不适用、绝不删。
+    sha1 为空或 size<=0 证据不足不判。保留 fid 最小的一份（正常名），
+    其余为待删。纯函数供测试。
+    """
+    groups = {}
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        rel = str(it.get("rel_path") or "")
+        fid = str(it.get("fid") or "")
+        size = _as_int(it.get("size"), 0) or 0
+        sha1 = str(it.get("sha1") or "").strip().upper()
+        if not rel or not fid or size <= 0 or not sha1:
+            continue
+        groups.setdefault((rel, size, sha1), []).append(it)
+    out = []
+    for (rel, size, sha1), lst in sorted(groups.items()):
+        fids = sorted({str(x.get("fid")) for x in lst},
+                      key=lambda f: (0, int(f)) if f.isdigit() else (1, f))
+        if len(fids) < 2:
+            continue
+        out.append({"rel_path": rel, "name": str(lst[0].get("name") or ""),
+                    "size": size, "sha1": sha1, "keep_fid": fids[0],
+                    "delete_fids": fids[1:]})
+    return out
+
+
+def _sl_115_delete(cookie, fid):
+    """经 115 webapi 把文件移入回收站删除。失败抛错，绝不静默。"""
+    data = urllib.parse.urlencode({"fid[0]": str(fid)}).encode()
+    req = urllib.request.Request(
+        "https://webapi.115.com/rb/delete", data=data,
+        headers={"Cookie": cookie, "User-Agent": "Mozilla/5.0",
+                 "Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        payload = json.loads(resp.read().decode("utf-8", "replace"))
+    if not isinstance(payload, dict) or not payload.get("state"):
+        err = str((payload or {}).get("error") or "未知错误")[:160]
+        raise RuntimeError("115 删除失败：%s" % _redact_text(err))
+    return True
+
+
+def _sl_dup_cleanup_line(rec):
+    name = str(rec.get("name") or rec.get("rel_path") or "")
+    if rec.get("status") == "deleted":
+        return "🧹 重复清理：%s｜同名同大小同SHA1，删多余份保留正常名" % name
+    return "⚠️ 重复清理失败：%s｜%s" % (name, str(rec.get("error") or "")[:120])
+
+
+def _sl_cleanup_duplicates(cookie, items, con, now_ts, delete_fn=None):
+    """对三同重复组逐个删除多余份，记台账。返回 (records, remaining)。
+
+    items 必须是本轮刚从 115 拉的新鲜清单（删前校验即三同分组本身）；
+    单个删除失败只记失败不连带、不重试乱删，下一轮重新拉清单复核
+    三同仍成立才再尝试。每轮上限 50 组防失控。
+    """
+    delete_fn = delete_fn or _sl_115_delete
+    records = []
+    deleted_fids = set()
+    for grp in _sl_find_duplicates(items)[:50]:
+        for fid in grp["delete_fids"]:
+            rec = {"cleaned_at": _sl_fmt(now_ts), "rel_path": grp["rel_path"],
+                   "name": grp["name"], "size": grp["size"],
+                   "sha1": grp["sha1"], "keep_fid": grp["keep_fid"],
+                   "deleted_fid": fid, "status": "deleted", "error": ""}
+            try:
+                delete_fn(cookie, fid)
+                deleted_fids.add(fid)
+            except Exception as e:
+                rec["status"] = "failed"
+                rec["error"] = _redact_text(e)[:300]
+            records.append(rec)
+            if con is not None:
+                con.execute(
+                    "INSERT INTO sl_dup_cleanups (cleaned_at,rel_path,name,"
+                    "size,sha1,keep_fid,deleted_fid,status,error) "
+                    "VALUES (?,?,?,?,?,?,?,?,?)",
+                    (rec["cleaned_at"], rec["rel_path"], rec["name"],
+                     rec["size"], rec["sha1"], rec["keep_fid"],
+                     rec["deleted_fid"], rec["status"], rec["error"]))
+    if con is not None and records:
+        con.commit()
+    remaining = [i for i in (items or [])
+                 if str(i.get("fid") or "") not in deleted_fids]
+    return records, remaining
 
 
 def _sl_top_signature(top_items):
@@ -4309,8 +4422,16 @@ def _sl_reconcile(batch, items, organize_records, library_index, now_ts):
         if anomaly_expected < 0:
             diffs.append("扫描 %d < 生成 %d + 跳过 %d，差额 %d 对不平"
                          % (scan, generated, skipped, anomaly_expected))
-    if batch.get("snapshot_files") is not None and scan is not None \
-            and batch["snapshot_files"] != scan:
+    # v2.4.8：快照只认批次开始前的。批次完成/源清理后的空快照被错配
+    # （如 03:30 批 03:33 快照=0）不产生差额；低置信快照同样不报差额，
+    # 无触发前清单按未解释口径，不猜、不报红。
+    _snap_ts = _sl_ts(batch.get("snapshot_at"))
+    _start_ts = _sl_ts(batch.get("started_at"))
+    _snap_ok = (_snap_ts is not None and _start_ts is not None
+                and _snap_ts <= _start_ts
+                and batch.get("snapshot_confidence") != "低置信")
+    if _snap_ok and batch.get("snapshot_files") is not None \
+            and scan is not None and batch["snapshot_files"] != scan:
         diffs.append("快照清单 %d ≠ 扫描文件数 %d（快照与触发之间有增删）"
                      % (batch["snapshot_files"], scan))
     by_stem = {}
@@ -4379,12 +4500,18 @@ def _sl_reconcile(batch, items, organize_records, library_index, now_ts):
                          % (len(records), generated, len(records) - generated))
     red = [a for a in anomalies
            if a.get("violation") and a.get("library_has") == 0]
+    deleted_records = [
+        {"file_name": r.get("file_name") or "",
+         "season_num": r.get("season_num"), "episode_num": r.get("episode_num"),
+         "message": str(r.get("message") or r.get("error_message") or "")[:300]}
+        for r in records if r.get("status") in ("deleted", "skipped")]
     return {
         "generated": generated, "skipped": skipped,
         "anomaly_expected": anomaly_expected,
         "organize_total": len(records), "organize_counts": counts,
         "anomalies": anomalies, "item_updates": item_updates,
         "diffs": diffs, "finalized": finalized, "red_count": len(red),
+        "deleted_records": deleted_records,
     }
 
 
@@ -4474,7 +4601,33 @@ def _sl_anomaly_line(a):
     return line
 
 
-def _sl_render_daily_report(report_date, entries, pending):
+def _sl_deleted_line(rec):
+    """删新明细一行：片名(+年份/季集)｜原因。解析不到片名就用文件名。"""
+    name = str(rec.get("file_name") or "?")
+    ident = _sl_parse_identity("", name)
+    title = ident.get("title") or name
+    if any("\u4e00" <= ch <= "\u9fff" for ch in title) and "." in title:
+        title = title.split(".")[0]
+    label = title
+    if ident.get("year"):
+        label += " (%d)" % ident["year"]
+    season = rec.get("season_num") or ident.get("season")
+    episode = rec.get("episode_num") or ident.get("episode")
+    if episode is not None:
+        label += " S%02dE%02d" % (season or 1, episode)
+    reason = str(rec.get("message") or "").strip() or "原因未记录"
+    return "跳过入库（删新）：%s｜%s" % (label, reason[:200])
+
+
+def _sl_deleted_lines(detail, cap=20):
+    recs = (detail or {}).get("deleted_records") or []
+    lines = [_sl_deleted_line(r) for r in recs[:cap]]
+    if len(recs) > cap:
+        lines.append("…跳过入库（删新）共%d条，其余见台账" % len(recs))
+    return lines
+
+
+def _sl_render_daily_report(report_date, entries, pending, dup_cleanups=None):
     """entries: [(batch, detail)] 已定稿批次；pending: 未定稿批次列表。"""
     total_scan = sum(b.get("scan_files") or 0 for b, _ in entries)
     total_gen = sum((b.get("video_generated") or 0)
@@ -4484,7 +4637,9 @@ def _sl_render_daily_report(report_date, entries, pending):
     all_diffs = [x for _, d in entries if d for x in (d.get("diffs") or [])]
     if total_red:
         icon, verdict = "🔴", "需决定补实体库"
-    elif total_anomaly or all_diffs or pending:
+    elif total_anomaly or all_diffs or pending or any(
+            r.get("status") != "deleted" for r in (dup_cleanups or [])) or any(
+            b.get("status") not in ("completed", "empty") for b, _ in entries):
         icon, verdict = "🟡", "有异常待观察"
     else:
         icon, verdict = "🟢", "全部正常"
@@ -4511,6 +4666,14 @@ def _sl_render_daily_report(report_date, entries, pending):
     alert += ["🟡 差额对不平：%s" % diff for diff in all_diffs]
     if alert:
         sections.append(alert)
+    dup_lines = [_sl_dup_cleanup_line(r) for r in (dup_cleanups or [])]
+    if dup_lines:
+        sections.append(dup_lines[:21])
+    deleted_lines = []
+    for _b, d in entries:
+        deleted_lines += _sl_deleted_lines(d)
+    if deleted_lines:
+        sections.append(deleted_lines[:21])
     detail_lines = [_sl_batch_line(batch, detail)
                     for batch, detail in entries]
     detail_lines += ["⏳ 未定稿（整理未收尾，下期补报）：%s"
@@ -4528,15 +4691,26 @@ def _sl_render_daily_report(report_date, entries, pending):
 
 
 def _sl_render_alarm(batch, detail):
+    # v2.4.8：标题按红项分级，不再写死🔴。仅违规且库里没有才需决定
+    # 补实体库；仅差额/黄灯异常🟡；无异常🟢（与日报定稿一致）。
     started = str(batch.get("started_at") or "")
-    lines = ["🔴 115分享STRM报警·%s %s·需决定补实体库"
-             % (started[5:10], started[11:16]),
+    detail = detail or {}
+    if detail.get("red_count"):
+        icon, verdict = "🔴", "需决定补实体库"
+    elif detail.get("anomalies") or detail.get("diffs") \
+            or batch.get("status") not in ("completed", "empty"):
+        icon, verdict = "🟡", "有异常待观察"
+    else:
+        icon, verdict = "🟢", "全部正常"
+    lines = ["%s 115分享STRM报警·%s %s·%s"
+             % (icon, started[5:10], started[11:16], verdict),
              _sl_batch_line(batch, detail)]
-    for diff in (detail or {}).get("diffs") or []:
+    for diff in detail.get("diffs") or []:
         lines.append("🟡 差额对不平：%s" % diff)
-    for a in ((detail or {}).get("anomalies") or [])[:50]:
-        if a.get("violation") or (detail or {}).get("diffs"):
+    for a in (detail.get("anomalies") or [])[:50]:
+        if a.get("violation") or detail.get("diffs"):
             lines.append(_sl_anomaly_line(a))
+    lines += _sl_deleted_lines(detail)
     return "\n".join(lines)
 
 
@@ -4602,6 +4776,12 @@ def _share_ledger(ttd_base, ttd_token, dry_run, data_dir, params=None):
             result["snapshot_files"] = len(items)
             result["notes"].append(
                 "试运行：源目录当前清单 %d 个文件（未落库）。" % len(items))
+            _dups = _sl_find_duplicates(items)
+            if _dups:
+                result["notes"].append(
+                    "试运行：检出三同重复 %d 组（同名同大小同SHA1，"
+                    "正式运行自动删多余份）：%s"
+                    % (len(_dups), "；".join(d["name"] for d in _dups[:10])))
         except Exception as e:
             result["failures"].append("试运行快照失败：%s" % _redact_text(e))
         result["notes"].append(
@@ -4623,11 +4803,15 @@ def _share_ledger(ttd_base, ttd_token, dry_run, data_dir, params=None):
             con.execute("DELETE FROM sl_items WHERE batch_id=?", (bid,))
         con.execute("DELETE FROM sl_batches WHERE started_at<?", (cutoff,))
         con.execute("DELETE FROM sl_reports WHERE report_date<?", (cutoff[:10],))
+        con.execute("DELETE FROM sl_dup_cleanups WHERE cleaned_at<?", (cutoff,))
         con.commit()
         snapshot_at = _sl_meta_get(con, "snapshot_at")
         snapshot_age = now_ts - (_sl_ts(snapshot_at) or 0)
+        _dup_cookie = None
+        _fresh_items = None
         try:
             cookie = _sl_115_cookie(ttd_base, ttd_token)
+            _dup_cookie = cookie
             top = _sl_115_list(cookie, folder_id)
             signature = _sl_top_signature(top)
             if signature != _sl_meta_get(con, "snapshot_signature") \
@@ -4635,6 +4819,7 @@ def _share_ledger(ttd_base, ttd_token, dry_run, data_dir, params=None):
                     or _sl_meta_get(con, "snapshot_folder_id") != folder_id:
                 items = _sl_snapshot_items(
                     cookie, folder_id, media_exts, subs_exts, top)
+                _fresh_items = items
                 con.execute("DELETE FROM sl_snapshot_items")
                 con.executemany(
                     "INSERT OR REPLACE INTO sl_snapshot_items "
@@ -4660,6 +4845,39 @@ def _share_ledger(ttd_base, ttd_token, dry_run, data_dir, params=None):
         except Exception as e:
             result["failures"].append(
                 "源目录快照失败（批次仍按日志/整理对账）：%s" % _redact_text(e))
+        # v2.4.9 三同重复自动清理（哥哥定）：只在分享源目录清单内判，
+        # 同 rel_path+同大小+同 SHA1 才删多余份。清单未刷新时先看存量
+        # 快照有无重复组，有才重新拉新鲜清单复核后删，绝不凭旧快照删。
+        try:
+            _dup_items = _fresh_items
+            if _dup_items is None and _dup_cookie:
+                _stored = [dict(r) for r in con.execute(
+                    "SELECT fid,rel_path,name,size,sha1 FROM sl_snapshot_items")]
+                if _sl_find_duplicates(_stored):
+                    _dup_items = _sl_snapshot_items(
+                        _dup_cookie, folder_id, media_exts, subs_exts)
+            if _dup_items is not None and _dup_cookie:
+                _records, _remaining = _sl_cleanup_duplicates(
+                    _dup_cookie, _dup_items, con, now_ts)
+                for _rec in _records:
+                    result["notes"].append(_sl_dup_cleanup_line(_rec))
+                    if _rec["status"] != "deleted":
+                        result["failures"].append(
+                            "重复清理失败（%s）：%s"
+                            % (_rec["name"], _rec["error"]))
+                _deleted = [r["deleted_fid"] for r in _records
+                            if r["status"] == "deleted"]
+                if _deleted:
+                    for _fid in _deleted:
+                        con.execute(
+                            "DELETE FROM sl_snapshot_items WHERE fid=?",
+                            (_fid,))
+                    _sl_meta_set(con, "snapshot_count", len(_remaining))
+                    con.commit()
+                    result["snapshot_files"] = len(_remaining)
+        except Exception as e:
+            result["failures"].append(
+                "重复清理检查失败（未删任何文件）：%s" % _redact_text(e))
         for b in parsed:
             con.execute(
                 "INSERT INTO sl_batches (batch_id,started_at,finished_at,trigger,"
@@ -4692,6 +4910,24 @@ def _share_ledger(ttd_base, ttd_token, dry_run, data_dir, params=None):
         con.commit()
         rows = [dict(r) for r in con.execute(
             "SELECT * FROM sl_batches ORDER BY started_at")]
+        # v2.4.8 存量纠正：批次开始后才取的快照是错配（如完成清理后的
+        # 空快照），未发日报的批次清掉配对与明细，按无触发前清单重对账；
+        # 已发日报的历史批次不动。
+        for batch in rows:
+            _s_ts = _sl_ts(batch.get("snapshot_at"))
+            _b_ts = _sl_ts(batch.get("started_at"))
+            if _s_ts and _b_ts and _s_ts > _b_ts \
+                    and not batch.get("reported_at"):
+                con.execute("DELETE FROM sl_items WHERE batch_id=?",
+                            (batch["batch_id"],))
+                con.execute(
+                    "UPDATE sl_batches SET snapshot_at=NULL,"
+                    "snapshot_files=NULL,snapshot_confidence=NULL "
+                    "WHERE batch_id=?", (batch["batch_id"],))
+                batch["snapshot_at"] = None
+                batch["snapshot_files"] = None
+                batch["snapshot_confidence"] = None
+        con.commit()
         snap_at = _sl_meta_get(con, "snapshot_at")
         snap_ts = _sl_ts(snap_at) or 0
         snap_count = _as_int(_sl_meta_get(con, "snapshot_count"), None)
@@ -4702,7 +4938,7 @@ def _share_ledger(ttd_base, ttd_token, dry_run, data_dir, params=None):
             prev_finish = _sl_ts(rows[idx - 1]["finished_at"]) if idx > 0 else 0
             if prev_finish and snap_ts <= prev_finish:
                 continue
-            if snap_ts <= start_ts + 180:
+            if snap_ts <= start_ts:  # v2.4.8 只认批次开始前的快照
                 age = start_ts - snap_ts
                 if batch.get("scan_files") is not None \
                         and snap_count == batch["scan_files"]:
@@ -4796,7 +5032,31 @@ def _share_ledger(ttd_base, ttd_token, dry_run, data_dir, params=None):
             items = [dict(r) for r in con.execute(
                 "SELECT * FROM sl_items WHERE batch_id=? "
                 "AND outcome='anomaly_missing'", (batch["batch_id"],))]
-            return {"anomalies": items,
+            deleted_records = []
+            if batch.get("status") == "completed":
+                _fin = _sl_ts(batch.get("finished_at")) \
+                    or _sl_ts(batch.get("started_at")) or now_ts
+                _next = None
+                _seen = False
+                for _later in rows:
+                    if _later["batch_id"] == batch["batch_id"]:
+                        _seen = True
+                        continue
+                    if _seen and _later.get("status") != "empty":
+                        _next = _sl_ts(_later.get("started_at"))
+                        break
+                _win_end = min(_next or (_fin + 12 * 3600), _fin + 12 * 3600)
+                _recs, _err = _sl_organize_records(
+                    data_dir, _fin - 300, _win_end)
+                deleted_records = [
+                    {"file_name": r.get("file_name") or "",
+                     "season_num": r.get("season_num"),
+                     "episode_num": r.get("episode_num"),
+                     "message": str(r.get("message")
+                                    or r.get("error_message") or "")[:300]}
+                    for r in (_recs or [])
+                    if r.get("status") in ("deleted", "skipped")]
+            return {"anomalies": items, "deleted_records": deleted_records,
                     "red_count": batch.get("red_count") or 0,
                     "diffs": json.loads(batch.get("diffs") or "[]"),
                     "organize_counts": json.loads(
@@ -4859,8 +5119,12 @@ def _share_ledger(ttd_base, ttd_token, dry_run, data_dir, params=None):
                 result["notes"].append(
                     "%s 日报待发（Telegram 发送失败节流中）。" % report_date)
                 continue
+            _dup_recs = [dict(r) for r in con.execute(
+                "SELECT * FROM sl_dup_cleanups WHERE substr(cleaned_at,1,10)=? "
+                "ORDER BY id", (report_date,))]
             ok, err = _re0_send_telegram(
-                _sl_render_daily_report(report_date, entries, pending))
+                _sl_render_daily_report(report_date, entries, pending,
+                                        dup_cleanups=_dup_recs))
             if ok:
                 for b, _d in entries:
                     con.execute(
@@ -5097,10 +5361,14 @@ def run(params, context):
     _adv_action = str(params.get("action") or "").strip()
     _common_action = str(params.get("action_common") or "").strip()
     action = _adv_action or _common_action or "backfill"
-    if action == "deeplink_guard":
-        return _deeplink_guard()
-    if action == "sync_guard":
-        return _sync_guard()
+    if action in ("deeplink_guard", "sync_guard"):
+        # v2.4.7 补：自检动作也要落 last-run-<action>.json。此前提前 return
+        # 不写台账，last-run-deeplink_guard.json 停在 2026-12-09 旧版
+        # fallthrough 的残留，监控误判自检停跑（实际每小时计划一直在跑）。
+        # 只写分动作台账，不覆盖 last-run.json（那是主动作的快照）。
+        result = _deeplink_guard() if action == "deeplink_guard" else _sync_guard()
+        _write_guard_ledger(data_dir, result)
+        return result
     # v2.3.0：试运行已从表单撤下（开发自测用，参数直传才生效）。未显式传 dry_run 即真实执行。
     dry_run = bool(params.get("dry_run", False))
     max_items = _as_int(params.get("max_items", 20), 20) or 20

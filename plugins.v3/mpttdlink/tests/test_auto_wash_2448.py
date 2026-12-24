@@ -125,7 +125,7 @@ class AutoWashScanTest(unittest.TestCase):
             self.assertEqual(st["status"], "paused")
             self.assertIn("手动", st["pause_reason"])
             self.assertEqual(len(st["candidates"]), 2)
-            self.assertEqual(len(plugin._load_candidate_plans("wash")), 2)  # 2.6.35 候选切 PG
+            self.assertEqual(len(plugin._load_data("wash_plans", [])), 2)
 
             # 模拟重启：新实例共享同一 plugindata，断点续扫不从头
             plugin2 = new_plugin(m)

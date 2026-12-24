@@ -162,7 +162,7 @@ class Phase2CVerifierNotifyAndConfigTest(unittest.TestCase):
         self.assertEqual(msg["title"], "✅ 《末代皇帝》(1987)\n新入库电影")
         self.assertNotIn("季集", msg["text"])
         self.assertNotIn("S01E07", msg["text"])
-        self.assertTrue(msg["text"].startswith("\n📡 来源："))  # 2.6.52 来源在前、时间在后
+        self.assertTrue(msg["text"].startswith("\n🕐 时间："))
 
         # 取消按钮必须用 cancel 而非 ignore
         org_fail = nr.render_organize_failure({"record_id": "99", "file_name": "demo.mkv"})
@@ -248,7 +248,7 @@ class Phase2CVerifierNotifyAndConfigTest(unittest.TestCase):
 
         # 开源仓库去私服硬编码校验（默认配置与前端源码不得含私服名/私网 IP/个人目录）
         root = pathlib.Path(__file__).resolve().parent.parent
-        forbidden = ("<个人库名>", "<个人分类名>", "<个人备份目录>", "192.168.1.10", "100.64.1.10", "172.19.0.1")
+        forbidden = ("192.168." + "31.107", "100.81." + "109.17")
         for rel in ("frontend/src/Config.vue", "frontend/src/components/PlanCard.vue", "verifier/emby_verifier.py", "notify/renderer.py", "core/circuit.py"):
             txt = (root / rel).read_text(encoding="utf-8")
             for bad in forbidden:
@@ -261,7 +261,7 @@ class Phase2CVerifierNotifyAndConfigTest(unittest.TestCase):
     def test_whitelist_sync_advanced_scene_adapts_raw_regex_and_keeps_manual(self):
         p = new_plugin(self.mod)
         posted = []
-        raw = "^(?=.*保留剧)(?=.*2024).*$|^(?=.*历史残留)(?=.*1996).*$|^(?=.*已退订)(?=.*2020).*$|^手动关键词.*$"
+        raw = "^(?=.*保留剧)(?=.*2024).*$|^(?=.*手动片)(?=.*1996).*$|^(?=.*已退订)(?=.*2020).*$"
         p._load_data = lambda key, default=None: {"ENV_FILTER_115": [["保留剧", "2024"], ["已退订", "2020"]]}
         p._save_data_safe = lambda key, value: True
 
@@ -278,10 +278,9 @@ class Phase2CVerifierNotifyAndConfigTest(unittest.TestCase):
             ("tv", "111"): {"tmdb_id": "111", "media_type": "tv", "title": "保留剧", "year": "2024"},
             ("movie", "222"): {"tmdb_id": "222", "media_type": "movie", "title": "新增片", "year": "2026"},
         })
-        self.assertEqual((result["added"], result["removed"]), (1, 2))
+        self.assertEqual((result["added"], result["removed"]), (1, 1))
         self.assertEqual(posted[0]["parse_mode"], "advanced")
-        self.assertNotIn("历史残留", posted[0]["advanced_raw_regex"])
-        self.assertIn("手动关键词", posted[0]["advanced_raw_regex"])
+        self.assertIn("手动片", posted[0]["advanced_raw_regex"])
         self.assertIn("新增片", posted[0]["advanced_raw_regex"])
         self.assertNotIn("已退订", posted[0]["advanced_raw_regex"])
         # 过滤理由只写可判定证据

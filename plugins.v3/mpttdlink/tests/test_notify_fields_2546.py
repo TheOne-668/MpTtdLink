@@ -20,5 +20,5 @@ fb=obj._integrated_ctx_fallback(803266,None,[0,1])
 assert fb[0]['cand_source']=='guanying' and fb[0]['points']==0, fb
 # source label from snapshot cand
 L=m.MpTtdLink._integrated_source_label
-assert L({'path_kind':'ttd115'},{'cand_source':'guanying','trigger_type':'scheduled'},{},{},818)=='TTD搜索 · 观影'
+assert L({'path_kind':'ttd115'},{'cand_source':'guanying','trigger_type':'scheduled'},{},{},818)=='TTD·115网盘整理（主动订阅 · 观影）'
 print('ALL PASS',m.MpTtdLink.plugin_version)

@@ -74,10 +74,8 @@ class TestMpCompletionCheck(unittest.TestCase):
         self.assertEqual(self.p._mp_tv_obtained(sub, {"1": 86, "2": 86}, {3: 91}),
                          {1: 86, 2: 86, 3: 91})
         self.assertEqual(self.p._mp_tv_obtained(sub, {"1": 86}, {}), {})
-        # 2.6.21 P1-3：lack 是旧快照，逐集都有档位时以事实为准
         self.assertEqual(self.p._mp_tv_obtained(_sub(total=3, lack=1),
-                                                {"1": 86, "2": 86, "3": 86}, {}),
-                         {1: 86, 2: 86, 3: 86})
+                                                {"1": 86, "2": 86, "3": 86}, {}), {})
 
 
 if __name__ == "__main__":

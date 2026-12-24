@@ -56,18 +56,12 @@ cases = [
     (from_path("/media/04-华语电影/杯雪·一战成名 (2026)/x.mkv"), "04-华语电影"),
     (from_path("/media/07-国漫/凡人修仙传 (2020)/Season 1/x.mkv"), "07-国漫"),
     (from_path("/media-115-CD2/01-影视-115网盘/动漫/国产动漫/2026/凡人修仙传/Season 1/x.mkv"), "国产动漫"),
-    (from_path("/media-115-CD2/168-云备份/1-影视剧/a.mkv"), ""),
+    (from_path("/media-115-CD2/168-绿联云-NAS备份/1-影视剧/a.mkv"), ""),
     (from_path(""), ""),
     (from_path(None), ""),
 ]
-import unittest
-
-
-class CategoryOrganizer2561Test(unittest.TestCase):
-    def test_category_cases(self):
-        bad = [(got, want) for got, want in cases if got != want]
-        self.assertEqual(bad, [], f"failed cases: {bad}")
-
-
-if __name__ == "__main__":
-    unittest.main()
+bad = [(got, want) for got, want in cases if got != want]
+for got, want in bad:
+    print("FAIL got=%r want=%r" % (got, want))
+print("%d/%d passed" % (len(cases) - len(bad), len(cases)))
+sys.exit(1 if bad else 0)
