@@ -125,8 +125,8 @@ PLUGIN_MANIFEST = {
     "schema_version": 1,
     "id": "mp-ttd-link-toolbox",
     "name": "MP-TTD联动工具箱",
-    "version": "2.4.9",
-    "description": "ttd-toolbox（MP-TTD联动工具箱），与 MoviePilot 侧 MpTtdLink 插件（MP-TTD联动）成对。TTD 订阅作纯搜索发现池（默认停用自动转存）；Re0 解锁 gate（解锁门控）接入 MP 统一认领账本，暂停(S)同时阻断免费与付费，免费/0 分（含积分未知按 0 分尝试并强制 max_points=0 硬顶）经认领防重转存，付费仅确实缺集时解锁。v2.4.2 新增 115 分享 STRM 批次台账：触发前快照源目录清单与 115 原始返回（脱敏），日志识别每批、整理结果回填、异常备注库里是否已有，日报合并与红项报警，保留 90 天。 v2.4.3 分享 STRM 真失败台账回传 MpTtdLink 快捷配置显示（违规且库里没有标红，删新留旧不算失败）。 v2.4.5 日报排版优化：标题红黄绿圆点+结论词，整理结果用新入库/洗版入库/跳过入库（删新），差额标注构成。 v2.4.7 日报删新口径改「跳过入库（删新）」，自动跳过只进日报。 v2.4.6 日报触发标注修正（03:30定时、重启/手动/未知按真实行为）+空行分段排版。 v2.4.8 台账误报修复：快照只认批次开始前、报警按红项分级、删新带片名与原因。 v2.4.9 CD2上传115同名重复自动清理：分享源目录内同路径同名+同大小+同SHA1三同才删多余份保留一份，同名但大小/SHA1不同不删只报，清理记台账进日报。",
+    "version": "2.4.13",
+    "description": "与 MpTtdLink 成对的 TTD 端工具箱：补搜缺集、Re0 解锁门控、115 分享 STRM 台账与日报。",
     "author": "TheOne-668",
     "timeout": 900,
     "ui": {
@@ -2215,8 +2215,18 @@ def _re0_send_telegram(text):
     url = "https://api.telegram.org/bot%s/sendMessage" % token
     ok_count = 0
     errors = []
+    # v2.4.13：含 <blockquote expandable> 的消息走 HTML 模式实现 TG 折叠引用；
+    # 全文先转义再还原折叠标签，文件名里的 <>& 不会打坏解析。
+    payload = {"text": text}
+    if "<blockquote expandable>" in text:
+        payload = {"text": _html.escape(text)
+                   .replace("&lt;blockquote expandable&gt;",
+                            "<blockquote expandable>")
+                   .replace("&lt;/blockquote&gt;", "</blockquote>"),
+                   "parse_mode": "HTML"}
     for chat_id in chats:
-        data = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode("utf-8")
+        data = urllib.parse.urlencode(
+            dict(payload, chat_id=chat_id)).encode("utf-8")
         req = urllib.request.Request(url, data=data, method="POST")
         try:
             with opener.open(req, timeout=20) as resp:
@@ -2808,13 +2818,63 @@ def _re0_v2_claim_release(mp_base, mp_token, claim_ids, reason="转存明确失�
         _log_debug("re0_gate claim_release 失败: %s" % e)
 
 
-def _re0_ledger_check(mp_base, mp_token, checks):
-    """批量调 MpTtdLink /ledger_check（只读），返回 {key: state}。
-    HTTP 失败抛 RuntimeError（调用方停在本帖，下轮重试）；未知 state 保留。"""
+def _re0_candidate_quality_text(item, post_text=""):
+    """候选质量文本（v2.4.11）：标题/规格/标签拼给 MP 侧按选片
+    维度与已有版比较，工具箱不自创比较口径。"""
+    item = item if isinstance(item, dict) else {}
+    parts = [str(item.get(k) or "") for k in (
+        "title", "source_title", "quality", "resolution",
+        "resource_specification", "resource_effect")]
+    tags = item.get("technical_tags") or item.get("resource_spec_tags") or []
+    if isinstance(tags, list):
+        parts.extend(str(t) for t in tags)
+    text = " ".join(x for x in parts if x).strip()
+    return text or str(post_text or "")[:300]
+
+
+def _re0_free_guard_decision(eps, detail, have_note, transferred_keys,
+                             tmdb_id, season):
+    """免费认领已有同集守卫（v2.4.11 沧元图 E109 实证，哥哥批准）：
+    整包全部集数已有（账本 have / 订阅 note / 已转存记账）且
+    候选未被证明优于已有版（not_better 非 False）→ 跳过整包，
+    不转存不认领；有明确缺集 → 放行转存，认领只记缺集；
+    状态未知且非全部已有 → 放行（不凭未知拦截免费新集）。
+    返回 (skip, missing_eps, reason)。"""
+    have, missing, unknown, proven_better = [], [], [], []
+    for ep in eps or []:
+        key = "%d:%d:%d" % (tmdb_id, season, ep)
+        row = (detail or {}).get(key) or {}
+        state = str(row.get("state") or "unknown")
+        if ep in (have_note or set()) or key in (transferred_keys or set()) \
+                or state == "have":
+            have.append(ep)
+            if row.get("not_better") is False:
+                proven_better.append(ep)
+        elif state == "missing":
+            missing.append(ep)
+        else:
+            unknown.append(ep)
+    if missing:
+        return False, missing, "免费包含缺集 %s，放行转存" % missing[:10]
+    if eps and len(have) == len(eps) and not proven_better:
+        return True, [], ("免费包 %d 集全部已有且候选不优于已有版，"
+                          "跳过不转存" % len(eps))
+    if eps and len(have) == len(eps) and proven_better:
+        return False, [], "免费包候选优于已有版（洗版），放行"
+    return False, missing, "免费包已有状态未全确认，放行"
+
+
+def _re0_ledger_check_detail(mp_base, mp_token, checks,
+                             candidate_quality="", candidate_size=None):
+    """批量调 MpTtdLink /ledger_check（只读），返回 {key: 结果行}
+    （含 existing_quality/not_better，v2.4.11）。HTTP 失败抛
+    RuntimeError。"""
     out = {}
     for i in range(0, len(checks), 200):
         batch = checks[i:i + 200]
-        body = {"checks": [{"tmdb_id": c[0], "season": c[1], "episode": c[2]}
+        body = {"checks": [{"tmdb_id": c[0], "season": c[1], "episode": c[2],
+                            "candidate_quality": candidate_quality,
+                            "candidate_size": candidate_size}
                            for c in batch]}
         status, payload, _ = _http("POST", mp_base + "/api/v1/plugin/MpTtdLink/ledger_check",
                                    token=mp_token, token_style="x-api-key", body=body)
@@ -2827,9 +2887,15 @@ def _re0_ledger_check(mp_base, mp_token, checks):
                                % (status, str(payload)[:200]))
         for r in payload.get("results") or []:
             if isinstance(r, dict):
-                out["%s:%s:%s" % (r.get("tmdb_id"), r.get("season"), r.get("episode"))] = \
-                    str(r.get("state") or "unknown")
+                out["%s:%s:%s" % (r.get("tmdb_id"), r.get("season"), r.get("episode"))] = r
     return out
+
+
+def _re0_ledger_check(mp_base, mp_token, checks):
+    """兼容旧调用：只返回 {key: state}。"""
+    detail = _re0_ledger_check_detail(mp_base, mp_token, checks)
+    return {k: str((v or {}).get("state") or "unknown")
+            for k, v in detail.items()}
 
 
 def _fetch_re0_threshold_from_ttd(ttd_base, ttd_token):
@@ -3351,6 +3417,32 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
                 decided_cursor = msg_id
                 continue
 
+        # [4.5] 免费已有同集守卫（v2.4.11 哥哥批准，沧元图
+        # E109 实证）：免费整包全部已有且不优于已有版时跳过，
+        # 不转存、不建 claim；有缺集才转，claim 只记缺集。
+        free_missing = None
+        if free:
+            try:
+                _detail = _re0_ledger_check_detail(
+                    mp_base, mp_token,
+                    [(tmdb_id, season, ep) for ep in eps],
+                    candidate_quality=_re0_candidate_quality_text(
+                        item, post.get("text")),
+                    candidate_size=item.get("size"))
+                _skip_free, free_missing, _free_reason = \
+                    _re0_free_guard_decision(
+                        eps, _detail, show.get("have") or set(),
+                        set(transferred_eps.keys()), tmdb_id, season)
+            except Exception as e:
+                _skip_free, free_missing = False, None
+                result["notes"].append(
+                    "帖 %d 免费已有守卫查账本失败，本轮放行：%s"
+                    % (msg_id, e))
+            if _skip_free:
+                decide("skip", _free_reason, eps=eps)
+                decided_cursor = msg_id
+                continue
+
         # [5] 整包转存（dry_run 只记计划）
         if dry_run:
             decide("plan", "试运行：%s（%d 集，%s）"
@@ -3364,7 +3456,7 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
         _cl_tag, _cl_data = _re0_v2_claim(
             mp_base, mp_token,
             sid=(show or {}).get("id"), tmdb_id=tmdb_id, season=season,
-            eps=(missing if not free else eps), slug=post["slug"],
+            eps=(missing if not free else (free_missing or eps)), slug=post["slug"],
             title=title or (show or {}).get("title") or "",
             free=free, points=actual_cost,
             points_known=item.get("points_known", True),
@@ -4239,6 +4331,56 @@ def _sl_find_duplicates(items):
     return out
 
 
+def _sl_find_true_conflicts(items):
+    """同 rel_path 多份但非三同（异大小/异SHA1/证据缺失）=真冲突，隔离不删。
+
+    v2.4.10 哥哥定：真冲突只隔离标🟡、其余继续，不抛 Traceback 整批。
+    纯函数供测试。返回 [{rel_path,name,fids,variants}]。
+    """
+    groups = {}
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        rel = str(it.get("rel_path") or "")
+        fid = str(it.get("fid") or "")
+        if not rel or not fid:
+            continue
+        groups.setdefault(rel, []).append(it)
+    out = []
+    for rel, lst in sorted(groups.items()):
+        fids = sorted({str(x.get("fid")) for x in lst})
+        if len(fids) < 2:
+            continue
+        variants = {((_as_int(x.get("size"), 0) or 0),
+                     str(x.get("sha1") or "").strip().upper()) for x in lst}
+        # 全部三同且证据齐 -> 走自动清理，不算真冲突
+        if len(variants) == 1:
+            size, sha1 = next(iter(variants))
+            if size > 0 and sha1:
+                continue
+        out.append({"rel_path": rel,
+                    "name": str(lst[0].get("name") or ""),
+                    "fids": fids,
+                    "variants": sorted(variants)})
+    return out
+
+
+def _sl_conflict_isolation(items):
+    """冲突隔离分流（纯函数）：三同->自动删组；真冲突->隔离清单；不抛错。"""
+    return {"auto_delete": _sl_find_duplicates(items),
+            "isolated": _sl_find_true_conflicts(items)}
+
+
+def _sl_clean_error(text):
+    """日报/报警不展示 RuntimeError/Traceback 原文，翻成人话。"""
+    t = str(text or "")
+    if "本地路径冲突" in t or "重复 FID" in t or "全量扫描" in t:
+        return "扫描冲突（同名文件冲突，已隔离处理）"
+    t = re.sub(r"RuntimeError[:：]?\s*", "", t)
+    t = t.split("Traceback")[0].strip()
+    return t[:200]
+
+
 def _sl_115_delete(cookie, fid):
     """经 115 webapi 把文件移入回收站删除。失败抛错，绝不静默。"""
     data = urllib.parse.urlencode({"fid[0]": str(fid)}).encode()
@@ -4406,15 +4548,65 @@ def _sl_stem(name):
     return _sl_norm_title(re.sub(r"\.[A-Za-z0-9]{2,5}$", "", str(name or "")))
 
 
+_SL_TERMINAL_STATUS = ("success", "replace", "deleted", "skipped", "ignored")
+
+
+def _sl_final_records(records):
+    """v2.4.13：整理记录按文件去重取终局。
+
+    同一文件重试产生的中间 failed/error 不算整理终局：有终局
+    （success/replace/deleted/skipped/ignored）时只取最新一条终局，
+    中间失败计为重试；无终局时只取最新一条（真失败仍计入差额）。
+    返回 (终局记录列表, 重试次数, 重试文件数)。
+    """
+    groups = {}
+    order = []
+    for r in records or []:
+        name = str(r.get("file_name") or "").strip().lower()
+        if name:
+            key = ("name", name)
+        elif r.get("tmdb_id"):
+            key = ("ep", str(r["tmdb_id"]), r.get("season_num"),
+                   r.get("episode_num"))
+        else:
+            key = ("id", r.get("id"))
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(r)
+    finals, retry_count, retry_files = [], 0, 0
+    for key in order:
+        rows = sorted(groups[key],
+                      key=lambda r: (str(r.get("event_time") or ""),
+                                     r.get("id") or 0))
+        terminal = [r for r in rows
+                    if r.get("status") in _SL_TERMINAL_STATUS]
+        if terminal:
+            finals.append(terminal[-1])
+            retries = [r for r in rows
+                       if r.get("status") not in _SL_TERMINAL_STATUS]
+            if retries:
+                retry_count += len(retries)
+                retry_files += 1
+        else:
+            finals.append(rows[-1])
+            if len(rows) > 1:
+                retry_count += len(rows) - 1
+                retry_files += 1
+    return finals, retry_count, retry_files
+
 def _sl_reconcile(batch, items, organize_records, library_index, now_ts):
     """批次对账（纯函数）：差额方程 + 逐条结果 + 异常/红项。"""
     generated = (batch.get("video_generated") or 0) + (batch.get("subtitle_generated") or 0)
     skipped = (batch.get("skipped_video") or 0) + (batch.get("skipped_subtitle") or 0)
     scan = batch.get("scan_files")
-    records = organize_records or []
+    records, retry_count, retry_files = _sl_final_records(organize_records)
     counts = {}
     for r in records:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
+    if retry_count:
+        counts["_retry"] = retry_count
+        counts["_retry_files"] = retry_files
     diffs = []
     anomaly_expected = None
     if scan is not None and batch.get("status") == "completed":
@@ -4509,6 +4701,7 @@ def _sl_reconcile(batch, items, organize_records, library_index, now_ts):
         "generated": generated, "skipped": skipped,
         "anomaly_expected": anomaly_expected,
         "organize_total": len(records), "organize_counts": counts,
+        "retry_count": retry_count, "retry_files": retry_files,
         "anomalies": anomalies, "item_updates": item_updates,
         "diffs": diffs, "finalized": finalized, "red_count": len(red),
         "deleted_records": deleted_records,
@@ -4533,6 +4726,8 @@ def _sl_organize_text(counts):
              "洗版入库%d" % counts.get("replace", 0),
              "跳过入库（删新）%d" % counts.get("deleted", 0)]
     for k in sorted(counts):
+        if k.startswith("_"):
+            continue
         if k not in ("success", "replace", "deleted") and counts[k]:
             parts.append("%s%d" % (_SL_ORGANIZE_TEXT.get(k, "其他"), counts[k]))
     return " ".join(parts)
@@ -4578,11 +4773,15 @@ def _sl_batch_line(batch, detail):
     counts = (detail or {}).get("organize_counts") or {}
     if counts or batch.get("status") == "completed":
         parts.append(_sl_organize_text(counts))
+    _retry = (detail or {}).get("retry_count") or counts.get("_retry") or 0
+    if _retry:
+        _rf = (detail or {}).get("retry_files") or counts.get("_retry_files") or 0
+        parts.append("重试%d次（%d个文件）后恢复" % (_retry, _rf))
     if batch.get("status") not in ("completed", "empty"):
         parts.append(_SL_STATUS_TEXT.get(batch.get("status"),
                                          batch.get("status") or "?"))
     if batch.get("error"):
-        parts.append("错误 %s" % batch["error"])
+        parts.append("错误 %s" % _sl_clean_error(batch["error"]))
     return head + "｜" + "｜".join(parts)
 
 
@@ -4627,67 +4826,130 @@ def _sl_deleted_lines(detail, cap=20):
     return lines
 
 
-def _sl_render_daily_report(report_date, entries, pending, dup_cleanups=None):
-    """entries: [(batch, detail)] 已定稿批次；pending: 未定稿批次列表。"""
+def _sl_render_daily_report(report_date, entries, pending, dup_cleanups=None,
+                            true_conflicts=None):
+    """v2.4.10 样张定稿：一眼结论最前、需你定单列、异常编号醒目、
+    正常折叠、明细后置；全绿只发结论四数。"""
+    entries = entries or []
+    pending = pending or []
+    dup_cleanups = dup_cleanups or []
+    true_conflicts = true_conflicts or []
     total_scan = sum(b.get("scan_files") or 0 for b, _ in entries)
     total_gen = sum((b.get("video_generated") or 0)
                     + (b.get("subtitle_generated") or 0) for b, _ in entries)
-    total_anomaly = sum(len(d.get("anomalies") or []) for _, d in entries if d)
-    total_red = sum((d or {}).get("red_count") or 0 for _, d in entries)
-    all_diffs = [x for _, d in entries if d for x in (d.get("diffs") or [])]
-    if total_red:
-        icon, verdict = "🔴", "需决定补实体库"
-    elif total_anomaly or all_diffs or pending or any(
-            r.get("status") != "deleted" for r in (dup_cleanups or [])) or any(
-            b.get("status") not in ("completed", "empty") for b, _ in entries):
-        icon, verdict = "🟡", "有异常待观察"
-    else:
-        icon, verdict = "🟢", "全部正常"
-    sections = [["%s 115分享STRM日报·%s·%s"
-                 % (icon, str(report_date)[5:], verdict)],
-                ["扫描%d·生成%d·异常%d·违规待补%d"
-                 % (total_scan, total_gen, total_anomaly, total_red),
-                 "跳过入库（删新）%d（自动只进日报，主动/手动单条通知）"
-                 % sum(((d or {}).get("organize_counts") or {}).get(
-                     "deleted", 0) for _, d in entries)]]
-    if not entries:
-        sections[1].append("今日无分享批次（源目录未触发或 TTD 未运行，请留意）。")
     anomalies = [a for _, d in entries if d
                  for a in (d.get("anomalies") or [])]
+    total_anomaly = len(anomalies)
+    total_red = sum((d or {}).get("red_count") or 0 for _, d in entries)
+    total_violation = sum(1 for a in anomalies if a.get("violation"))
+    all_diffs = [x for _, d in entries if d for x in (d.get("diffs") or [])]
+    conflict_batches = [b for b, _ in entries
+                        if b.get("status") == "conflict"]
+    bad_batches = [b for b, _ in entries
+                   if b.get("status") not in ("completed", "empty")]
+    dup_failed = [r for r in dup_cleanups if r.get("status") != "deleted"]
+    dup_ok = [r for r in dup_cleanups if r.get("status") == "deleted"]
+    total_deleted = sum(((d or {}).get("organize_counts") or {}).get(
+        "deleted", 0) for _, d in entries)
+    if total_red:
+        icon, verdict = "🔴", "需决定补实体库"
+    elif (total_anomaly or all_diffs or pending or dup_failed
+          or bad_batches or true_conflicts):
+        icon, verdict = "🟡", "有异常待观察"
+        if conflict_batches and not total_violation:
+            verdict = "无违规，%d批冲突已隔离" % len(conflict_batches)
+    else:
+        icon, verdict = "🟢", "全部正常"
+    lines = ["%s 115分享STRM日报·%s·%s" % (icon, str(report_date)[5:], verdict),
+             "━━━━━━━━━━━━",
+             "一眼结论：扫描%d · 生成%d · 异常%d · 违规%d"
+             % (total_scan, total_gen, total_anomaly, total_violation)]
+    if total_red:
+        need = "违规且库里没有%d条，需决定补实体库" % total_red
+    elif true_conflicts:
+        need = "真冲突隔离%d处（同名异大小/SHA1，未删），请确认保留哪份" % len(true_conflicts)
+    elif dup_failed:
+        need = "重复清理失败%d条，下轮自动重试" % len(dup_failed)
+    else:
+        need = "无"
+    lines.append("需你定：%s" % need)
+    if icon == "🟢" and not dup_ok and not total_deleted:
+        if not entries:
+            lines.append("今日无分享批次（源目录未触发或 TTD 未运行，请留意）。")
+        return "\n".join(lines)
+    # ⚠️ 注意：异常编号醒目（红项最前）
+    notes = []
     reds = [a for a in anomalies
             if a.get("violation") and a.get("library_has") == 0]
     yellows = [a for a in anomalies if a not in reds]
-    alert = [_sl_anomaly_line(a) for a in reds[:50]]
+    notes += [_sl_anomaly_line(a) for a in reds[:50]]
     if len(reds) > 50:
-        alert.append("…违规待补共%d条，其余见台账" % len(reds))
-    alert += [_sl_anomaly_line(a) for a in yellows[:20]]
+        notes.append("…违规待补共%d条，其余见台账" % len(reds))
+    for b in bad_batches:
+        started = str(b.get("started_at") or "")
+        label = _SL_STATUS_TEXT.get(b.get("status"), b.get("status") or "?")
+        detail = ""
+        cd = b.get("conflict_detail") or []
+        if cd:
+            detail = "：" + _sl_clean_error(cd[0])[:120]
+        elif b.get("error"):
+            detail = "：" + _sl_clean_error(b["error"])[:120]
+        notes.append("%s %s%s" % (started[11:16], label, detail))
+    for c in true_conflicts[:20]:
+        notes.append("真冲突隔离：%s（%d份同名异大小/SHA1，未删，其余继续）"
+                     % (c.get("rel_path") or c.get("name") or "?", len(c.get("fids") or [])))
+    notes += ["差额对不平：%s" % diff for diff in all_diffs]
+    notes += [_sl_anomaly_line(a) for a in yellows[:20]]
     if len(yellows) > 20:
-        alert.append("…其他异常共%d条，其余见台账" % len(yellows))
-    alert += ["🟡 差额对不平：%s" % diff for diff in all_diffs]
-    if alert:
-        sections.append(alert)
-    dup_lines = [_sl_dup_cleanup_line(r) for r in (dup_cleanups or [])]
-    if dup_lines:
-        sections.append(dup_lines[:21])
+        notes.append("…其他异常共%d条，其余见台账" % len(yellows))
+    notes += [_sl_dup_cleanup_line(r) for r in dup_failed]
+    notes += ["未定稿（整理未收尾，下期补报）：%s" % _sl_batch_line(b, None)
+              for b in pending]
+    if notes:
+        lines.append("")
+        lines.append("⚠️ 注意（%d）" % len(notes))
+        lines += ["%d. %s" % (i + 1, n) for i, n in enumerate(notes)]
+    # ✅ 正常折叠
+    normal = []
+    if total_deleted:
+        normal.append("跳过入库（删新）%d条：保留旧版删新，明细见下" % total_deleted)
+    if dup_ok:
+        normal.append("重复清理%d条：三同删多余份保留正常名" % len(dup_ok))
+    _retry_total = sum(((d or {}).get("retry_count")
+                        or ((d or {}).get("organize_counts") or {}).get("_retry")
+                        or 0) for _, d in entries)
+    if _retry_total:
+        _retry_files = sum(((d or {}).get("retry_files")
+                            or ((d or {}).get("organize_counts") or {}).get(
+                                "_retry_files") or 0) for _, d in entries)
+        normal.append("整理重试%d次（%d个文件）后全部处置，不算失败"
+                      % (_retry_total, _retry_files))
+    if not all_diffs:
+        normal.append("台账对账：差额0，红灯%d" % total_red)
+    no_snap = sum(1 for b, _ in entries if not b.get("snapshot_confidence"))
+    if no_snap:
+        normal.append("其中%d批无触发前清单，异常只能标未解释、不猜违规" % no_snap)
+    if normal:
+        lines.append("")
+        lines.append("✅ 正常（折叠）")
+        lines += ["· " + n for n in normal]
+    # 📋 明细后置
+    detail = [_sl_batch_line(batch, d) for batch, d in entries]
     deleted_lines = []
     for _b, d in entries:
         deleted_lines += _sl_deleted_lines(d)
-    if deleted_lines:
-        sections.append(deleted_lines[:21])
-    detail_lines = [_sl_batch_line(batch, detail)
-                    for batch, detail in entries]
-    detail_lines += ["⏳ 未定稿（整理未收尾，下期补报）：%s"
-                     % _sl_batch_line(batch, None) for batch in pending]
-    if detail_lines:
-        sections.append(detail_lines)
-    foot = []
-    no_snap = sum(1 for b, _ in entries if not b.get("snapshot_confidence"))
-    if no_snap:
-        foot.append("其中%d批无触发前清单，异常只能标未解释、不猜违规。" % no_snap)
-    foot.append("口径：扫描含全部文件，生成只计视频/字幕 STRM；"
-                "只有115原始提示明确违规才标违规，台账保留90天。")
-    sections.append(foot)
-    return "\n\n".join("\n".join(sec) for sec in sections)
+    detail += deleted_lines[:21]
+    detail += [_sl_dup_cleanup_line(r) for r in dup_ok[:21]]
+    if detail:
+        lines.append("")
+        lines.append("📋 明细（后置，点开折叠）")
+        lines.append("<blockquote expandable>")
+        lines += detail
+        lines.append("</blockquote>")
+    lines.append("")
+    lines.append("口径：扫描含全部文件，生成只计视频/字幕 STRM；"
+                 "只有115原始提示明确违规才标违规，台账保留90天。")
+    return "\n".join(lines)
 
 
 def _sl_render_alarm(batch, detail):
@@ -4704,13 +4966,20 @@ def _sl_render_alarm(batch, detail):
         icon, verdict = "🟢", "全部正常"
     lines = ["%s 115分享STRM报警·%s %s·%s"
              % (icon, started[5:10], started[11:16], verdict),
+             "一眼结论：%s" % verdict,
+             "需你定：%s" % ("补实体库" if detail.get("red_count") else "无"),
              _sl_batch_line(batch, detail)]
     for diff in detail.get("diffs") or []:
         lines.append("🟡 差额对不平：%s" % diff)
     for a in (detail.get("anomalies") or [])[:50]:
         if a.get("violation") or detail.get("diffs"):
             lines.append(_sl_anomaly_line(a))
-    lines += _sl_deleted_lines(detail)
+    _deleted = _sl_deleted_lines(detail)
+    if _deleted:
+        lines.append("📋 明细（点开折叠）")
+        lines.append("<blockquote expandable>")
+        lines += _deleted
+        lines.append("</blockquote>")
     return "\n".join(lines)
 
 
@@ -4777,6 +5046,11 @@ def _share_ledger(ttd_base, ttd_token, dry_run, data_dir, params=None):
             result["notes"].append(
                 "试运行：源目录当前清单 %d 个文件（未落库）。" % len(items))
             _dups = _sl_find_duplicates(items)
+            _true_c = _sl_find_true_conflicts(items)
+            if _true_c:
+                result["notes"].append(
+                    "试运行：真冲突隔离 %d 处（同名异大小/SHA1，未删）：%s"
+                    % (len(_true_c), "；".join(c["name"] for c in _true_c[:10])))
             if _dups:
                 result["notes"].append(
                     "试运行：检出三同重复 %d 组（同名同大小同SHA1，"
@@ -4853,9 +5127,21 @@ def _share_ledger(ttd_base, ttd_token, dry_run, data_dir, params=None):
             if _dup_items is None and _dup_cookie:
                 _stored = [dict(r) for r in con.execute(
                     "SELECT fid,rel_path,name,size,sha1 FROM sl_snapshot_items")]
-                if _sl_find_duplicates(_stored):
+                # v2.4.10 冲突隔离：存量有三同/真冲突，或日志有冲突批，
+                # 都强制拉新鲜清单分流（三同自动删、真冲突隔离标黄），
+                # 不等下一轮、不抛 Traceback 整批。
+                _has_conflict_batch = any(
+                    b.get("status") == "conflict" for b in parsed)
+                if (_sl_find_duplicates(_stored)
+                        or _sl_find_true_conflicts(_stored)
+                        or _has_conflict_batch):
                     _dup_items = _sl_snapshot_items(
                         _dup_cookie, folder_id, media_exts, subs_exts)
+            if _dup_items is not None:
+                for _c in _sl_find_true_conflicts(_dup_items)[:20]:
+                    result["notes"].append(
+                        "🟡 真冲突隔离：%s（%d份同名异大小/SHA1，未删，其余继续）"
+                        % (_c["rel_path"], len(_c["fids"])))
             if _dup_items is not None and _dup_cookie:
                 _records, _remaining = _sl_cleanup_duplicates(
                     _dup_cookie, _dup_items, con, now_ts)
@@ -5033,6 +5319,7 @@ def _share_ledger(ttd_base, ttd_token, dry_run, data_dir, params=None):
                 "SELECT * FROM sl_items WHERE batch_id=? "
                 "AND outcome='anomaly_missing'", (batch["batch_id"],))]
             deleted_records = []
+            _rc = _rf = 0
             if batch.get("status") == "completed":
                 _fin = _sl_ts(batch.get("finished_at")) \
                     or _sl_ts(batch.get("started_at")) or now_ts
@@ -5048,19 +5335,22 @@ def _share_ledger(ttd_base, ttd_token, dry_run, data_dir, params=None):
                 _win_end = min(_next or (_fin + 12 * 3600), _fin + 12 * 3600)
                 _recs, _err = _sl_organize_records(
                     data_dir, _fin - 300, _win_end)
+                _finals, _rc, _rf = _sl_final_records(_recs or [])
                 deleted_records = [
                     {"file_name": r.get("file_name") or "",
                      "season_num": r.get("season_num"),
                      "episode_num": r.get("episode_num"),
                      "message": str(r.get("message")
                                     or r.get("error_message") or "")[:300]}
-                    for r in (_recs or [])
+                    for r in _finals
                     if r.get("status") in ("deleted", "skipped")]
+            _counts = json.loads(batch.get("organize_counts") or "{}")
             return {"anomalies": items, "deleted_records": deleted_records,
                     "red_count": batch.get("red_count") or 0,
                     "diffs": json.loads(batch.get("diffs") or "[]"),
-                    "organize_counts": json.loads(
-                        batch.get("organize_counts") or "{}")}
+                    "retry_count": _counts.get("_retry") or _rc,
+                    "retry_files": _counts.get("_retry_files") or _rf,
+                    "organize_counts": _counts}
 
         last_fail = _as_int(_sl_meta_get(con, "tg_last_fail_ts"), 0) or 0
         tg_throttled = 0 < now_ts - last_fail < 3600
