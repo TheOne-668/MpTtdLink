@@ -41,7 +41,7 @@ class ShareOriginTest(unittest.TestCase):
         ]
         M.MpTtdLink._annotate_share_origin(transfers, downloads)
         e108, e107 = transfers
-        self.assertEqual(e107["source"], "115 分享整理")
+        self.assertEqual(e107["source"], "MP-PT/观众")  # 2.6.28 来源列回填最初来源
         self.assertEqual(e107["origin_source"], "MP-PT/观众")
         self.assertEqual(e107["origin_at_raw"], "2026-12-11 10:14:00")
         self.assertEqual(e107["size"], "335.6 MB")

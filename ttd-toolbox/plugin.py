@@ -125,8 +125,8 @@ PLUGIN_MANIFEST = {
     "schema_version": 1,
     "id": "mp-ttd-link-toolbox",
     "name": "MP-TTD联动工具箱",
-    "version": "2.4.13",
-    "description": "与 MpTtdLink 成对的 TTD 端工具箱：补搜缺集、Re0 解锁门控、115 分享 STRM 台账与日报。",
+    "version": "2.4.14",
+    "description": "与 MpTtdLink 成对的 TTD 端工具箱：补搜缺集、Re0 解锁门控、栖影对账、115 分享 STRM 台账与日报。",
     "author": "TheOne-668",
     "timeout": 900,
     "ui": {
@@ -974,8 +974,10 @@ def _read_recent_transfers(data_dir):
                 at = (time.strftime("%m-%d %H:%M", time.localtime(ts))
                       if ts else str(tat or ""))
                 src = str(cand.get("source") or "").strip().lower()
-                site = {"hdhive": "Re0", "re0": "Re0",
-                        "guanying": "观影", "seedhub": "SeedHub"}.get(src, src)
+                site = ("栖影" if "hdhaven" in src else
+                        {"hdhive": "Re0", "re0": "Re0",
+                         "guanying": "观影",
+                         "seedhub": "SeedHub"}.get(src, src))
                 t_low = str(trig or "").strip().lower()
                 if t_low == "scheduled":
                     prefix = "主动订阅·定时"
@@ -1062,6 +1064,95 @@ def _re0_user_points():
     return out
 
 
+def _hdhaven_status(data_dir):
+    """栖影余额/限额 + 今日已花（2.4.14 栖影融合对账）。
+
+    余额走 TTD GET /api/media/resources/plugins（凭据文件令牌，
+    同容器 127.0.0.1）；今日已花直读 media_discovery.db 今日
+    transferred 且 source 含 hdhaven 的候选 unlock_points，
+    按 slug 去重（同链接只计一次）。读不到如实 available=False，
+    不编造。转发识别限额（单次 10/每日 100）随接口 limits 返回。
+    """
+    out = {"available": False, "points": None, "today_total": None,
+           "limit": 100, "forward_max_points": None,
+           "forward_daily_points": None, "reason": ""}
+    # 今日已花（订阅库直读）
+    try:
+        root = _toolbox_root(data_dir)
+        if root is not None:
+            db_path = next((q for q in (root.parent / "media_discovery.db",
+                                        root / "media_discovery.db")
+                            if q.exists()), None)
+            if db_path is not None:
+                today = time.strftime("%Y-%m-%d")
+                seen = set()
+                total = 0
+                con = sqlite3.connect("file:%s?mode=ro" % db_path,
+                                      uri=True, timeout=10)
+                try:
+                    rows = con.execute(
+                        "SELECT candidate_json FROM media_subscription_items "
+                        "WHERE status='transferred' "
+                        "AND transferred_at LIKE ?",
+                        (today + "%",)).fetchall()
+                finally:
+                    con.close()
+                for (cj,) in rows:
+                    try:
+                        cand = json.loads(cj) if cj else {}
+                    except (ValueError, TypeError):
+                        continue
+                    if not isinstance(cand, dict):
+                        continue
+                    if "hdhaven" not in str(cand.get("source") or "").lower():
+                        continue
+                    key = str(cand.get("slug") or cand.get("item_key") or "")
+                    if key and key in seen:
+                        continue
+                    if key:
+                        seen.add(key)
+                    if not cand.get("is_unlocked"):
+                        total += _as_int(cand.get("unlock_points"), 0) or 0
+                out["today_total"] = total
+    except Exception as e:  # noqa: BLE001
+        out["reason"] = "栖影今日已花读取失败：%s" % e
+    # 余额（接口）
+    try:
+        creds = {}
+        cred_file = Path(data_dir) / "credentials.json"
+        if cred_file.exists():
+            loaded = json.loads(cred_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                creds = loaded
+        token = str(creds.get("ttd_token") or "")
+        if not token:
+            out["reason"] = out["reason"] or "缺少 TTD 令牌，栖影余额不可读"
+            return out
+        status, payload, _ = _http(
+            "GET", "http://127.0.0.1:12366/api/media/resources/plugins",
+            token=token, timeout=8, retries=1)
+        items = payload.get("data") if isinstance(payload, dict) else payload
+        if isinstance(items, dict):
+            items = items.get("sources") or items.get("items") or []
+        for item in items or []:
+            if not isinstance(item, dict):
+                continue
+            if "hdhaven" not in str(item.get("key") or item.get("id")
+                                    or "").lower():
+                continue
+            account = item.get("account") or {}
+            out["points"] = _as_int(account.get("balance"))
+            limits = item.get("limits") or {}
+            out["forward_max_points"] = _as_int(limits.get("max_points"))
+            out["forward_daily_points"] = _as_int(limits.get("daily_points"))
+            out["available"] = out["points"] is not None
+            return out
+        out["reason"] = out["reason"] or "未找到栖影资源源（HTTP %s）" % status
+    except Exception as e:  # noqa: BLE001
+        out["reason"] = out["reason"] or "栖影余额读取失败：%s" % e
+    return out
+
+
 def _attach_daily_extras(result, data_dir):
     """把“今日实际花费 + 今日洗版汇总 + Re0 余额快照”拼进运行结果（显示用，不改逻辑）。
 
@@ -1083,6 +1174,12 @@ def _attach_daily_extras(result, data_dir):
     result["wash_today"] = wash
     result["re0_balance"] = bal
     try:
+        haven = _hdhaven_status(data_dir)
+    except Exception as e:  # noqa: BLE001
+        haven = {"available": False, "points": None, "today_total": None,
+                 "limit": 100, "reason": "读取异常：%s" % e}
+    result["hdhaven_today"] = haven
+    try:
         result["recent_transfers"] = _read_recent_transfers(data_dir)
     except Exception as e:  # noqa: BLE001
         result["recent_transfers"] = {"available": False,
@@ -1097,6 +1194,20 @@ def _attach_daily_extras(result, data_dir):
                         "；已触发熔断" if ledger.get("enforced") else "；未触发熔断"))
     else:
         notes.append("HDHive 今日实际花费不可读：%s" % ledger.get("reason", "未知原因"))
+    if haven.get("today_total") is not None or haven.get("available"):
+        notes.append(
+            "栖影今日实际花费 %s/%d 分（与 Re0 分开记账），余额 %s 分"
+            "（转发识别单次 %s/每日 %s）" % (
+                haven.get("today_total")
+                if haven.get("today_total") is not None else "不可读",
+                haven.get("limit") or 100,
+                haven.get("points")
+                if haven.get("points") is not None else "不可读",
+                haven.get("forward_max_points") or 10,
+                haven.get("forward_daily_points") or 100))
+    else:
+        notes.append("栖影今日花费/余额不可读：%s"
+                     % (haven.get("reason") or "未知原因"))
     if wash.get("available"):
         top = "、".join("%s %d 条" % (b["title"], b["count"])
                         for b in wash["by_title"][:5])
@@ -1492,6 +1603,23 @@ def _stat_cards(result):
             ("Re0 余额", bal_big, bal_small, bal_tone, None),
             ("今日洗版", wash_big, wash_small, wash_tone, None),
         ]
+    haven = result.get("hdhaven_today") or {}
+    if haven.get("available") or haven.get("today_total") is not None:
+        _h_today = haven.get("today_total")
+        _h_limit = _as_int(haven.get("limit"), 100) or 100
+        cards.append((
+            "栖影积分",
+            "%s/%d 分" % (_h_today if _h_today is not None else "—",
+                           _h_limit),
+            "余额 %s 分 · 与 Re0 分开记账" % (
+                haven.get("points")
+                if haven.get("points") is not None else "不可读"),
+            "warning" if (_h_today or 0) >= int(_h_limit * 0.8)
+            else "primary", None))
+    else:
+        cards.append(("栖影积分", "读不到",
+                      haven.get("reason") or "栖影余额/今日花费不可读",
+                      "muted", None))
     out = []
     for label, big, small, tone, variant in cards:
         card_style = {}
@@ -5550,6 +5678,12 @@ def _sync_config_from_mp(mp_base, mp_token, data_dir, dry_run=False):
                            "sub_total": _led.get("sub_total", 0),
                            "gate_total": _led.get("gate_total", 0),
                            "other_total": _led.get("other_total", 0)}
+                try:
+                    _haven = _hdhaven_status(data_dir)
+                    if _haven.get("today_total") is not None:
+                        _report["hdhaven_total"] = int(_haven["today_total"])
+                except Exception:
+                    pass
         except Exception:
             _report = None
         # 2.4.3 分享 STRM 失败台账回传 MP 快捷配置显示（真失败 only）
@@ -5610,6 +5744,15 @@ def _sync_config_from_mp(mp_base, mp_token, data_dir, dry_run=False):
         _params = _settings.get("params")
         if not isinstance(_params, dict):
             _params = {}
+        # 2.4.14 配置同步补齐：MP 积分开关/限额只读同步进 params，
+        # Re0 gate 真正吃到 MP 的 re0_unknown_points_as_free
+        # （此前从未下发，MP 关了工具箱也不生效）。
+        _points_cfg = data.get("points_config") or {}
+        if isinstance(_points_cfg, dict) and _points_cfg:
+            for _k in ("re0_unknown_points_as_free", "max_sel_points",
+                       "daily_points_cap", "hdhaven_daily_points_cap"):
+                if _k in _points_cfg:
+                    _params[_k] = _points_cfg[_k]
         _params.update({
             "ttd_token": creds.get("ttd_token") or "",
             "mp_token": creds.get("mp_token") or mp_token or "",
@@ -5633,6 +5776,7 @@ def _sync_config_from_mp(mp_base, mp_token, data_dir, dry_run=False):
              "ttd_configured_providers": data.get("ttd_configured_providers") or [],
              "target_provider": data.get("target_provider") or "115",
              "sources_override": data.get("sources_override") or [],
+             "points_config": data.get("points_config") or {},
              "at": int(time.time())}
     _save_state(state)
     print("配置同步成功：来源 MP MpTtdLink %s，同步时间 %s（令牌不回显）"
@@ -5689,6 +5833,14 @@ def run(params, context):
             mp_base = str(_sync_state["mp_base_url"]).rstrip("/")
         ttd_token = _resolve_token(None, "TGTO_OPENAPI_TOKEN",
                                    cred_file, "ttd_token") or ttd_token
+        # 2.4.14：MP 积分开关同步值注入 params（gate 读 params），
+        # MP 为唯一配置源，计划/表单里的旧值不覆盖同步值。
+        _pcfg = _sync_state.get("points_config") or {}
+        if isinstance(_pcfg, dict):
+            for _k in ("re0_unknown_points_as_free", "max_sel_points",
+                       "daily_points_cap", "hdhaven_daily_points_cap"):
+                if _k in _pcfg:
+                    params[_k] = _pcfg[_k]
         # 资源类型实际生效：目标网盘与限定资源源按 MP 同步值，不只显示。
         if _sync_state.get("target_provider"):
             target_provider = str(_sync_state["target_provider"]).strip() or target_provider

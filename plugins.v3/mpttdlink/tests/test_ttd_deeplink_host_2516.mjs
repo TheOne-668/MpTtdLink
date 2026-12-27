@@ -22,8 +22,8 @@ test("局域网开 MP：172.19.0.1 派生为局域网 hostname，端口/参数�
 });
 
 test("Tailscale 开 MP：派生为 Tailscale hostname", () => {
-  const u = ttdSearchUrl({ title: "湿骑", tmdbId: "456", isMovie: true, ttdBase: BASE, hostname: "100.64.0.10" });
-  assert.ok(u.startsWith("http://100.64.0.10:12366/?"), u);
+  const u = ttdSearchUrl({ title: "湿骑", tmdbId: "456", isMovie: true, ttdBase: BASE, hostname: "100.64.1.10" });
+  assert.ok(u.startsWith("http://100.64.1.10:12366/?"), u);
   assert.ok(u.includes("md_work_type=movie"), u);
 });
 
@@ -40,9 +40,9 @@ test("127.0.0.1 / localhost base 同样派生", () => {
 });
 
 test("无 tmdb 时返回派生后的 base 根路径；空 base 返回空串", () => {
-  assert.equal(ttdSearchUrl({ ttdBase: BASE + "/", hostname: "100.64.0.10" }),
-    "http://100.64.0.10:12366/");
-  assert.equal(ttdSearchUrl({ ttdBase: "", hostname: "100.64.0.10" }), "");
+  assert.equal(ttdSearchUrl({ ttdBase: BASE + "/", hostname: "100.64.1.10" }),
+    "http://100.64.1.10:12366/");
+  assert.equal(ttdSearchUrl({ ttdBase: "", hostname: "100.64.1.10" }), "");
 });
 
 test("Emby 链接：内网/回环 host 派生，显式配置的真实 host 不覆盖", () => {

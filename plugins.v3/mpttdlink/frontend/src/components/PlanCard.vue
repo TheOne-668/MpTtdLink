@@ -447,12 +447,14 @@ function fmtSize(bytes) {
 }
 function sourceText(source) {
   const s = String(source ?? '').trim(); const lower = s.toLowerCase()
+  if (lower.includes('hdhaven') || s.includes('栖影')) return '栖影'
   if (lower === 'hdhive' || lower === 're0') return 'Re0'
   if (lower === 'guanying') return '观影'
   if (lower === 'seedhub') return 'SeedHub'
   return s || '—'
 }
-function isRe0Points(ttd) { const s = String(ttd?.source || '').trim().toLowerCase(); return s === 're0' || s === 'hdhive' }
+function isHavenPoints(ttd) { const s = String(ttd?.source || '').trim().toLowerCase(); return s.includes('hdhaven') || String(ttd?.source || '').includes('栖影') }
+function isRe0Points(ttd) { const s = String(ttd?.source || '').trim().toLowerCase(); return s === 're0' || s === 'hdhive' || isHavenPoints(ttd) }
 function effectivePoints(ttd) {
   if (!ttd) return 0
   if (ttd.is_unlocked) return 0

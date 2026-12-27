@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-"""2.6.79 哥哥定：小组/分类放类型下方、删站点行、下载/入库/网盘
-同顺序季集→质量→大小→洗版→评分→类型→小组→分类→时间→TMDB→
-来源→折叠。"""
+"""2.6.79 顺序已被 2.6.82 更新：…类型→分类→时间→TMDB→来源→
+小组→积分→折叠，删站点行。"""
 import pathlib, unittest
 from _harness import load_plugin, new_plugin
 M = load_plugin()
@@ -26,8 +25,8 @@ class Order2679Test(unittest.TestCase):
         self.assertEqual(labels(out), [
             "📺 季集", "🌟 质量", "💾 大小（单集）", "🔄 洗版",
             "🗓️ 发布", "🎁 促销", "♻️ Hit&Run", "⭐ 评分",
-            "📚 类型", "👥 小组", "📁 分类", "🕐 下载",
-            "🎬 TMDB", "📡 来源", "**>📝 名称"])
+            "📚 类型", "📁 分类", "🕐 下载",
+            "🎬 TMDB", "📡 来源", "👥 小组", "**>📝 名称"])
         self.assertEqual(M._reorder_notify_lines(out), out)  # 幂等
 
     def test_ingest_shape(self):
@@ -41,7 +40,7 @@ class Order2679Test(unittest.TestCase):
         self.assertEqual(out[0], "")
         self.assertEqual(labels(out), [
             "📺 季集", "🌟 质量", "💾 大小", "⭐ 评分", "📚 类型",
-            "👥 小组", "📁 分类", "🕐 时间", "🎬 TMDB", "📡 来源",
+            "📁 分类", "🕐 时间", "🎬 TMDB", "📡 来源", "👥 小组",
             "**>📝 剧情"])
 
     def test_pan_transfer_shape(self):
@@ -52,12 +51,13 @@ class Order2679Test(unittest.TestCase):
                  "📡 来源：115网盘 · 分享整理", "🎬 TMDB：281233",
                  "**>📝 剧情：简介||"]
         out = M._ensure_source_before_time_lines(lines)
-        self.assertEqual(labels(out)[-5:], [
-            "🕐 时间", "🎬 TMDB", "📡 来源", "📝 名称", "**>📝 剧情"])
+        self.assertEqual(labels(out)[-6:], [
+            "🕐 时间", "🎬 TMDB", "📡 来源", "👥 小组", "📝 名称",
+            "**>📝 剧情"])
         self.assertLess(labels(out).index("📚 类型"),
-                        labels(out).index("👥 小组"))
-        self.assertLess(labels(out).index("👥 小组"),
                         labels(out).index("📁 分类"))
+        self.assertLess(labels(out).index("📡 来源"),
+                        labels(out).index("👥 小组"))
 
     def test_multi_resource_not_scrambled(self):
         lines = ["🕐 时间：t", "📺 季集：S01 E01-E02",
@@ -69,11 +69,10 @@ class Order2679Test(unittest.TestCase):
                  "📚 类型：电视剧", "🎬 TMDB：1"]
         out = M._reorder_notify_lines(lines)
         self.assertNotIn("🌐 站点", " ".join(out))
-        # 资源分组内部顺序保留，来源统一到 TMDB 下方
-        self.assertLess(out.index("📦 资源1：E01"), out.index("👥 小组：A"))
-        self.assertLess(out.index("👥 小组：A"), out.index("📦 资源2：E02"))
-        self.assertEqual(out[-3:], ["🎬 TMDB：1", "📡 来源：MP搜索 · 馒头",
-                                    "📡 来源：TTD搜索 · 观影"])
+        # 2.6.82：来源/小组统一到 TMDB 下方（来源第一、小组第二组）
+        self.assertEqual(out[-5:], ["🎬 TMDB：1", "📡 来源：MP搜索 · 馒头",
+                                    "📡 来源：TTD搜索 · 观影",
+                                    "👥 小组：A", "👥 小组：B"])
 
     def test_central_notify(self):
         p = new_plugin(M); p._notify_enabled = True; p._notify_switches = {}
@@ -87,7 +86,7 @@ class Order2679Test(unittest.TestCase):
         rows = [r for r in p.sent[0]["text"].split("\n") if r.strip()]
         self.assertEqual(labels(rows), [
             "📺 季集", "🌟 质量", "💾 大小", "⭐ 评分", "📚 类型",
-            "👥 小组", "📁 分类", "🕐 时间", "🎬 TMDB", "📡 来源",
+            "📁 分类", "🕐 时间", "🎬 TMDB", "📡 来源", "👥 小组",
             "<blockquote expandable>📝 剧情"])
 
     def test_templates_no_site_line(self):

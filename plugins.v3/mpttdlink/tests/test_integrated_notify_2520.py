@@ -67,15 +67,16 @@ class IntegratedNotify2520Test(unittest.TestCase):
 
     def test_path_classify(self):
         cases = [
-            ("/media/02-电视剧/剧/Season 01/a.mkv", "mp_local"),
-            ("/media-115-CD2/01-影视-115网盘/02-电视剧/剧/a.mkv", "ttd115"),
-            ("/media-115-strm/分享影视库/02-电视剧/剧/a.strm", "share"),
-            ("/media-115-CD2/168-绿联云-NAS备份/1-影视剧/a.mkv", "midnight"),
-            ("/media-115-CD2/最近接收/a.mkv", "unknown"),
-            ("", "unknown"),
+            ("/media/02-电视剧/剧/Season 01/a.mkv", "mp_local", {}),
+            ("/media-115-CD2/01-影视-115网盘/02-电视剧/剧/a.mkv", "ttd115", {}),
+            ("/media-115-strm/分享影视库/02-电视剧/剧/a.strm", "share", {}),
+            # 午夜归档目录通过通用自定义参数 midnight_prefixes 识别（零私服硬编码）
+            ("/media-115-CD2/custom-midnight-backup/1-影视剧/a.mkv", "midnight", {"midnight_prefixes": "custom-midnight-backup"}),
+            ("/other-unmapped/a.mkv", "unknown", {}),
+            ("", "unknown", {}),
         ]
-        for path, expected in cases:
-            self.assertEqual(P._integrated_classify_path(path)[0], expected, path)
+        for path, expected, kw in cases:
+            self.assertEqual(P._integrated_classify_path(path, **kw)[0], expected, path)
 
     def test_event_info(self):
         data = {
@@ -112,8 +113,10 @@ class IntegratedNotify2520Test(unittest.TestCase):
         # 2.5.22 标题只出现一次：标题在 title，正文不重复
         self.assertIn("新入库剧集", plugin.sent[0]["title"])
         self.assertNotIn(plugin.sent[0]["title"], text)
-        self.assertIn("S01 E1《第一集》", text)
-        self.assertIn("TTD·115网盘整理（频道监控 · 频道甲）", text)
+        # 2.6.76 哥哥定：入库通知名称行删除
+        self.assertIn("📺 季集：S01 E1", text)
+        self.assertNotIn("📝 名称：", text)
+        self.assertIn("频道监控 · 频道甲", text)
         self.assertIn("TMDB：12345", text)
         self.assertTrue(text.rstrip().endswith(
             "<blockquote expandable>📝 剧情：剧情简介</blockquote>"), text)
@@ -151,7 +154,7 @@ class IntegratedNotify2520Test(unittest.TestCase):
         text = plugin.sent[-1]["text"]
         # 2.5.45/2.5.52 定稿：片名第一行、动作第二行，图标后加空格
         self.assertEqual(plugin.sent[-1]["title"],
-                         "🔄 《测试剧》(2026)\n洗版入库")
+                         "🔄 测试剧 (2026)  洗版入库")
         self.assertNotIn(plugin.sent[-1]["title"], text)
         self.assertIn("1080p", text)
         self.assertIn("2160p", text)

@@ -675,6 +675,7 @@ function sourceColors(cat, sub) {
   const s = String(sub || "").trim();
   const WHITE = "rgba(255, 255, 255, 0.65)";
   const RE0 = "var(--mpt-gold)";
+  const HAVEN = "#2dd4bf";
   let catColor;
   if (c === "主动订阅" || c === "TTD搜索") catColor = "var(--mpt-blue)";
   else if (["MP-PT", "MP", "MP搜索", "MP-RSS"].includes(c)) catColor = "var(--mpt-purple-2)";
@@ -682,9 +683,10 @@ function sourceColors(cat, sub) {
   else if (c === "115" || c === "115网盘" || c === "115存量") catColor = "var(--mpt-blue)";
   else catColor = "var(--mpt-text-3)";
   if (c.includes("Re0")) catColor = RE0;
+  if (c.includes("栖影")) catColor = HAVEN;
   return {
     catColor,
-    subColor: s.includes("Re0") ? RE0 : WHITE,
+    subColor: s.includes("栖影") ? HAVEN : s.includes("Re0") ? RE0 : WHITE,
   };
 }
 function latestAirDate(b) {

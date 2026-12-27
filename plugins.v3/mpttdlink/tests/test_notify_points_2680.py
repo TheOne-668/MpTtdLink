@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""2.6.80 哥哥定：通知中间不要空行，积分放到来源下面一行。"""
+"""2.6.80 中间无空行；2.6.82 起来源下小组第一、积分第二。"""
 import unittest
 from _harness import load_plugin, new_plugin
 M = load_plugin()
@@ -23,8 +23,9 @@ class Points2680Test(unittest.TestCase):
         out = M._reorder_notify_lines(lines)
         self.assertEqual(out[0], "")  # 标题下首空行保留
         self.assertNotIn("", out[1:])  # 中间无空行
-        self.assertEqual(labels(out)[-4:], ["🎬 TMDB", "📡 来源",
-                                            "🪙 积分", "**>📝 剧情"])
+        self.assertEqual(labels(out)[-5:], ["🎬 TMDB", "📡 来源",
+                                            "👥 小组", "🪙 积分",
+                                            "**>📝 剧情"])
         self.assertEqual(M._reorder_notify_lines(out), out)
 
     def test_download_points_below_source_before_name(self):
@@ -35,8 +36,9 @@ class Points2680Test(unittest.TestCase):
                  "📡 来源：频道监控 · Re0 · 频道新帖",
                  "**>📝 名称：x.mkv||"]
         out = M._reorder_notify_lines(lines)
-        self.assertEqual(labels(out)[-4:], ["🎬 TMDB", "📡 来源",
-                                            "🪙 积分", "**>📝 名称"])
+        self.assertEqual(labels(out)[-5:], ["🎬 TMDB", "📡 来源",
+                                            "👥 小组", "🪙 积分",
+                                            "**>📝 名称"])
         self.assertNotIn("", out)
 
     def test_multi_resource_points_and_no_blank(self):
@@ -46,8 +48,8 @@ class Points2680Test(unittest.TestCase):
                  "📚 类型：电视剧", "🎬 TMDB：1"]
         out = M._reorder_notify_lines(lines)
         self.assertNotIn("", out)
-        self.assertEqual(out[-3:], ["🎬 TMDB：1", "📡 来源：频道监控 · Re0",
-                                    "🪙 积分：0分"])
+        self.assertEqual(out[-4:], ["🎬 TMDB：1", "📡 来源：频道监控 · Re0",
+                                    "👥 小组：A", "🪙 积分：0分"])
 
     def test_central_notify_no_blank_points_below_source(self):
         p = new_plugin(M); p._notify_enabled = True; p._notify_switches = {}
@@ -63,8 +65,8 @@ class Points2680Test(unittest.TestCase):
         # 首行空行（标题下）保留，其后无空行
         self.assertEqual(rows[0], "")
         self.assertNotIn("", rows[1:])
-        self.assertEqual(labels(rows)[-4:], ["🎬 TMDB", "📡 来源",
-                                             "🪙 积分",
+        self.assertEqual(labels(rows)[-5:], ["🎬 TMDB", "📡 来源",
+                                             "👥 小组", "🪙 积分",
                                              "<blockquote expandable>📝 剧情"])
 
 if __name__ == "__main__":

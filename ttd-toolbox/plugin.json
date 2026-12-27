@@ -2,8 +2,8 @@
   "schema_version": 1,
   "id": "mp-ttd-link-toolbox",
   "name": "MP-TTD联动工具箱",
-  "version": "2.4.13",
-  "description": "与 MpTtdLink 成对的 TTD 端工具箱：补搜缺集、Re0 解锁门控、115 分享 STRM 台账与日报。",
+  "version": "2.4.14",
+  "description": "与 MpTtdLink 成对的 TTD 端工具箱：补搜缺集、Re0 解锁门控、栖影对账、115 分享 STRM 台账与日报。",
   "author": "TheOne-668",
   "timeout": 900,
   "ui": {

@@ -13,7 +13,10 @@
     <div
       :title="value"
       :style="`font-size: 20px; font-weight: 700; color: ${valColor}; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;`"
-    >{{ value }}</div>
+    >
+      <span v-if="valueHtml" v-html="valueHtml"></span>
+      <span v-else>{{ value }}</span>
+    </div>
     <div
       :title="subTitle || sub"
       class="text-caption mt-1"
@@ -34,7 +37,8 @@ defineProps({
   accent: {},
   subTitle: {},
   valColor: {},
-  subHtml: {}
+  subHtml: {},
+  valueHtml: {}
 })
 </script>
 

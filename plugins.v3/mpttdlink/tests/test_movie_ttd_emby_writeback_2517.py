@@ -23,10 +23,11 @@ def _install_fake_subscribe_oper(updates):
     sys.modules["app.db.oper.subscribe"].SubscribeOper = FakeOper
 
 
-def _sub(note=None, cp=None, best=1):
+def _sub(note=None, cp=None, best=1, last_update=None):
     return types.SimpleNamespace(
         name="宇能鸿一郎：湿骑", year="1982", type="电影", state="R",
         note=note, current_priority=cp, best_version=best,
+        last_update=last_update,
         media_source="themoviedb", media_id="611252")
 
 
@@ -120,10 +121,10 @@ class MovieTtdEmbyWriteback2517Test(unittest.TestCase):
         self.assertEqual(result["skipped"], 1)
 
     def test_already_informed_no_refresh(self):
-        # 已告知（note=[1]、cp 已达档位）-> 不重复写、不刷新 last_update
+        # 已告知（note=[1]、cp 已达档位、已有 last_update）-> 不重复写、不刷新 last_update
         self.p._ttd_movie_organized = lambda tmdb, title: True
         result = self.p._confirm_movie_priority(
-            809, {"ttd_id": 42}, _sub(note=[1], cp=90), "宇能鸿一郎：湿骑")
+            809, {"ttd_id": 42}, _sub(note=[1], cp=90, last_update="2026-12-18 14:00:00"), "宇能鸿一郎：湿骑")
         self.assertEqual(self.updates, [])
         # 完成判定仍走（存量档位比对），obtained 取 max(86, 90)
         self.assertEqual(self.completion, [(809, {0: 90})])

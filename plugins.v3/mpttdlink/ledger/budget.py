@@ -20,7 +20,10 @@ HARD_MAX_SINGLE_POINTS = 10
 
 
 class PointsBudgetLedger:
-    """跨 MpTtdLink 与 ttd-toolbox re0_gate 共享的统一积分原子预算服务。"""
+    """跨 MpTtdLink 与 ttd-toolbox re0_gate 共享的统一积分原子预算服务。
+
+    2.6.88 栖影融合：每日预算按付费源分账（source=re0/hdhaven 各自
+    daily_cap，互不占用）；daily_summary 附 by_source 明细。"""
 
     def __init__(self, db: DatabaseAdapter, *, auto_init: bool = True) -> None:
         self._db = db
@@ -68,8 +71,9 @@ class PointsBudgetLedger:
                 ), 0) AS used
                 FROM mpttd_v2_points_ledger
                 WHERE biz_date = :day AND status IN ('RESERVED', 'COMMITTED', 'UNKNOWN_503')
+                  AND LOWER(COALESCE(source, 're0')) = :src
                 """,
-                {"day": day},
+                {"day": day, "src": str(source or "re0").strip().lower() or "re0"},
             )
             used = int((row or {}).get("used") or 0)
             if used + pts > cap:
@@ -155,6 +159,18 @@ class PointsBudgetLedger:
                 "SELECT * FROM mpttd_v2_points_ledger WHERE biz_date = :day ORDER BY created_at DESC",
                 {"day": day},
             )
+        by_source: Dict[str, Dict[str, int]] = {}
+        for r in rows:
+            _src = str(r.get("source") or "re0").strip().lower() or "re0"
+            _b = by_source.setdefault(_src, {"used": 0, "committed": 0,
+                                             "reserved": 0, "unknown_503": 0})
+            if r["status"] == "COMMITTED":
+                _b["committed"] += int(r["points_actual"] or 0)
+            elif r["status"] == "RESERVED":
+                _b["reserved"] += int(r["points_reserved"] or 0)
+            elif r["status"] == "UNKNOWN_503":
+                _b["unknown_503"] += int(r["points_reserved"] or 0)
+            _b["used"] = _b["committed"] + _b["reserved"] + _b["unknown_503"]
         committed = sum(int(r["points_actual"] or 0) for r in rows if r["status"] == "COMMITTED")
         reserved = sum(int(r["points_reserved"] or 0) for r in rows if r["status"] == "RESERVED")
         unknown_503 = sum(int(r["points_reserved"] or 0) for r in rows if r["status"] == "UNKNOWN_503")
@@ -167,6 +183,7 @@ class PointsBudgetLedger:
             "unknown_503": unknown_503,
             "remaining": max(0, cap - used),
             "cap": cap,
+            "by_source": by_source,
             "records": [dict(r) for r in rows],
         }
 

@@ -2,7 +2,7 @@
 """2.5.67/2.5.68: 115整理后Emby延迟重刷（900 兜底，2.5.68 起 60 秒首刷）。"""
 import pathlib, re
 src = (pathlib.Path(__file__).resolve().parent.parent / "__init__.py").read_text(encoding="utf-8")
-assert re.search(r'plugin_version = "2\.5\.\d+"', src)
+assert re.search(r'plugin_version = "2\.[56]\.\d+"', src)
 # 2.5.68 现行：60 秒首刷 + 900 秒兜底
 assert "(60, 900)[min(int(x.get(\"n\") or 0), 1)]" in src
 # 旧两档逻辑不得残留

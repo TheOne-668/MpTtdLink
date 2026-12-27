@@ -90,7 +90,8 @@ import('./frontend/src/utils/helpers.js').then(m => {
   assert(m.compressEps('S01 E107、E108、E109、E110、E111、E112、E113') === 'S01 E107-E113', 'range')
   assert(m.compressEps('S01E01-E10、E12') === 'S01 E01-E10, E12', 'segments')
   assert(m.normStatusText('最新入库', {channel:'cloud', organize_method:'115/分享整理'}) === '已入库·STRM', 'strm')
-  assert(m.normStatusText('已入库', {channel:'pt'}) === '已入库·本地', 'local')
+  assert(m.normStatusText('已入库', {channel:'pt'}) === '已整理·待确认', 'local pending 2658')
+  assert(m.normStatusText('已入库', {channel:'pt', emby_at:'2026-12-22 12:07:22'}) === '已入库·本地', 'local verified')
   const tip = m.recTimeTip({channel:'cloud', status:'已入库', transfer_at:'2026-12-21 01:00:00', reason:'无冲突'})
   const txt = JSON.stringify(tip)
   assert(!txt.includes('待整理') && !txt.includes('待入库') && !txt.includes('已等待') && !txt.includes('无冲突'), 'tip terminal')
@@ -112,9 +113,9 @@ import('./frontend/src/utils/helpers.js').then(m => {
         self.assertIn("architectureFlows", app)
         self.assertIn("labelingFlows", app)
         self.assertIn("全链路联动架构流程图（完整原图）", app)
-        self.assertIn("记录标注判定规则（终稿完整原图）", app)
+        self.assertIn("记录标注判定规则（终极规格完整原图）", app)
         flows = read("frontend/src/rulesFlows.js")
-        self.assertEqual(flows.count("<svg"), 11)
+        self.assertEqual(flows.count("<svg"), 12)  # 2.6.28 标注5图+架构7图
         self.assertTrue(os.path.exists(
             os.path.join(ROOT, "docs/records-labeling-rules.md")))
         readme = read("README.md")

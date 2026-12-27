@@ -133,7 +133,7 @@ class GapfillDeadlineTest(unittest.TestCase):
             plugin._gapfill_collect_job()
         finally:
             mod.SubscribeOper = old_oper
-        plans = plugin._data.get("gapfill_plans") or []
+        plans = plugin._load_candidate_plans("gapfill")
         self.assertEqual(1, len(plans))
         self.assertEqual(1, plans[0]["sid"])
         self.assertTrue(plugin._data.get("gapfill_ready"))
@@ -151,7 +151,7 @@ class GapfillDeadlineTest(unittest.TestCase):
             plugin._gapfill_collect_job()
         finally:
             mod.SubscribeOper = old_oper
-        plans = plugin._data.get("gapfill_plans") or []
+        plans = plugin._load_candidate_plans("gapfill")
         self.assertEqual(3, len(plans))
         notice = plugin._last_action_notice or {}
         self.assertTrue(notice.get("ok"))
@@ -160,10 +160,10 @@ class GapfillDeadlineTest(unittest.TestCase):
     def test_execute_keeps_unexecuted_on_deadline_without_recollect(self):
         plugin = DeadlineExecutePlugin(hit_after_calls=3)
         plans = [_plan(1, "剧A"), _plan(2, "剧B"), _plan(3, "剧C")]
-        plugin._data["gapfill_plans"] = list(plans)
+        plugin._save_candidate_plans("gapfill", list(plans))
         plugin._data["gapfill_choices"] = {p["key"]: "ttd" for p in plans}
         plugin._gapfill_execute_job()
-        kept = plugin._data.get("gapfill_plans") or []
+        kept = plugin._load_candidate_plans("gapfill")
         self.assertEqual(["3"], [p["key"] for p in kept])
         self.assertEqual(0, plugin.recollect_calls)
         self.assertTrue(plugin._data.get("gapfill_ready"))
@@ -171,10 +171,10 @@ class GapfillDeadlineTest(unittest.TestCase):
     def test_execute_completes_normally_without_deadline(self):
         plugin = DeadlineExecutePlugin(hit_after_calls=100)
         plans = [_plan(1, "剧A"), _plan(2, "剧B")]
-        plugin._data["gapfill_plans"] = list(plans)
+        plugin._save_candidate_plans("gapfill", list(plans))
         plugin._data["gapfill_choices"] = {p["key"]: "ttd" for p in plans}
         plugin._gapfill_execute_job()
-        self.assertEqual([], plugin._data.get("gapfill_plans"))
+        self.assertEqual([], plugin._load_candidate_plans("gapfill"))
         self.assertEqual(0, plugin.recollect_calls)
 
 

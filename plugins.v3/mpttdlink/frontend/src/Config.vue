@@ -317,7 +317,8 @@
       <v-col cols="12" sm="4"><v-switch v-model="config.sync_toolbox" label="同步配置到 TTD 工具箱（默认开）" color="primary" hide-details density="compact" /></v-col>
       <v-col cols="12" sm="4"><v-switch v-model="config.pack_text_fallback" label="整包无集号时按文本兜底（默认开）" color="primary" hide-details density="compact" /></v-col>
       <v-col cols="12" sm="4"><v-text-field v-model.number="config.max_sel_points" label="单项积分上限（默认 10）" type="number" min="1" max="10" hint="单集转存最多花多少分，上限 10" persistent-hint density="compact" /></v-col>
-      <v-col cols="12" sm="4"><v-text-field v-model.number="config.daily_points_cap" label="每日积分上限（默认 100）" type="number" min="1" hint="TTD + 选片共享的当日总分上限" persistent-hint density="compact" /></v-col>
+      <v-col cols="12" sm="4"><v-text-field v-model.number="config.daily_points_cap" label="Re0 每日积分上限（默认 100）" type="number" min="1" hint="Re0 当日总分上限，与栖影分开记账" persistent-hint density="compact" /></v-col>
+      <v-col cols="12" sm="4"><v-text-field v-model.number="config.hdhaven_daily_points_cap" label="栖影每日积分上限（默认 100）" type="number" min="1" hint="栖影当日上限（单项 10，同档优先栖影，价格未知不执行，转发识别单次 10/每日 100）" persistent-hint density="compact" /></v-col>
       <v-col cols="12" sm="4"><v-text-field v-model="config.allowed_providers" label="资源类型（默认 115,offline）" hint="逗号分隔：115/123/guangya/offline，未配置网盘自动排除" persistent-hint density="compact" /></v-col>
       <v-col cols="12" sm="4"><v-text-field v-model="config.emby_public_host" label="Emby 浏览器地址（可选，默认留空）" hint="留空自动跟随浏览器当前地址（推荐）" persistent-hint density="compact" /></v-col>
       <v-col cols="12" sm="4"><v-text-field v-model.number="config.log_display_limit" label="日志显示条数（默认 1000）" type="number" min="50" max="2000" hint="候选表日志区最多显示条数（50–2000）" persistent-hint density="compact" /></v-col>
@@ -403,6 +404,7 @@ const DEFAULTS = {
   emby_public_host: '',
   max_sel_points: 10,
   daily_points_cap: 100,
+  hdhaven_daily_points_cap: 100,
   pack_text_fallback: true,
   log_display_limit: 1000,
   ttd_search_timeout: 120,
@@ -420,6 +422,7 @@ clampStartEpBack()
 // 高级参数数值钳制（与后端 _cfg_int 范围一致，非法回退默认，保存不冲默认）
 const NUM_RANGES = {
   max_sel_points: [1, 10, 10], daily_points_cap: [1, 10000, 100],
+  hdhaven_daily_points_cap: [1, 10000, 100],
   log_display_limit: [50, 2000, 1000], ttd_search_timeout: [10, 600, 120],
   ledger_transferred_ttl_days: [1, 365, 7], single_ep_max_gb: [1, 200, 20],
   max_pack_episodes: [100, 10000, 2000],

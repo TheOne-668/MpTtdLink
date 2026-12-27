@@ -15,8 +15,9 @@ class SourceBelowTmdbTest(unittest.TestCase):
                  "📡 来源：MP-RSS · 观众 · RSS推送", "🎬 TMDB：281233",
                  "**>📝 名称：x||"]
         out = M._move_source_below_tmdb_lines(lines)
-        self.assertEqual(out[-3:], ["🎬 TMDB：281233",
+        self.assertEqual(out[-4:], ["🎬 TMDB：281233",
                                     "📡 来源：MP-RSS · 观众 · RSS推送",
+                                    "👥 小组：ADWeb",
                                     "**>📝 名称：x||"])
         self.assertEqual(M._move_source_below_tmdb_lines(out), out)  # 幂等
 
@@ -25,8 +26,9 @@ class SourceBelowTmdbTest(unittest.TestCase):
                  "👥 小组：HHWEB", "📁 分类：09-综艺", "🕐 时间：t",
                  "🎬 TMDB：257161", "**>📝 剧情：x||"]
         out = M._ensure_source_before_time_lines(lines)
-        self.assertEqual(out[-3:], ["🎬 TMDB：257161",
+        self.assertEqual(out[-4:], ["🎬 TMDB：257161",
                                     "📡 来源：MP-RSS · 憨憨 · RSS推送",
+                                    "👥 小组：HHWEB",
                                     "**>📝 剧情：x||"])
         self.assertNotIn("📡 来源", out[0])
 

@@ -215,13 +215,14 @@ class ApiSnapshotTrimTest(unittest.TestCase):
         resp = self.plugin.api_snapshot()
         self.assertTrue(resp["success"])
         data = resp["data"]
-        self.assertEqual(200, len(data["recent_transfers"]))
+        # Phase 2C 分渠道保底切片：无渠道标注样本落入 other 桶（配额 100），recent_downloads 仍截 200
+        self.assertEqual(100, len(data["recent_transfers"]))
         self.assertEqual(200, len(data["recent_downloads"]))
         self.assertEqual(250, data["recent_transfers_total"])
         self.assertEqual(210, data["recent_downloads_total"])
         # 截头部 = 最近（两表按 at_raw 倒序），首条保留
         self.assertEqual(0, data["recent_transfers"][0]["i"])
-        self.assertEqual(199, data["recent_transfers"][-1]["i"])
+        self.assertEqual(99, data["recent_transfers"][-1]["i"])
         self.assertEqual(package_version(), data["version"])
         # 存储原量不动
         stored = self.plugin._data["display_snapshot"]

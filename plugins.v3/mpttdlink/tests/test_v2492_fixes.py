@@ -103,7 +103,7 @@ class V2492FixesTest(unittest.TestCase):
             alt_titles=["Breaking Bad"])
         self.assertEqual(res["selected"], [])
         self.assertEqual(res["leftover_eps"], [1])
-        self.assertIn("单集成本超约2GB", res["reasons"])
+        self.assertIn("包均超约2GB/集", res["reasons"])
 
         # 2) 单集合理大小 + 仅匹配 TMDB 英文别名 -> 通过
         good_ep = {
@@ -267,7 +267,7 @@ class V2492FixesTest(unittest.TestCase):
             "mp_plan": {"covered_count": 1, "total_points": 0, "total_size_bytes": 100, "resources": []},
             "ttd_plan": {"covered_count": 0, "total_points": 0, "total_size_bytes": 0, "resources": []},
         }
-        plugin._data["wash_plans"] = [p1, p2]
+        plugin._save_candidate_plans("wash", [p1, p2])
         plugin._data["wash_choices"] = {"1001:1:tv": "mp", "1002:1:tv": "skip"}
         plugin._data["wash_protected"] = []
         plugin._data["wash_manual_choices"] = []
@@ -289,7 +289,7 @@ class V2492FixesTest(unittest.TestCase):
         notice_msg = (plugin._last_action_notice or {}).get("message") or ""
         self.assertIn("自动跳过 1 部", notice_msg)
         # 两条候选都还在 wash_plans（未执行，不丢失）
-        saved_keys = [p["key"] for p in plugin._data["wash_plans"]]
+        saved_keys = sorted(p["key"] for p in plugin._load_candidate_plans("wash"))
         self.assertEqual(saved_keys, ["1001:1:tv", "1002:1:tv"])
 
     def test_erotic_verdict_keywords_failure_not_cached_forever(self):
