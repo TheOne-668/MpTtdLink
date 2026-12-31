@@ -105,6 +105,7 @@ MP 容器内访问宿主机服务时可用 host.docker.internal（视部署而�
 """
 
 import contextlib
+from datetime import datetime, timedelta, timezone
 try:
     import fcntl
 except ImportError:
@@ -125,7 +126,7 @@ PLUGIN_MANIFEST = {
     "schema_version": 1,
     "id": "mp-ttd-link-toolbox",
     "name": "MP-TTD联动工具箱",
-    "version": "2.4.14",
+    "version": "2.4.20",
     "description": "与 MpTtdLink 成对的 TTD 端工具箱：补搜缺集、Re0 解锁门控、栖影对账、115 分享 STRM 台账与日报。",
     "author": "TheOne-668",
     "timeout": 900,
@@ -1039,9 +1040,40 @@ def _read_recent_transfers(data_dir):
     return result
 
 
-def _re0_user_points():
-    """读取 Re0 账户积分余额快照（/app/db/re0/user_info.json）。只读，失败返回不可读。"""
+
+def _ttd_token_from_creds(data_dir):
+    try:
+        cred_file = Path(data_dir) / "credentials.json"
+        if cred_file.exists():
+            loaded = json.loads(cred_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                return str(loaded.get("ttd_token") or "")
+    except Exception:
+        pass
+    return ""
+
+
+def _re0_user_points(data_dir=None):
+    """Re0 余额现查（v2.4.20，哥哥定分数增减第一时间同步）：
+    先 GET /api/re0/status 触发本体刷新，失败才回退 user_info.json 快照。"""
     out = {"available": False, "points": None, "fetched_at": ""}
+    token = _ttd_token_from_creds(data_dir) if data_dir else ""
+    if token:
+        try:
+            status, payload, _ = _http(
+                "GET", "http://127.0.0.1:12366/api/re0/status",
+                token=token, timeout=10, retries=0)
+            user = payload.get("user") if isinstance(payload, dict) else None
+            if not isinstance(user, dict) and isinstance(payload, dict) \
+                    and isinstance(payload.get("data"), dict):
+                user = payload["data"].get("user") or payload["data"]
+            pts = _as_int((user or {}).get("points")) if isinstance(user, dict) else None
+            if status == 200 and pts is not None:
+                out.update({"available": True, "points": pts,
+                            "fetched_at": time.strftime("%m-%d %H:%M")})
+                return out
+        except Exception:
+            pass
     candidates = [Path("/app/db/re0/user_info.json"), Path("/app/re0/user_info.json")]
     p = next((c for c in candidates if c.exists()), None)
     if p is None:
@@ -1064,6 +1096,77 @@ def _re0_user_points():
     return out
 
 
+def _hdhaven_unlock_events(data_dir, limit=50):
+    """栖影解锁事件回传 MpTtdLink 手动台账（v2.4.16）。
+
+    栖影解锁不进 TTD 日志，MpTtdLink 此前只能把手动转存认成
+    机器人/手动链接（2026-12-27 免费磁力+付费5分两笔实证）。
+    主源栖影 v1.1.6 unlock_events.json（带片名/TMDB/积分，含免费）；
+    存量兜底 unlocked.json（slug/at/points）+ spent.json 补积分，
+    让升级前两笔也能回填。只回最近 limit 条、近 7 天。"""
+    out = []
+    try:
+        root = _toolbox_root(data_dir)
+        if root is None:
+            return out
+        base = root / "plugins" / "ttd-hdhaven-668" / "data"
+        seen = set()
+        ev_file = base / "unlock_events.json"
+        if ev_file.exists():
+            state = json.loads(ev_file.read_text(encoding="utf-8"))
+            for e in (state.get("events") or []) \
+                    if isinstance(state, dict) else []:
+                if not isinstance(e, dict) or not e.get("slug"):
+                    continue
+                key = (str(e["slug"]), int(e.get("at") or 0))
+                seen.add(key)
+                out.append({"slug": str(e["slug"]),
+                            "at": int(e.get("at") or 0),
+                            "points": max(0, _as_int(e.get("points"), 0) or 0),
+                            "title": str(e.get("title") or ""),
+                            "tmdb_id": e.get("tmdb_id"),
+                            "kind": str(e.get("kind") or ""),
+                            "season": e.get("season"),
+                            "episode": e.get("episode"),
+                            "trigger": str(e.get("trigger") or "")})
+        # 存量兜底：unlocked.json 无片名/TMDB，靠时间匹配
+        spent_pts = {}
+        sp_file = base / "spent.json"
+        if sp_file.exists():
+            state = json.loads(sp_file.read_text(encoding="utf-8"))
+            for e in (state.get("entries") or []) \
+                    if isinstance(state, dict) else []:
+                if isinstance(e, dict) and e.get("slug"):
+                    spent_pts[str(e["slug"])] = max(
+                        0, _as_int(e.get("points"), 0) or 0)
+        un_file = base / "unlocked.json"
+        if un_file.exists():
+            cache = json.loads(un_file.read_text(encoding="utf-8"))
+            for slug, hit in (cache.items()
+                              if isinstance(cache, dict) else []):
+                if not isinstance(hit, dict):
+                    continue
+                at = int(hit.get("at") or 0)
+                if (str(slug), at) in seen:
+                    continue
+                # unlock_events 已覆盖的 slug 不再用存量重复报
+                if any(s == str(slug) for s, _a in seen):
+                    continue
+                pts = hit.get("points")
+                if pts is None:
+                    pts = spent_pts.get(str(slug), 0)
+                out.append({"slug": str(slug), "at": at,
+                            "points": max(0, _as_int(pts, 0) or 0),
+                            "title": "", "tmdb_id": None, "kind": "",
+                            "trigger": ""})
+    except Exception:
+        return out
+    cutoff = int(time.time()) - 7 * 86400
+    out = [e for e in out if e["at"] >= cutoff]
+    out.sort(key=lambda e: e["at"])
+    return out[-limit:]
+
+
 def _hdhaven_status(data_dir):
     """栖影余额/限额 + 今日已花（2.4.14 栖影融合对账）。
 
@@ -1075,7 +1178,54 @@ def _hdhaven_status(data_dir):
     """
     out = {"available": False, "points": None, "today_total": None,
            "limit": 100, "forward_max_points": None,
-           "forward_daily_points": None, "reason": ""}
+           "forward_daily_points": None, "reason": "",
+           # v2.4.21 栖影签到透传：TTD 本体账号接口白名单只给
+           # authorized/balance/checked_in/level/username，签到获分与
+           # 连续天数被剥；工具箱与栖影插件同容器，直读 checkin.json
+           # 回传 MP 显示（非今日记录不冒充今日）。
+           "checked_in_today": None, "today_earned_points": None,
+           "signin_days_total": None, "checkin_date": None}
+    # 今日已花（栖影插件解锁台账 spent.json，v2.4.15）：手动/自动
+    # 解锁实扣都落这里，是最全口径；订阅库候选价只作交叉对账取 max。
+    # 此前只数订阅 transferred 候选，手动解锁恒漏、MP 显示 0。
+    try:
+        _root0 = _toolbox_root(data_dir)
+        if _root0 is not None:
+            _sp = _root0 / "plugins" / "ttd-hdhaven-668" / "data" / "spent.json"
+            if _sp.exists():
+                _state = json.loads(_sp.read_text(encoding="utf-8"))
+                _today = time.strftime("%Y-%m-%d")
+                _tot = 0
+                for _e in (_state.get("entries") or []) \
+                        if isinstance(_state, dict) else []:
+                    if isinstance(_e, dict) and _e.get("date") == _today:
+                        _tot += max(0, _as_int(_e.get("points"), 0) or 0)
+                out["today_total"] = _tot
+    except Exception as e:  # noqa: BLE001
+        out["reason"] = "栖影解锁台账读取失败：%s" % e
+    # 签到获分/连续天数（栖影插件 checkin.json 直读，v2.4.21）
+    try:
+        _root1 = _toolbox_root(data_dir)
+        if _root1 is not None:
+            _ck = _root1 / "plugins" / "ttd-hdhaven-668" / "data" / "checkin.json"
+            if _ck.exists():
+                _cs = json.loads(_ck.read_text(encoding="utf-8"))
+                if isinstance(_cs, dict):
+                    _cst = timezone(timedelta(hours=8))
+                    _today_cst = datetime.now(_cst).strftime("%Y-%m-%d")
+                    _cdate = str(_cs.get("last_checkin_date")
+                                 or _cs.get("last_date") or "")
+                    out["checkin_date"] = _cdate or None
+                    if _cdate == _today_cst:
+                        out["checked_in_today"] = True
+                        if _cs.get("earned") is not None:
+                            out["today_earned_points"] = _as_int(
+                                _cs.get("earned"))
+                        if _cs.get("streak") is not None:
+                            out["signin_days_total"] = _as_int(
+                                _cs.get("streak"))
+    except Exception as e:  # noqa: BLE001
+        out["reason"] = out["reason"] or "栖影签到记录读取失败：%s" % e
     # 今日已花（订阅库直读）
     try:
         root = _toolbox_root(data_dir)
@@ -1084,7 +1234,15 @@ def _hdhaven_status(data_dir):
                                         root / "media_discovery.db")
                             if q.exists()), None)
             if db_path is not None:
-                today = time.strftime("%Y-%m-%d")
+                # transferred_at 是 UTC ISO，今日窗口按北京时间换算，
+                # 不能拿本地日期串 LIKE（凌晨到上午整段漏计）。
+                _cst = timezone(timedelta(hours=8))
+                _day0 = datetime.now(_cst).replace(
+                    hour=0, minute=0, second=0, microsecond=0)
+                _utc0 = (_day0 - timedelta(hours=8)).strftime(
+                    "%Y-%m-%dT%H:%M:%S")
+                _utc1 = (_day0 + timedelta(hours=16)).strftime(
+                    "%Y-%m-%dT%H:%M:%S")
                 seen = set()
                 total = 0
                 con = sqlite3.connect("file:%s?mode=ro" % db_path,
@@ -1093,8 +1251,8 @@ def _hdhaven_status(data_dir):
                     rows = con.execute(
                         "SELECT candidate_json FROM media_subscription_items "
                         "WHERE status='transferred' "
-                        "AND transferred_at LIKE ?",
-                        (today + "%",)).fetchall()
+                        "AND transferred_at >= ? AND transferred_at < ?",
+                        (_utc0, _utc1)).fetchall()
                 finally:
                     con.close()
                 for (cj,) in rows:
@@ -1113,7 +1271,7 @@ def _hdhaven_status(data_dir):
                         seen.add(key)
                     if not cand.get("is_unlocked"):
                         total += _as_int(cand.get("unlock_points"), 0) or 0
-                out["today_total"] = total
+                out["today_total"] = max(total, out["today_total"] or 0)
     except Exception as e:  # noqa: BLE001
         out["reason"] = "栖影今日已花读取失败：%s" % e
     # 余额（接口）
@@ -1128,6 +1286,13 @@ def _hdhaven_status(data_dir):
         if not token:
             out["reason"] = out["reason"] or "缺少 TTD 令牌，栖影余额不可读"
             return out
+        try:
+            _http("POST",
+                  "http://127.0.0.1:12366/api/media/plugins/"
+                  "ttd-hdhaven-668/hdhaven/oauth/account",
+                  token=token, body={"action": "status"}, timeout=10, retries=0)
+        except Exception:
+            pass
         status, payload, _ = _http(
             "GET", "http://127.0.0.1:12366/api/media/resources/plugins",
             token=token, timeout=8, retries=1)
@@ -1167,7 +1332,7 @@ def _attach_daily_extras(result, data_dir):
     except Exception as e:  # noqa: BLE001
         wash = {"available": False, "reason": "洗版汇总读取异常：%s" % e}
     try:
-        bal = _re0_user_points()
+        bal = _re0_user_points(data_dir)
     except Exception as e:  # noqa: BLE001
         bal = {"available": False, "points": None, "reason": "读取异常：%s" % e}
     result["hdhive_today"] = ledger
@@ -2329,6 +2494,41 @@ def _re0_tg_config():
     return token, chats
 
 
+def _split_telegram_text(text, limit=3800):
+    """P0-9 TG 4096 分段：按行切分不超 limit；单行超长硬切；
+    blockquote 折叠标签跨段时闭合/重开，不打坏 HTML。"""
+    text = str(text or "")
+    if len(text) <= limit:
+        return [text] if text else []
+    chunks = []
+    cur = ""
+    for line in text.split("\n"):
+        while len(line) > limit:
+            if cur:
+                chunks.append(cur)
+                cur = ""
+            chunks.append(line[:limit])
+            line = line[limit:]
+        cand = (cur + "\n" + line) if cur else line
+        if len(cand) > limit and cur:
+            chunks.append(cur)
+            cur = line
+        else:
+            cur = cand
+    if cur:
+        chunks.append(cur)
+    out = []
+    for chunk in chunks:
+        opens = chunk.count("<blockquote expandable>")
+        closes = chunk.count("</blockquote>")
+        if opens > closes:
+            chunk = chunk + "</blockquote>" * (opens - closes)
+        elif closes > opens:
+            chunk = "<blockquote expandable>" * (closes - opens) + chunk
+        out.append(chunk)
+    return out
+
+
 def _re0_send_telegram(text):
     """发送 Telegram 通知（复用 user.env 的 Bot 配置与 ENV_WEB_PROXY）。
 
@@ -2345,27 +2545,36 @@ def _re0_send_telegram(text):
     errors = []
     # v2.4.13：含 <blockquote expandable> 的消息走 HTML 模式实现 TG 折叠引用；
     # 全文先转义再还原折叠标签，文件名里的 <>& 不会打坏解析。
-    payload = {"text": text}
-    if "<blockquote expandable>" in text:
-        payload = {"text": _html.escape(text)
-                   .replace("&lt;blockquote expandable&gt;",
-                            "<blockquote expandable>")
-                   .replace("&lt;/blockquote&gt;", "</blockquote>"),
-                   "parse_mode": "HTML"}
-    for chat_id in chats:
-        data = urllib.parse.urlencode(
-            dict(payload, chat_id=chat_id)).encode("utf-8")
-        req = urllib.request.Request(url, data=data, method="POST")
-        try:
-            with opener.open(req, timeout=20) as resp:
-                body = _parse_json(resp.read().decode("utf-8", "replace"))
-                if isinstance(body, dict) and body.get("ok"):
-                    ok_count += 1
-                else:
-                    errors.append("API 返回非 ok")
-        except Exception as e:  # noqa: BLE001 - 通知失败绝不影响主流程
-            safe_err = re.sub(r"bot[0-9A-Za-z:_-]+", "bot***", str(e))
-            errors.append(safe_err[:120])
+    # P0-9 超长分段逐段发，任一段失败整体报失败进 pending
+    # 补发（已发段可能重复，优于超长拒发永久堵死）。
+    for chunk in _split_telegram_text(text):
+        payload = {"text": chunk}
+        if "<blockquote expandable>" in chunk:
+            payload = {"text": _html.escape(chunk)
+                       .replace("&lt;blockquote expandable&gt;",
+                                "<blockquote expandable>")
+                       .replace("&lt;/blockquote&gt;", "</blockquote>"),
+                       "parse_mode": "HTML"}
+        chunk_ok = 0
+        for chat_id in chats:
+            data = urllib.parse.urlencode(
+                dict(payload, chat_id=chat_id)).encode("utf-8")
+            req = urllib.request.Request(url, data=data, method="POST")
+            try:
+                with opener.open(req, timeout=20) as resp:
+                    body = _parse_json(
+                        resp.read().decode("utf-8", "replace"))
+                    if isinstance(body, dict) and body.get("ok"):
+                        chunk_ok += 1
+                    else:
+                        errors.append("API 返回非 ok")
+            except Exception as e:  # noqa: BLE001
+                safe_err = re.sub(r"bot[0-9A-Za-z:_-]+", "bot***", str(e))
+                errors.append(safe_err[:120])
+        if chunk_ok > 0:
+            ok_count += 1
+        else:
+            return False, "；".join(errors) or "发送失败"
     if ok_count > 0:
         return True, ""
     return False, "；".join(errors) or "发送失败"
@@ -2529,26 +2738,43 @@ def _builtin_switch_watchdog(state, dry_run=False, env_path=None,
         return result
 
 
-def _re0_format_notify(transferred_packs, round_points, today_total, balance_info,
-                       unknown_count=0, cap_skipped_count=0):
-    """按方案 A 拼接 Re0 监控解锁转存汇总通知（三要素齐全，标题与核心通知区分）。"""
+def _points_line(label, round_points, today_total, cap, balance_info):
     bal_pts = balance_info.get("points") if isinstance(balance_info, dict) else None
     bal_str = ("%d 分" % bal_pts) if bal_pts is not None else "未知"
-    bal_k = str(bal_pts) if bal_pts is not None else "未知"
-    triple = "%d/%d/%s" % (round_points, today_total, bal_k)
     fetched_at = (balance_info or {}).get("fetched_at") or ""
     bal_suffix = ("（快照 %s）" % fetched_at) if fetched_at else ""
+    return ("积分 %s：本次 %d 分 / 今日 %d/%d 分 / 余额 %s%s"
+            % (label, round_points, today_total, cap, bal_str, bal_suffix))
+
+
+def _re0_format_notify(transferred_packs, round_points, today_total, balance_info,
+                       unknown_count=0, cap_skipped_count=0,
+                       hdhaven_packs=None, hdhaven_round_points=0,
+                       hdhaven_today_total=0, hdhaven_balance_info=None,
+                       hdhaven_cap=100):
+    """积分监控解锁转存汇总（v2.4.17 哥哥批准版式）。
+
+    Re0 与栖影频道监控解锁合并一份：标题统一、来源频道监控、
+    积分两行都显（没动静写 0）、明细每包标来源。栖影今日上限
+    读 TTD 栖影限额（MP 联动同步，实读 100 分），不写死 200。
+    """
+    hdhaven_packs = hdhaven_packs or []
+    bal_k = balance_info.get("points") if isinstance(balance_info, dict) else None
+    triple = "%d/%d/%s" % (round_points, today_total,
+                           bal_k if bal_k is not None else "未知")
     lines = [
-        "📡 Re0 监控解锁转存汇总",
-        "频道：Re0 频道 (%s)" % RE0_CHANNEL,
-        "来源：监控（Re0 解锁 gate）",
-        "积分：%s（本次 %d 分 / 今日 %d/%d 分 / 余额 %s%s）"
-        % (triple, round_points, today_total, DAILY_POINTS_CAP, bal_str, bal_suffix),
-        "明细（共 %d 包）：" % len(transferred_packs),
+        "📡 积分监控解锁转存汇总",
+        "来源：频道监控",
+        _points_line("Re0", round_points, today_total,
+                     DAILY_POINTS_CAP, balance_info),
+        _points_line("栖影", hdhaven_round_points, hdhaven_today_total,
+                     hdhaven_cap or 100, hdhaven_balance_info or {}),
+        "明细（共 %d 包）："
+        % (len(transferred_packs) + len(hdhaven_packs)),
     ]
     for p in transferred_packs:
         cost_label = "0 分/已解锁" if p.get("free") else ("%d 分" % (p.get("points") or 0))
-        lines.append("· 《%s》S%02d %s（%d 集，%s，帖 #%s）" % (
+        lines.append("· [Re0] 《%s》S%02d %s（%d 集，%s，帖 #%s）" % (
             p.get("title") or "未知剧集",
             p.get("season") or 1,
             p.get("eps_text") or "",
@@ -2556,6 +2782,11 @@ def _re0_format_notify(transferred_packs, round_points, today_total, balance_inf
             cost_label,
             p.get("msg_id") or "",
         ))
+    for p in hdhaven_packs:
+        cost_label = ("0 分/免费" if not (p.get("points") or 0)
+                      else "%d 分" % (p.get("points") or 0))
+        lines.append("· [栖影] 《%s》（%s）" % (
+            p.get("title") or "栖影资源", cost_label))
     extras = []
     if unknown_count:
         extras.append("%d 帖遇 503/请求异常结果未知（请到 TTD 网页核对）" % unknown_count)
@@ -2564,6 +2795,128 @@ def _re0_format_notify(transferred_packs, round_points, today_total, balance_inf
     if extras:
         lines.append("提醒：" + "；".join(extras))
     return "\n".join(lines), triple
+
+
+def _hdhaven_monitor_pending(data_dir, state):
+    """栖影频道监控解锁待汇总事件（v2.4.17）。
+
+    只认 trigger=channel_monitor（栖影 handle_message 标记后
+    resolve 落盘）；手动/TTD搜索解锁不进监控汇总，避免与整合
+    通知重复。游标存 gate state，首次播种为当前时刻不回溯。
+    返回 (packs, round_points, new_cursor)。
+    """
+    cursor = _as_int(state.get("hdhaven_summary_cursor"))
+    if cursor is None:
+        state["hdhaven_summary_cursor"] = int(time.time())
+        return [], 0, state["hdhaven_summary_cursor"]
+    packs = []
+    new_cursor = cursor
+    # P0-9 秒级游标同秒不漏：at==cursor 且未在 seen 里的
+    # 事件仍收；seen 只记游标秒已汇总的 slug@at。
+    seen = set(state.get("hdhaven_summary_seen") or [])
+    for e in _hdhaven_unlock_events(data_dir, limit=200):
+        at = int(e.get("at") or 0)
+        if at < cursor:
+            continue
+        if str(e.get("trigger") or "") != "channel_monitor":
+            continue
+        key = "%s@%d" % (e.get("slug") or "", at)
+        if at == cursor and key in seen:
+            continue
+        packs.append({"title": e.get("title") or "栖影资源",
+                      "points": max(0, _as_int(e.get("points"), 0) or 0),
+                      "slug": e.get("slug") or "", "at": at,
+                      "key": key})
+        new_cursor = max(new_cursor, at)
+    return packs, sum(p["points"] for p in packs), new_cursor
+
+
+def _send_merged_summary(data_dir, state, result, re0_packs,
+                         re0_round_points, re0_today_total,
+                         unknown_count=0, cap_skipped_count=0):
+    """发合并汇总一份（Re0+栖影）；任一有动静才发。
+
+    P0-9：有 pending 时本轮新包合并进同一份一起发/一起
+    存 pending，不再只补发 pending 吞掉本轮新包；栖影
+    游标+同秒 seen 只在成功后推进。绝不抛异常影响主链。
+    """
+    try:
+        pending = state.get("pending_summary") or {}
+        haven_packs, haven_round, haven_cursor = \
+            _hdhaven_monitor_pending(data_dir, state)
+        # pending 已含游标前的栖影包：只取 pending 游标之后
+        # 的新栖影包合并，避免重复汇总。
+        if pending.get("text"):
+            _pc = int(pending.get("cursor") or 0)
+            _pkeys = set(pending.get("keys") or [])
+            haven_packs = [pk for pk in haven_packs
+                           if int(pk.get("at") or 0) > _pc
+                           or pk.get("key") not in _pkeys]
+            haven_round = sum(pk["points"] for pk in haven_packs)
+            haven_cursor = max([_pc] + [int(pk.get("at") or 0)
+                                        for pk in haven_packs])
+        if not pending.get("text") and not re0_packs \
+                and not haven_packs:
+            result["gate_notify"] = {"attempted": False,
+                                     "sent": False, "triple": "",
+                                     "reason": ""}
+            return False
+        msg_text = ""
+        triple = pending.get("triple") or ""
+        if re0_packs or haven_packs or not pending.get("text"):
+            haven = _hdhaven_status(data_dir)
+            haven_today = haven.get("today_total")
+            if haven_today is None:
+                haven_today = haven_round
+            haven_cap = (haven.get("forward_daily_points")
+                         or haven.get("limit") or 100)
+            msg_text, triple = _re0_format_notify(
+                re0_packs, re0_round_points, re0_today_total,
+                _re0_user_points(data_dir),
+                unknown_count=unknown_count,
+                cap_skipped_count=cap_skipped_count,
+                hdhaven_packs=haven_packs,
+                hdhaven_round_points=haven_round,
+                hdhaven_today_total=int(haven_today or 0),
+                hdhaven_balance_info={"points": haven.get("points")},
+                hdhaven_cap=int(haven_cap or 100))
+        if pending.get("text") and msg_text:
+            msg_text = pending["text"] + chr(10)*2 + msg_text
+        elif pending.get("text"):
+            msg_text = pending["text"]
+        _keys = list(pending.get("keys") or []) + [
+            pk["key"] for pk in haven_packs if pk.get("key")]
+        sent_ok, err_reason = _re0_send_telegram(msg_text)
+        result["gate_notify"] = {"attempted": True, "sent": sent_ok,
+                                 "triple": triple, "reason": err_reason}
+        if sent_ok:
+            state["hdhaven_summary_cursor"] = haven_cursor
+            state["hdhaven_summary_seen"] = [
+                k for k in _keys
+                if k.rsplit("@", 1)[-1] == str(haven_cursor)]
+            state["pending_summary"] = {}
+            result["notes"].append(
+                "已发积分监控解锁转存汇总（Re0 %d 包/栖影 %d 包，"
+                "积分三元组 %s）。"
+                % (len(re0_packs), len(haven_packs), triple))
+            print("[re0-gate] 合并汇总通知发送成功（%s）" % triple)
+        else:
+            state["pending_summary"] = {
+                "text": msg_text, "cursor": haven_cursor,
+                "triple": triple, "keys": _keys}
+            result["notes"].append(
+                "积分监控汇总通知发送失败，下轮补发（不影响转存）：%s"
+                % err_reason)
+            print("[re0-gate] 合并汇总通知发送失败，下轮补发：%s"
+                  % err_reason)
+        return sent_ok
+    except Exception as e:  # noqa: BLE001 - 通知绝不影响主链
+        safe_e = re.sub(r"bot[0-9A-Za-z:_-]+", "bot***", str(e))[:120]
+        result["gate_notify"] = {"attempted": True, "sent": False,
+                                 "triple": "", "reason": safe_e}
+        result["notes"].append("积分监控汇总通知异常（不影响转存）：%s"
+                               % safe_e)
+        return False
 
 
 def _re0_organized_today_eps(data_dir, tmdb_id, season):
@@ -3306,10 +3659,18 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
           % (cursor, len(new_posts), result["gate_posts_seen"]))
     if not new_posts:
         state["last_run"] = time.strftime("%Y-%m-%d %H:%M:%S")
-        if not dry_run:
-            _re0_save_state(data_dir, state)
         result["gate_cursor_after"] = cursor
         result["notes"].append("Re0 频道无新帖，游标 %d 不动。" % cursor)
+        if not dry_run:
+            # v2.4.17：Re0 没动静但栖影频道监控有解锁，也要发合并
+            # 汇总一份（积分两行都显，Re0 本次写 0）。
+            _ledger0 = _read_hdhive_ledger(data_dir)
+            _today0 = gate_spent
+            if _ledger0.get("available"):
+                _today0 += ((_as_int(_ledger0.get("sub_total"), 0) or 0)
+                            + (_as_int(_ledger0.get("other_total"), 0) or 0))
+            _send_merged_summary(data_dir, state, result, [], 0, _today0)
+            _re0_save_state(data_dir, state)
         _write_ledger(data_dir, result, {"tmdb": {}, "sub": {}})
         return result
 
@@ -3758,37 +4119,16 @@ def _re0_gate(ttd_base, ttd_token, mp_base, mp_token, dry_run, params, data_dir)
             "若台账恢复后合计超限，熔断会在订阅侧拦住。"
             % (ledger_today.get("reason", "未知"), gate_spent))
 
-    # 通知方案 A：仅非试运行且本轮有真实转存成功时，每轮汇总补发一条增强通知；
-    # 发送失败只记日志与 result，绝不影响转存结果、游标或任务状态。
-    if not dry_run and round_transferred_packs:
-        try:
-            bal_info = _re0_user_points()
-            today_total = sub_spent + gate_spent + other_spent
-            msg_text, triple = _re0_format_notify(
-                round_transferred_packs,
-                result["gate_points_spent"],
-                today_total,
-                bal_info,
-                unknown_count=len(result.get("unknown_503") or []),
-                cap_skipped_count=cap_skipped_count,
-            )
-            sent_ok, err_reason = _re0_send_telegram(msg_text)
-            result["gate_notify"] = {
-                "attempted": True,
-                "sent": sent_ok,
-                "triple": triple,
-                "reason": err_reason,
-            }
-            if sent_ok:
-                result["notes"].append("已补发 Re0 监控汇总通知（积分三元组 %s）。" % triple)
-                print("[re0-gate] 通知发送成功（%s）" % triple)
-            else:
-                result["notes"].append("Re0 监控汇总通知发送失败（不影响转存）：%s" % err_reason)
-                print("[re0-gate] 通知发送失败（不影响转存）：%s" % err_reason)
-        except Exception as e:  # noqa: BLE001 - 绝对保护，绝不让通知异常影响主链
-            safe_e = re.sub(r"bot[0-9A-Za-z:_-]+", "bot***", str(e))[:120]
-            result["gate_notify"] = {"attempted": True, "sent": False, "triple": "", "reason": safe_e}
-            result["notes"].append("Re0 监控通知异常（不影响转存）：%s" % safe_e)
+    # v2.4.17 合并汇总：Re0/栖影任一频道监控有解锁就发一份，
+    # 积分两行都显没动静写 0；发送失败下轮补发，不影响主链。
+    if not dry_run:
+        _send_merged_summary(
+            data_dir, state, result, round_transferred_packs,
+            result["gate_points_spent"],
+            sub_spent + gate_spent + other_spent,
+            unknown_count=len(result.get("unknown_503") or []),
+            cap_skipped_count=cap_skipped_count)
+        _re0_save_state(data_dir, state)
     else:
         result["gate_notify"] = {"attempted": False, "sent": False, "triple": "", "reason": ""}
 
@@ -5684,8 +6024,30 @@ def _sync_config_from_mp(mp_base, mp_token, data_dir, dry_run=False):
                         _report["hdhaven_total"] = int(_haven["today_total"])
                 except Exception:
                     pass
+                # v2.4.16 栖影解锁事件回传（手动台账认来源/积分）
+                try:
+                    _evs = _hdhaven_unlock_events(data_dir)
+                    if _evs:
+                        _report["hdhaven_unlock_events"] = _evs
+                except Exception:
+                    pass
         except Exception:
             _report = None
+        # v2.4.21 栖影签到回传（获分/连续天数，本体接口剥字段）
+        _chk_report = None
+        try:
+            _haven2 = _hdhaven_status(data_dir)
+            if _haven2.get("checkin_date"):
+                _chk_report = {
+                    "date": _haven2.get("checkin_date"),
+                    "checked_in_today": _haven2.get("checked_in_today"),
+                    "today_earned_points":
+                        _haven2.get("today_earned_points"),
+                    "signin_days_total":
+                        _haven2.get("signin_days_total"),
+                }
+        except Exception:
+            _chk_report = None
         # 2.4.3 分享 STRM 失败台账回传 MP 快捷配置显示（真失败 only）
         try:
             _sl_report = _sl_failure_report(data_dir)
@@ -5694,6 +6056,7 @@ def _sync_config_from_mp(mp_base, mp_token, data_dir, dry_run=False):
         status, payload, _ = _http(
             "POST", mp_base + "/api/v1/plugin/MpTtdLink/toolbox_config",
             token=mp_token, token_style="x-api-key", body={"today_spent_report": _report,
+                           "hdhaven_checkin_report": _chk_report,
                            "share_ledger_report": _sl_report},
             timeout=15, retries=1)
     except Exception as exc:

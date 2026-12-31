@@ -1270,4 +1270,6 @@ defineExpose({ reload: load, setCollapsed, isCollapsed: () => collapsed.value })
 .plan-toolbar-label { font-size: 12.5px; color: var(--mpt-text-3); margin-right: 2px; white-space: nowrap; }
 .plan-toolbar-divider { width: 1px; height: 20px; margin: 0 4px; background: var(--mpt-w-014); }
 .gapfill-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 20px; border-top: 1px solid var(--mpt-w-007); background: var(--mpt-w-0015); }
+
+@media (max-width: 768px) { .plan-table-wrap, .v-table { overflow-x: auto !important; -webkit-overflow-scrolling: touch; } }
 </style>

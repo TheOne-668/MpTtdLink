@@ -2,7 +2,7 @@
      scopeId data-v-a351a859。还原完整度：完整。
      模板由 render 函数逐项还原；valueParts 的数字/非数字分段渲染保留。 -->
 <template>
-  <div :class="['kpi-box', { 'kpi-box-muted': muted }]">
+  <div :class="['kpi-box', { 'kpi-box-muted': muted }]" :style="accent ? { borderTop: `2px solid ${accent}` } : {}">
     <div class="d-flex align-center justify-space-between ga-1">
       <div class="text-caption" style="color: var(--mpt-text-3); font-weight: 500">{{ label }}</div>
       <v-chip v-if="badge" size="x-small" variant="outlined">{{ badge }}</v-chip>
@@ -57,13 +57,16 @@ const valueParts = computed(() => {
   display: flex;
   flex-direction: column;
   padding: 14px 16px;
-  border-radius: 11px;
+  border-radius: var(--mpt-radius-tile, 12px);
   background: var(--mpt-w-0028);
-  border: 1px solid var(--mpt-w-007);
-  transition: border-color 0.18s ease, background 0.18s ease;
+  border: 1px solid var(--mpt-w-008);
+  box-shadow: var(--mpt-glass-shadow, none);
+  transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
 }
 .kpi-box:hover {
-  border-color: var(--mpt-w-012);
+  transform: translateY(-1px);
+  border-color: var(--mpt-w-014);
+  box-shadow: var(--mpt-glass-shadow-hover, none);
 }
 .kpi-box-muted {
   background: var(--mpt-w-0014);

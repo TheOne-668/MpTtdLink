@@ -64,6 +64,18 @@ class PointsBudgetLedger:
         ts = now if now is not None else time.time()
         entry_id = str(uuid.uuid4())
         with self._db.transaction() as tx:
+            # P0-8 最小并账：PG 下先查后插并发可双过日限，
+            # 按 (biz_date, source) 取事务级 advisory lock 串行化
+            # 同源预留；SQLite 已 BEGIN IMMEDIATE 全局串行。
+            if getattr(tx, "_backend", "") == "sqlalchemy":
+                try:
+                    tx.execute(
+                        "SELECT pg_advisory_xact_lock("
+                        "hashtext(:lock_key))",
+                        {"lock_key": f"mpttd_points:{day}:"
+                         f"{str(source or 're0').strip().lower()}"})
+                except Exception:
+                    pass  # 非 PG 方言无此函数，退回原事务语义
             row = tx.fetchone(
                 """
                 SELECT COALESCE(SUM(
@@ -119,7 +131,9 @@ class PointsBudgetLedger:
                 SET status = 'COMMITTED', points_actual = :pts, reason = :r, updated_at = :now
                 WHERE claim_id = :cid AND status IN ('RESERVED', 'UNKNOWN_503')
                 """,
-                {"pts": max(0, int(points_actual or 0)), "r": reason[:200], "now": ts, "cid": claim_id},
+                {"pts": min(HARD_MAX_SINGLE_POINTS,
+                             max(0, int(points_actual or 0))),
+                 "r": reason[:200], "now": ts, "cid": claim_id},
             )
             return bool(getattr(res, "rowcount", 0))
 
@@ -131,7 +145,8 @@ class PointsBudgetLedger:
                 """
                 UPDATE mpttd_v2_points_ledger
                 SET status = 'REFUNDED', points_actual = 0, reason = :r, updated_at = :now
-                WHERE claim_id = :cid AND status = 'RESERVED'
+                WHERE claim_id = :cid
+                  AND status IN ('RESERVED', 'UNKNOWN_503')
                 """,
                 {"r": reason[:200], "now": ts, "cid": claim_id},
             )

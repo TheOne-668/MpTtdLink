@@ -4,10 +4,25 @@
      但模板/脚本里从未 emit("switch")；第二阶段优化已从声明里去掉（组件从不 emit 它，
      去声明不改变任何行为），见 OPTIMIZATION.md 第 3 项。 -->
 <template>
-  <div class="pa-4">
-    <div class="text-h6 mb-1">MpTtdLink 插件（MP-TTD联动）配置</div>
-    <div class="text-caption text-medium-emphasis mb-4">与 ttd-toolbox（MP-TTD联动工具箱）成对使用；配置只在本页填写，自动同步到 TTD 侧只读展示。各开关后括号为默认值。</div>
-    <div class="text-subtitle-1 mb-2">基本</div>
+  <div class="mpt-cfg-wrap">
+    <div class="mpt-cfg-top">
+      <div>
+        <div class="mpt-cfg-title">MP-TTD 联动 · 系统设置</div>
+        <div class="mpt-cfg-sub">按业务域分组管理 63 项配置；各项均已标注默认/推荐值，修改后点击右下角「保存」即时回执校验</div>
+      </div>
+      <div class="mpt-cfg-tabs">
+        <button type="button" v-for="t in cfgTabs" :key="t.k" class="mpt-ctab" :class="{ 'is-on': activeCfgTab === t.k }" @click="activeCfgTab = t.k">
+          {{ t.label }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Tab 1: 基础与通知 -->
+    <div v-show="activeCfgTab === 'basic'" class="mpt-cfg-sec">
+      <div class="mpt-tip-bar">
+        <span><b>推荐组合：</b>开启插件、发送通知、新订阅立即检查与最新集起追；通知按需只开「联动失败 / 缺集 / 入库汇总」，避免消息过密。</span>
+      </div>
+      <div class="mpt-cfg-card"><div class="text-subtitle-1 mb-2">基本</div>
     <v-row dense>
       <v-col cols="12" sm="4">
         <v-switch v-model="config.enabled" label="启用插件（默认关）" color="primary" hide-details density="compact" />
@@ -36,8 +51,8 @@
         />
       </v-col>
     </v-row>
-    <v-divider class="my-4" />
-    <div class="text-subtitle-1 mb-2">通知设置</div>
+    </div>
+      <div class="mpt-cfg-card"><div class="text-subtitle-1 mb-2">通知设置</div>
     <div class="text-caption text-medium-emphasis mb-2">总开关「发送通知」关则全部不发；总开关开时，关掉哪类就只停哪类。各开关括号内为默认值，已有配置不被覆盖。</div>
     <v-row dense>
       <v-col cols="12" sm="3">
@@ -88,8 +103,15 @@
         <div class="text-caption text-medium-emphasis mt-1">TTD 115网盘整理（实文件）完成后，本插件按实际落点路径通知 Emby 精准刷新该路径，Emby 立即扫入库并触发真入库通知，不用等定时扫描（TTD 本身只对分享 STRM 整理通知 Emby）。Emby 地址与 Key 直接读 MP 已配置的媒体服务器，路径自动推导，不用额外设置；MP 没配 Emby 时自动不生效、不报错。关闭后恢复等 Emby 定时扫描。</div>
       </v-col>
     </v-row>
-    <v-divider class="my-4" />
-    <div class="text-subtitle-1 mb-2">回写与选片</div>
+    </div>
+    </div>
+
+    <!-- Tab 2: 回写与选片 -->
+    <div v-show="activeCfgTab === 'select'" class="mpt-cfg-sec">
+      <div class="mpt-tip-bar">
+        <span><b>推荐组合：</b>开启「转存后即时触发 115 整理」与「源目录小广告清理」可显著提速入库并防垃圾文件；「洗版排除洗版保护」建议保持开启。</span>
+      </div>
+      <div class="mpt-cfg-card"><div class="text-subtitle-1 mb-2">回写与选片</div>
     <v-row dense>
       <v-col cols="12" sm="4">
         <v-switch v-model="config.writeback" label="回写集数优先级 episode_priority（默认开）" color="primary" hide-details density="compact" />
@@ -111,8 +133,15 @@
         <v-switch v-model="config.ad_video_clean" label="源目录小广告视频清理（默认开）" color="primary" hide-details density="compact" />
       </v-col>
     </v-row>
-    <v-divider class="my-4" />
-    <div class="text-subtitle-1 mb-2">智能选片、洗版与防重策略（通用可自定义）</div>
+    </div>
+    </div>
+
+    <!-- Tab 3: 智能洗版与策略 -->
+    <div v-show="activeCfgTab === 'strategy'" class="mpt-cfg-sec">
+      <div class="mpt-tip-bar">
+        <span><b>推荐组合：</b>保持「Re0 积分未知按免费尝试 = 开」、清晰度/画质偏好按主力播放器能力选择，避免盲目洗版浪费积分与流量。</span>
+      </div>
+      <div class="mpt-cfg-card"><div class="text-subtitle-1 mb-2">智能选片、洗版与防重策略（通用可自定义）</div>
     <div class="text-caption text-medium-emphasis mb-2">所有规则均支持按自身环境自由调整，默认参数开箱即用。</div>
     <v-row dense>
       <v-col cols="12" sm="4">
@@ -184,8 +213,15 @@
         />
       </v-col>
     </v-row>
-    <v-divider class="my-4" />
-    <div class="text-subtitle-1 mb-2">连接与 CloudDrive2（可选）</div>
+    </div>
+    </div>
+
+    <!-- Tab 4: 连接与路径映射 -->
+    <div v-show="activeCfgTab === 'conn'" class="mpt-cfg-sec">
+      <div class="mpt-tip-bar">
+        <span><b>推荐配置：</b>TTD 地址填写局域网/Docker 内网直连地址以获最低延迟；下方 Emby 本地/网盘/STRM 路径前缀需与 Emby 媒体库实际挂载一致，确保 5 阶段追踪准确。</span>
+      </div>
+      <div class="mpt-cfg-card"><div class="text-subtitle-1 mb-2">连接与 CloudDrive2（可选）</div>
     <v-row dense>
       <v-col cols="12" sm="6">
         <v-text-field
@@ -237,8 +273,8 @@
         />
       </v-col>
     </v-row>
-    <v-divider class="my-4" />
-    <div class="text-subtitle-1 mb-2">媒体库路径映射（5 阶段追踪·通用自定义）</div>
+    </div>
+      <div class="mpt-cfg-card"><div class="text-subtitle-1 mb-2">媒体库路径映射（5 阶段追踪·通用自定义）</div>
     <div class="text-caption text-medium-emphasis mb-2">用于自动识别 Emby 中文件的存储位置（本地盘 / 网盘挂载 / 分享 STRM）；`.strm` 扩展名会自动识别，以下路径支持英文逗号分隔多个前缀。</div>
     <v-row dense>
       <v-col cols="12" sm="6">
@@ -257,8 +293,15 @@
         <v-text-field v-model="config.ad_video_bases" label="115 转存源目录路径（可选，供小广告视频清理使用，留空跳过）" hint="MP 容器内可见的转存源目录绝对路径，多个用逗号分隔；不开启广告清理留空即可" persistent-hint density="compact" />
       </v-col>
     </v-row>
-    <v-divider class="my-4" />
-    <div class="text-subtitle-1 mb-2">账本与去重</div>
+    </div>
+    </div>
+
+    <!-- Tab 5: 账本与高级参数 -->
+    <div v-show="activeCfgTab === 'adv'" class="mpt-cfg-sec">
+      <div class="mpt-tip-bar">
+        <span><b>推荐参数：</b>去重与 Emby 账本快速通道均保持开启；单项积分上限推荐 10、Re0/栖影每日上限各 100（分开记账）、搜索超时 120s、单集体积上限 25GB。</span>
+      </div>
+      <div class="mpt-cfg-card"><div class="text-subtitle-1 mb-2">账本与去重</div>
     <div class="text-body-2 text-medium-emphasis mb-3">账本与去重：Emby 账本是第一道缺集判断（Emby 里有没有）的快速通道，账本一行就是一集的“已转存一次”去重记录。以下改动保存即生效。</div>
     <v-row dense>
       <v-col cols="12" sm="4">
@@ -309,8 +352,8 @@
         />
       </v-col>
     </v-row>
-    <v-divider class="my-4" />
-    <div class="text-subtitle-1 mb-2">高级参数（保存即生效）</div>
+    </div>
+      <div class="mpt-cfg-card"><div class="text-subtitle-1 mb-2">高级参数（保存即生效）</div>
     <div class="text-caption text-medium-emphasis mb-2">以下参数控制积分风控与筛选阈值，范围外非法值自动回退默认；控制台「快捷配置」也能改其中常用值。另含洗版自动扫库、配置同步与 Emby 浏览器地址。</div>
     <v-row dense>
       <v-col cols="12" sm="4"><v-switch v-model="config.auto_wash_scan" label="洗版自动扫库（默认开，每月一轮静默扫）" color="primary" hide-details density="compact" /></v-col>
@@ -326,8 +369,13 @@
       <v-col cols="12" sm="4"><v-text-field v-model.number="config.ledger_transferred_ttl_days" label="账本转存态保留天数 TTL（默认 7）" type="number" min="1" max="365" hint="已转存未入库超过该天数视为过期" persistent-hint density="compact" /></v-col>
       <v-col cols="12" sm="4"><v-text-field v-model.number="config.single_ep_max_gb" label="单集体积上限 GB（默认 20）" type="number" min="1" max="200" hint="超过该值的单集按集平均视为不可信" persistent-hint density="compact" /></v-col>
       <v-col cols="12" sm="4"><v-text-field v-model.number="config.max_pack_episodes" label="整包集数上限（默认 2000）" type="number" min="100" max="10000" hint="整包展开/统计的集数上限" persistent-hint density="compact" /></v-col>
-    </v-row>
-    <v-divider class="my-4" />
+    </v-row></div>
+    </div>
+
+    <div class="mpt-cfg-footer">
+      <v-btn variant="text" color="warning" size="small" prepend-icon="mdi-restore" @click="applyRecommended">恢复推荐安全默认值</v-btn>
+      <div class="mpt-cfg-footer-right">
+        
     <div class="d-flex align-center ga-3">
       <v-btn color="primary" :disabled="saving" @click="onSave">保存配置</v-btn>
       <v-btn variant="outlined" @click="emit('close')">关闭</v-btn>
@@ -335,9 +383,46 @@
       <span v-if="formError" class="text-caption text-error">{{ formError }}</span>
     </div>
   </div>
+
+      </div>
+    </div>
+  
 </template>
 
 <script setup>
+import { ref as _mptCfgRef } from 'vue'
+const activeCfgTab = _mptCfgRef('basic')
+const cfgTabs = [
+  { k: 'basic', label: '基础与通知' },
+  { k: 'select', label: '回写与选片' },
+  { k: 'strategy', label: '洗版与策略' },
+  { k: 'conn', label: '连接与路径' },
+  { k: 'adv', label: '账本与高级' },
+]
+function applyRecommended() {
+  if (typeof config !== 'object' || !config) return
+  Object.assign(config, {
+    notify: true,
+    auto_run: true,
+    start_ep_auto: true,
+    organize_immediate_115: true,
+    ad_video_clean: true,
+    wash_exclude_protect: true,
+    re0_unknown_points_as_free: true,
+    dedup_enabled: true,
+    ledger_enabled: true,
+    auto_wash_scan: true,
+    sync_toolbox: true,
+    pack_text_fallback: true,
+    max_sel_points: 10,
+    daily_points_cap: 100,
+    hdhaven_daily_points_cap: 100,
+    log_display_limit: 1000,
+    ttd_search_timeout: 120,
+    single_ep_max_gb: 25,
+    max_pack_episodes: 2000,
+  })
+}
 import { onMounted, ref, watch } from 'vue'
 
 const props = defineProps({

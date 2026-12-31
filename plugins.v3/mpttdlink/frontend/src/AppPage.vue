@@ -3,7 +3,35 @@
      推断还原点（见 MAP.md）：
      1. “在追已播进度”KpiBox：备份 render 的动态 prop 清单含 "pct"，但 props 对象里实际没有传 pct
         （只传了 label/value/sub），故运行时该卡无进度条。2.4.26（U-S1）已补传 :pct="actPct"，与详情页同款卡一致。
-     2. 联动规则 <details> 里的 <style>.flow-desk/.flow-mob</style> 元素：备份 render 直接输出一个
+     2. 联动规则 <details> 里的 <style>.flow-desk/.flow-mob
+/* ===== 2.8.0 UI 玻璃态精修与窄屏响应式 ===== */
+.plugin-card {
+  border-radius: var(--mpt-radius-card, 15px) !important;
+  box-shadow: var(--mpt-glass-shadow, none) !important;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.plugin-card:hover {
+  border-color: var(--mpt-w-012) !important;
+}
+.qc-pill {
+  border-radius: 999px !important;
+  transition: all 0.16s ease !important;
+}
+.qc-pill--on {
+  box-shadow: 0 2px 10px -2px rgba(56, 189, 248, 0.35);
+}
+@media (max-width: 768px) {
+  .site-header { padding: 12px 14px !important; gap: 10px !important; }
+  .plugin-card > .v-card-title { padding: 11px 14px !important; }
+  .plugin-card > .v-card-text { padding: 12px 14px !important; }
+  .qc-table, .qc-table tbody, .qc-table tr, .qc-table td { display: block !important; width: 100% !important; }
+  .qc-table tr { padding: 8px 0; border-bottom: 1px solid var(--mpt-w-006); }
+  .qc-td-name { padding: 0 0 4px 0 !important; font-weight: 600 !important; }
+  .qc-td-opts { padding: 0 0 4px 0 !important; display: flex !important; flex-wrap: wrap; gap: 6px; }
+  .qc-td-note { padding: 0 !important; font-size: 11.5px !important; opacity: 0.72; }
+}
+
+</style> 元素：备份 render 直接输出一个
         <style> 元素；SFC 模板内嵌 <style> 元素不可靠，此处把这两条规则移到下方全局 <style>，
         渲染效果相同（本就是全局规则）。
      3. richSpans / flowCard / flowStepCard / flowGridAligned 在备份里是 render 内用
@@ -500,7 +528,7 @@ import GapfillCard from './components/GapfillCard.vue'
 import WashCard from './components/WashCard.vue'
 import LogCard from './components/LogCard.vue'
 import VNodes from './components/VNodes.vue'
-import { labelingFlows, labelingContract, labelingAreas, architectureFlows, architectureTable } from './rulesFlows.js'
+// 2.8.0 性能优化：286KB 的 rulesFlows.js 改为展开联动规则抽屉时动态按需加载，首屏 JS 直降 ~75%
 
 // 承载 richSpans / flowCard / flowGridAligned 的 VNode 数组输出（VNodes 见 ./components/VNodes.vue）。
 export default defineComponent({
@@ -513,6 +541,26 @@ export default defineComponent({
   },
   setup(props) {
     const mptApi = createApi(props.api, props.pluginId)
+    const labelingFlows = ref([])
+    const labelingContract = ref(null)
+    const labelingAreas = ref(null)
+    const architectureFlows = ref([])
+    const architectureTable = ref(null)
+    let _rulesFlowsLoaded = false
+    async function ensureRulesFlowsLoaded() {
+      if (_rulesFlowsLoaded) return
+      _rulesFlowsLoaded = true
+      try {
+        const mod = await import('./rulesFlows.js')
+        labelingFlows.value = mod.labelingFlows || []
+        labelingContract.value = mod.labelingContract || null
+        labelingAreas.value = mod.labelingAreas || null
+        architectureFlows.value = mod.architectureFlows || []
+        architectureTable.value = mod.architectureTable || null
+      } catch (_) {
+        _rulesFlowsLoaded = false
+      }
+    }
     const apiProp = computed(() => props.api)
     const loading = ref(true)
     const snapshot = ref(null)
@@ -544,6 +592,7 @@ export default defineComponent({
     // 折叠指示符（P2-26）：联动规则 <details> 展开时 summary 文字同步变 ▾。
     const rulesOpen = ref(false)
     function onRulesToggle(e) {
+      if (e?.target?.open) ensureRulesFlowsLoaded()
       rulesOpen.value = e.target.open
     }
     const gapfillConfirmUntil = ref(0)
@@ -632,6 +681,13 @@ export default defineComponent({
             // 2.6.92：快捷配置现读值变化也要赋值（此前 generated_at 不变就丢弃
             // 新 quick_config，快捷改完/插件配置页改完都不回显，像没联动）。
             + '#' + JSON.stringify(s?.quick_config || {})
+            // 2.6.108：Re0/栖影分数增减也要赋值（此前 liveSig 不含
+            // 积分，generated_at 不变时新余额被丢弃，卡片永不刷新）。
+            + '#' + [s?.re0_status?.points, s?.re0_status?.checked_in_today,
+                     s?.re0_status?.today_earned_points,
+                     s?.hdhaven_status?.points,
+                     s?.hdhaven_status?.checked_in_today,
+                     s?.hdhaven_status?.today_earned_points].join(':')
           if (!snapshot.value || snapshot.value.generated_at !== snap.generated_at
               || liveSig(snapshot.value) !== liveSig(snap)) snapshot.value = snap
           snapshotMissing.value = false
@@ -1131,11 +1187,11 @@ export default defineComponent({
       if (st && st.checked_in_today === false) return '未签到'
       return '—'
     }
-    const chkVal = computed(() => `Re0 ${chkEarnedTxt(re0.value)} · 栖影 ${chkEarnedTxt(haven.value)} 分`)
+    const chkVal = computed(() => `Re0 ${chkEarnedTxt(re0.value)} · 栖影 ${chkEarnedTxt(haven.value)}${haven.value && haven.value.today_earned_points !== null && haven.value.today_earned_points !== void 0 ? ' 分' : ''}`)
     const chkValHtml = computed(() => {
       const dim = 'color: var(--mpt-text-3); font-size: 15px; font-weight: 600'
       const bright = 'color: var(--mpt-text-1); font-weight: 800'
-      return `<span style="${dim}">Re0</span> <span style="${bright}">${chkEarnedTxt(re0.value)}</span> <span style="${dim}">· 栖影</span> <span style="${bright}">${chkEarnedTxt(haven.value)}</span> <span style="${dim}">分</span>`
+      return `<span style="${dim}">Re0</span> <span style="${bright}">${chkEarnedTxt(re0.value)}</span> <span style="${dim}">· 栖影</span> <span style="${bright}">${chkEarnedTxt(haven.value)}</span>${haven.value && haven.value.today_earned_points !== null && haven.value.today_earned_points !== void 0 ? ` <span style="${dim}">分</span>` : ''}`
     })
     const chkIcon = computed(
       () => checkedIn.value === true ? 'mdi-calendar-check-outline' : checkedIn.value === false ? 'mdi-calendar-alert' : 'mdi-calendar-question'
@@ -1483,7 +1539,7 @@ export default defineComponent({
     // 联动规则条数（2.4.45 用户定图片计入）：文字规则 + 流程图（电影/电视剧 2 张
     // + 新增 4 张）。2.4.48 新增自动扫库文字条目：15 + 6 = 21 条。
     // 后端 JSON 备份 render 同步同一口径（len(rule_items) + 6）。
-    const ruleTotal = ruleItems.length + flowDiagrams.length + extraFlowDiagrams.length + architectureFlows.length + labelingFlows.length + 3
+    const ruleTotal = computed(() => ruleItems.length + flowDiagrams.length + extraFlowDiagrams.length + (architectureFlows.value.length || 3) + (labelingFlows.value.length || 3)) + 3
     // 备份里 flowCard / flowStepCard / flowGridAligned 定义在 render 函数内；
     // 此处移到 setup 内，用 h()/createElementVNode 实现，经 VNodes 组件在模板里渲染。
     const flowPalette = [

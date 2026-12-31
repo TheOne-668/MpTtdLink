@@ -201,7 +201,7 @@ class ReportTest(unittest.TestCase):
                   "organize_counts": {"success": 2}}
         text = tb._sl_render_daily_report("2026-12-21", [(batch, detail)], [])
         self.assertTrue(text.startswith("🔴 115分享STRM日报·12-21·需决定补实体库"))
-        self.assertIn("扫描3 · 生成2 · 异常1 · 违规1", text)
+        self.assertIn("扫描3·生成2·异常1·违规待补1", text)
         self.assertIn("需决定补实体库", text)
         self.assertIn("新入库2 洗版入库0 跳过入库（删新）0", text)
         self.assertNotIn("success", text)
@@ -228,7 +228,7 @@ class ReportTest(unittest.TestCase):
         ]
         text = tb._sl_render_daily_report("2026-12-21", entries, [])
         self.assertTrue(text.startswith("🟢 115分享STRM日报·12-21·全部正常"))
-        self.assertIn("扫描531 · 生成529 · 异常0 · 违规0", text)
+        self.assertIn("扫描531·生成529·异常0·违规待补0", text)
         self.assertIn("12:15定时触发｜扫描13生成11｜未生成2（非视频/字幕2）"
                       "｜新入库10 洗版入库0 跳过入库（删新）1", text)
         self.assertIn("03:30定时触发｜扫描184生成184"

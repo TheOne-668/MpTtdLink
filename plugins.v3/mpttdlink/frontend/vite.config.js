@@ -66,8 +66,8 @@ export default defineConfig({
     // 原产物未压缩（chunk 与 CSS 均保留完整格式与中文注释，“产物即源码”维护
     // 方式依赖这一点）；新构建同样关闭压缩，产物大小与可读性与原产物可比，
     // 也便于验收做行为等价核对。
-    minify: false,
-    cssMinify: false,
+    minify: 'esbuild',
+    cssMinify: true,
     // 产物直接输出到 dist/assets/（平铺，remoteEntry.js 也在其中），
     // 与 MP 插件 get_render_mode 返回的 ("vue", "dist/assets") 对齐。
     outDir: 'dist/assets',
